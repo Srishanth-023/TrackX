@@ -50,7 +50,7 @@ Use `flutter run --dart-define=TRACKX_ENV=emulator` on an Android virtual device
 
 The debug emulator entry point supports email and password sign-in, account creation, and password reset. Emulator password reset links appear in Auth emulator output. Account creation writes the INR profile and zero wallet atomically. Repeat setup preserves the existing account data.
 
-`firebase.json` and `.firebaserc` select the local emulators and demo project. The Phase 02 rules allow matching owners to get their profile and current wallet and to create both documents in the same request. Every other path and operation falls through to the default denial. Queries must match the path permissions and constraints. Admin SDK operations bypass Rules and depend on IAM and application authorization.
+`firebase.json` and `.firebaserc` select the local emulators and demo project. The rules allow matching owners to get their profile and wallet and to create both in one request. Credits, debits, and balance adjustments require a matching wallet delta, ledger entry, and immutable operation receipt in the same write. All other operations fall through to the default denial. Queries must match the path permissions and constraints. Admin SDK operations bypass Rules and depend on IAM and application authorization.
 
 ### Required production rule behavior (specification, not complete executable rules)
 

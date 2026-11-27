@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phases 01 and 02 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
+**Status** Phases 01–03 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -120,15 +120,15 @@ All paths scoped to Auth UID. No global username lookup unless approved. Documen
 |---|---|
 | `users/{uid}` | username, nickname, currency=`INR`, schemaVersion, createdAt, updatedAt |
 | `users/{uid}/wallets/current` | cashPaise:int, digitalPaise:int, revision:int, lastOperationId:string, updatedAt, schemaVersion |
-| `users/{uid}/transactions/{entryId}` | kind:credit/debit/(adjustment pending), wallet:cash/digital, amountPaise:int (positive), note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion; signed adjustment direction if approved |
-| `users/{uid}/operations/{operationId}` | entryId, action, canonical request fingerprint or validated payload, result revision, createdAt; immutable receipt for retry and rule validation |
+| `users/{uid}/transactions/{entryId}` | kind:credit/debit/adjustment, wallet:cash/digital, amountPaise:int (positive), adjustmentDirection:int, note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion:int, lastOperationId:string |
+| `users/{uid}/operations/{operationId}` | entryId, action, kind, wallet, amountPaise, note, occurredAt, expectedRevision, resultRevision, createdAt; immutable receipt for retry and rule validation |
 
 Optional future paths include audit revisions and period aggregates after approval and schema review. Derive `totalPaise` from cash and digital balances. New accounts start both wallets at zero. Store amounts as integer paise and enforce the approved amount and wallet limits before writes. Store absolute instants as Firestore Timestamps. `createdAt` is immutable and server-assigned, `occurredAt` is editable, and `updatedAt` is server-assigned. New entries use the current device time for occurrence and the server time for auditing. Handle unresolved server timestamps explicitly.
 
 ### Ledger invariants and writes
 
 - Define signed contribution: credit = +amount, debit = -amount, adjustment = signed delta if approved. Wallet totals equal opening balance plus contributions. Display total from both wallet values.
-- Use Firestore `runTransaction` for all balance-changing operations (latest research baseline). Read wallet, operation receipt and affected entry before writing; use stable operation UUID generated once outside transaction callback. Validate expected revision, authorization, bounds and policy. Atomically write entry, wallet and operation receipt. All reads precede writes. No external side effects inside retriable callbacks.
+- Use Firestore `runTransaction` for all balance-changing operations. Read the operation receipt, wallet, and affected entry before writing. Generate a cryptographically random 128-bit operation ID once outside the transaction callback. The operation ID is the entry ID for a creation and remains stable while the app retries an unconfirmed result. Atomically write the entry, wallet, and operation receipt. The adjustment receipt records the requested wallet balance, and the entry records the signed difference.
 - Create: apply signed contribution once. Edit: subtract old contribution from its previous wallet, then apply new contribution to its new wallet; update entry revision and timestamps. A note-only or time-only edit has zero monetary delta but remains consistent. An adjustment applies the difference between requested and existing balance inside the transaction. Delete/reverse is not enabled until approved.
 - Receipt replay: if operation exists and matches the canonical request, return committed result without mutation; if mismatched, reject. Disable duplicate taps but do not rely on UI for idempotency. Use one operation per atomic request. Never reuse an ID for a different intent.
 - Financial reads and transactions require server connectivity. Reject an operation in full if it would make a wallet negative or exceed its approved bound. Retain the operation ID while retrying an uncertain result.
@@ -149,11 +149,11 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D03 | Negative balances / maximums / opening balance | Approved 2026-11-27. Start both wallets at ₹0.00, reject negative balances, and cap each entry and wallet at ₹10,00,000.00. |
 | D04 | Direct balance edit | Approved 2026-11-27. Balance edits create ledger adjustments. |
 | D05 | Offline and multi-device support | Approved 2026-11-27. Online-only writes, server-confirmed reads, and multi-device access through the same sign-in. |
-| D06 | Reporting timezone / week start | Asia/Kolkata and Monday suggested, not assumed; approve before analytics |
-| D07 | Clear Data / Delete Account | Confirm exact scope, retention and recovery; approve before Settings |
-| D08 | Transaction deletion / audit history | Reversal or deletion, whether edit history retained; approve before Logs |
+| D06 | Reporting timezone / week start | Approved 2026-11-27. Asia/Kolkata and Monday-start weeks. Future occurrence policy is tracked separately. |
+| D07 | Clear Data / Delete Account | Approved 2026-11-27. Clear Cache resets temporary in-app data. Clear Data clears device-only TrackX state and signs out. The cloud account and ledger are preserved. |
+| D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing with immutable operation receipts. Transaction deletion and reversal are disabled in v1. |
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
-| D10 | Categories | No required expense categories in v1; approve before adding |
+| D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
 
 The owner approved a temporary TrackX wordmark until the original logo is available. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.

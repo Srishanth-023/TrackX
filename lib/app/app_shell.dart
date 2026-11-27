@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../features/home/home_page.dart';
+import '../features/ledger/ledger.dart';
 import '../features/onboarding/session_gate.dart';
 import 'app_dependencies.dart';
 
@@ -18,10 +19,16 @@ enum _Destination {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.dependencies, this.signOut});
+  const AppShell({
+    super.key,
+    required this.dependencies,
+    this.signOut,
+    this.ledger,
+  });
 
   final AppDependencies dependencies;
   final Future<void> Function()? signOut;
+  final LedgerRepository? ledger;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -45,6 +52,7 @@ class _AppShellState extends State<AppShell> {
             HomePage(
               viewModel: widget.dependencies.home,
               hasSampleData: widget.dependencies.hasSampleData,
+              ledger: widget.ledger,
             ),
             const _EmptyPage(message: 'No spending data to chart yet.'),
             const _EmptyPage(message: 'No ledger entries to show yet.'),

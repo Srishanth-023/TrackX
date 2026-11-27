@@ -35,6 +35,82 @@ service cloud.firestore {
         data.schemaVersion is int && data.schemaVersion == 1 && data.updatedAt == request.time;
     }
 
+    function operationPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/operations/$(id);
+    }
+
+    function entryPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/transactions/$(id);
+    }
+
+    function validAmount(value, minimum) {
+      return value is int && value >= minimum && value <= 100000000;
+    }
+
+    function walletAmount(wallet, name) {
+      return name == 'cash' ? wallet.cashPaise : wallet.digitalPaise;
+    }
+
+    function validEntry(entry) {
+      return entry.keys().hasOnly(['kind', 'wallet', 'amountPaise', 'adjustmentDirection', 'note',
+        'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion', 'lastOperationId']) &&
+        entry.wallet in ['cash', 'digital'] &&
+        entry.kind in ['credit', 'debit', 'adjustment'] &&
+        validAmount(entry.amountPaise, 1) &&
+        entry.adjustmentDirection is int &&
+        (entry.kind == 'adjustment' ? entry.adjustmentDirection in [-1, 1] : entry.adjustmentDirection == 0) &&
+        entry.note is string && entry.note.size() <= 200 &&
+        entry.occurredAt is timestamp && entry.createdAt is timestamp && entry.updatedAt == request.time &&
+        entry.revision is int && entry.schemaVersion is int && entry.schemaVersion == 1;
+    }
+
+    function validReceipt(receipt, id) {
+      return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'amountPaise', 'note',
+        'occurredAt', 'expectedRevision', 'resultRevision', 'createdAt']) &&
+        receipt.entryId == id && receipt.action in ['create', 'adjust'] &&
+        receipt.expectedRevision is int && receipt.expectedRevision == -1 &&
+        receipt.resultRevision is int && receipt.resultRevision == 0 &&
+        receipt.createdAt == request.time;
+    }
+
+    function signedAmount(entry) {
+      return entry.kind == 'adjustment' ? entry.adjustmentDirection * entry.amountPaise :
+        (entry.kind == 'credit' ? entry.amountPaise : -entry.amountPaise);
+    }
+
+    function matchesCreation(entry, receipt, wallet) {
+      return receipt.kind == entry.kind && receipt.wallet == entry.wallet &&
+        receipt.note == entry.note && receipt.occurredAt == entry.occurredAt &&
+        (receipt.action == 'adjust'
+          ? entry.kind == 'adjustment' && receipt.note == '' && validAmount(receipt.amountPaise, 0) &&
+            walletAmount(wallet, entry.wallet) + signedAmount(entry) == receipt.amountPaise
+          : entry.kind in ['credit', 'debit'] && validAmount(receipt.amountPaise, 1) &&
+            receipt.amountPaise == entry.amountPaise);
+    }
+
+    function walletMatches(before, after, id, cashDelta, digitalDelta) {
+      return after.keys().hasOnly(['cashPaise', 'digitalPaise', 'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']) &&
+        validAmount(after.cashPaise, 0) && validAmount(after.digitalPaise, 0) &&
+        after.cashPaise == before.cashPaise + cashDelta && after.digitalPaise == before.digitalPaise + digitalDelta &&
+        after.updatedAt == request.time && after.lastOperationId == id &&
+        after.schemaVersion is int && after.schemaVersion == before.schemaVersion &&
+        after.revision is int && after.revision == before.revision + 1 && after.revision <= 2147483647;
+    }
+
+    function validLedgerCreation(uid, id) {
+      let receipt = getAfter(operationPath(uid, id)).data;
+      let entry = getAfter(entryPath(uid, id)).data;
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      return id is string && id.matches('[0-9a-f]{32}') &&
+        !exists(operationPath(uid, id)) && !exists(entryPath(uid, id)) &&
+        validReceipt(receipt, id) && validEntry(entry) &&
+        entry.lastOperationId == id && entry.revision == 0 && entry.createdAt == request.time &&
+        matchesCreation(entry, receipt, before) && walletMatches(before, after, id,
+          entry.wallet == 'cash' ? signedAmount(entry) : 0,
+          entry.wallet == 'digital' ? signedAmount(entry) : 0);
+    }
+
     match /users/{uid} {
       allow get: if isOwner(uid);
       allow create: if isOwner(uid) && newProfile(request.resource.data) &&
@@ -44,6 +120,17 @@ service cloud.firestore {
         allow get: if isOwner(uid);
         allow create: if isOwner(uid) && openingWallet(request.resource.data) &&
           !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
+        allow update: if isOwner(uid) && validLedgerCreation(uid, request.resource.data.lastOperationId);
+      }
+
+      match /transactions/{id} {
+        allow get: if isOwner(uid);
+        allow create: if isOwner(uid) && validLedgerCreation(uid, id);
+      }
+
+      match /operations/{id} {
+        allow get: if isOwner(uid);
+        allow create: if isOwner(uid) && validLedgerCreation(uid, id);
       }
     }
 

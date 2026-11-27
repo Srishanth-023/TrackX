@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:trackx/data/firebase_account_setup_repository.dart';
+import 'package:trackx/data/firebase_ledger_repository.dart';
+import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/main.dart' as app;
 
@@ -60,12 +62,15 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> waitFor(Finder target) async {
+    Future<void> waitFor(
+      Finder target, {
+      Matcher count = findsOneWidget,
+    }) async {
       final deadline = DateTime.now().add(const Duration(seconds: 15));
       while (target.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
         await tester.pump(const Duration(milliseconds: 150));
       }
-      expect(target, findsOneWidget);
+      expect(target, count);
     }
 
     await fill('Username', 'owner');
@@ -104,5 +109,61 @@ void main() {
     await submit('Sign in');
     await waitFor(find.text('Hi, Sam'));
     expect(auth.currentUser?.uid, uid);
+
+    await submit('Credit');
+    await fill('Amount', '125.50');
+    await submit('Save');
+    await waitFor(find.text('₹125.50'), count: findsNWidgets(2));
+
+    final ledger = FirebaseLedgerRepository(firestore, uid);
+    final debit = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.debit,
+      wallet: WalletKind.cash,
+      amountPaise: 2550,
+      note: '',
+      occurredAt: DateTime.now(),
+    );
+    await ledger.commit(debit);
+    await ledger.commit(debit);
+    final wallet =
+        (await profile
+                .collection('wallets')
+                .doc('current')
+                .get(const GetOptions(source: Source.server)))
+            .data();
+    expect(wallet?['cashPaise'], 10000);
+    expect(wallet?['revision'], 2);
+
+    await Future.wait([
+      ledger.commit(
+        LedgerIntent(
+          operationId: LedgerIntent.newOperationId(),
+          kind: EntryKind.adjustment,
+          wallet: WalletKind.cash,
+          amountPaise: 11500,
+          note: '',
+          occurredAt: DateTime.now(),
+        ),
+      ),
+      ledger.commit(
+        LedgerIntent(
+          operationId: LedgerIntent.newOperationId(),
+          kind: EntryKind.credit,
+          wallet: WalletKind.cash,
+          amountPaise: 100,
+          note: '',
+          occurredAt: DateTime.now(),
+        ),
+      ),
+    ]);
+    final after =
+        (await profile
+                .collection('wallets')
+                .doc('current')
+                .get(const GetOptions(source: Source.server)))
+            .data();
+    expect(after?['revision'], 4);
+    expect(after?['cashPaise'], anyOf(11500, 11600));
   });
 }

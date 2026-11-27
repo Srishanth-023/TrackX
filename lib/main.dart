@@ -7,6 +7,7 @@ import 'app/trackx_app.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_emulator.dart';
+import 'data/firebase_ledger_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +27,7 @@ Future<AppDependencies> _initialize() async {
         sessions: FirebaseAuthSessionRepository(firebase.auth),
         accounts: FirebaseAccountSetupRepository(firebase.firestore),
       ),
+      ledgerFor: (uid) => FirebaseLedgerRepository(firebase.firestore, uid),
     );
   }
   return AppDependencies.local(environment);

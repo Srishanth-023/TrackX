@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/format_rupees.dart';
+import '../ledger/ledger.dart';
+import '../ledger/ledger_dialog.dart';
 import 'home_view_model.dart';
 
 class HomePage extends StatefulWidget {
@@ -8,10 +10,12 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.viewModel,
     required this.hasSampleData,
+    this.ledger,
   });
 
   final HomeViewModel viewModel;
   final bool hasSampleData;
+  final LedgerRepository? ledger;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -19,6 +23,48 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late Future<HomeSnapshot> _snapshot = widget.viewModel.load();
+  LedgerIntent? _unconfirmed;
+
+  Future<void> _refresh() async {
+    final snapshot = widget.viewModel.load();
+    setState(() {
+      _snapshot = snapshot;
+    });
+    try {
+      await snapshot;
+    } catch (_) {
+      // The FutureBuilder renders the read failure and its retry control.
+    }
+  }
+
+  Future<void> _open(
+    EntryKind kind, {
+    WalletKind wallet = WalletKind.cash,
+    int? balancePaise,
+  }) async {
+    final ledger = widget.ledger;
+    if (ledger == null) return;
+    final pending = _unconfirmed;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => LedgerDialog(
+        kind: pending?.kind ?? kind,
+        wallet: wallet,
+        balancePaise: balancePaise,
+        retry: pending,
+        repository: ledger,
+        onUnconfirmed: (intent) {
+          if (mounted) setState(() => _unconfirmed = intent);
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Transaction saved.')));
+      await _refresh();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,12 +88,7 @@ class _HomePageState extends State<HomePage> {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.tonal(
-                  onPressed: () {
-                    final snapshot = widget.viewModel.load();
-                    setState(() {
-                      _snapshot = snapshot;
-                    });
-                  },
+                  onPressed: _refresh,
                   child: const Text('Try again'),
                 ),
               ),
@@ -57,57 +98,89 @@ class _HomePageState extends State<HomePage> {
         final home = snapshot.data;
         final balance = home?.balance;
         final nickname = home?.nickname;
-        return ListView(
-          key: const PageStorageKey<String>('home'),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            if (nickname != null)
-              Text('Hi, $nickname', style: theme.textTheme.titleLarge),
-            if (widget.hasSampleData) ...[
-              const SizedBox(height: 4),
-              Text('Sample balances', style: theme.textTheme.bodyMedium),
-            ],
-            const SizedBox(height: 16),
-            if (balance == null)
-              const Text('No wallet balances are available yet.')
-            else ...[
-              _BalanceCard(
-                label: 'Total available',
-                paise: balance.totalPaise,
-                isTotal: true,
-              ),
-              const SizedBox(height: 12),
-              _BalanceCard(
-                label: 'Cash',
-                paise: balance.cashPaise,
-                icon: Icons.payments_outlined,
-              ),
-              const SizedBox(height: 8),
-              _BalanceCard(
-                label: 'Digital',
-                paise: balance.digitalPaise,
-                icon: Icons.account_balance_wallet_outlined,
-              ),
-            ],
-            const SizedBox(height: 16),
-            const Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonal(
-                    onPressed: null,
-                    child: Text('Credit'),
-                  ),
-                ),
-                SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.tonal(
-                    onPressed: null,
-                    child: Text('Debit'),
+        final canWrite =
+            widget.ledger != null && _unconfirmed == null && balance != null;
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            key: const PageStorageKey<String>('home'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              if (nickname != null)
+                Text('Hi, $nickname', style: theme.textTheme.titleLarge),
+              if (widget.hasSampleData) ...[
+                const SizedBox(height: 4),
+                Text('Sample balances', style: theme.textTheme.bodyMedium),
+              ],
+              const SizedBox(height: 16),
+              if (_unconfirmed case final pending?) ...[
+                const Text('TrackX couldn’t confirm the previous transaction.'),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () => _open(pending.kind),
+                    child: const Text('Check transaction status'),
                   ),
                 ),
               ],
-            ),
-          ],
+              if (balance == null)
+                const Text('No wallet balances are available yet.')
+              else ...[
+                _BalanceCard(
+                  label: 'Total available',
+                  paise: balance.totalPaise,
+                  isTotal: true,
+                ),
+                const SizedBox(height: 12),
+                _BalanceCard(
+                  label: 'Cash',
+                  paise: balance.cashPaise,
+                  icon: Icons.payments_outlined,
+                  edit: canWrite
+                      ? () => _open(
+                          EntryKind.adjustment,
+                          wallet: WalletKind.cash,
+                          balancePaise: balance.cashPaise,
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                _BalanceCard(
+                  label: 'Digital',
+                  paise: balance.digitalPaise,
+                  icon: Icons.account_balance_wallet_outlined,
+                  edit: canWrite
+                      ? () => _open(
+                          EntryKind.adjustment,
+                          wallet: WalletKind.digital,
+                          balancePaise: balance.digitalPaise,
+                        )
+                      : null,
+                ),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: canWrite
+                          ? () => _open(EntryKind.credit)
+                          : null,
+                      child: const Text('Credit'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: canWrite ? () => _open(EntryKind.debit) : null,
+                      child: const Text('Debit'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
@@ -120,12 +193,14 @@ class _BalanceCard extends StatelessWidget {
     required this.paise,
     this.icon,
     this.isTotal = false,
+    this.edit,
   });
 
   final String label;
   final int paise;
   final IconData? icon;
   final bool isTotal;
+  final VoidCallback? edit;
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +245,12 @@ class _BalanceCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (edit != null)
+              IconButton(
+                onPressed: edit,
+                tooltip: 'Edit $label balance',
+                icon: const Icon(Icons.edit_outlined),
+              ),
           ],
         ),
       ),

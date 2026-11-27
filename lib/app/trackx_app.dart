@@ -44,6 +44,7 @@ class _TrackXAppState extends State<TrackXApp> {
                     hasSampleData: false,
                   ),
                   signOut: onboarding.sessions.signOut,
+                  ledger: dependencies.ledgerFor?.call(uid),
                 ),
               );
             }
