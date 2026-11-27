@@ -1,0 +1,168 @@
+# TrackX — Application Architecture
+
+**Status:** Implementation blueprint, reconstructed from TrackX research reports; pending decisions must be approved before the affected feature is implemented. Cloud Firestore is confirmed.
+
+## 1. Product scope
+
+TrackX is a personal mobile expense tracker, not a banking or payment application. It records manually entered money movements, current balances and graphical spending analysis. Currency is INR, formatted to two decimal places. The application should be elegant, responsive, secure and maintainable without unnecessary infrastructure.
+
+| Layer | Technology |
+|---|---|
+| Mobile | Flutter / Dart, Material 3 |
+| Charts | fl_chart |
+| Database | Cloud Firestore (not Realtime Database) |
+| Identity | Firebase Authentication; provider pending approval |
+| App attestation | Firebase App Check |
+| Proposed state / DI | provider, ChangeNotifier ViewModels |
+| Proposed navigation | go_router, persistent bottom navigation |
+| Formatting | intl; timezone support after reporting policy approval |
+| Testing | flutter_test, integration_test, Firebase Emulator Suite |
+
+Use compatible stable versions at implementation time; commit the application lockfile. Avoid additional services unless justified. No bank integration, automatic SMS scraping, payment execution, category management, custom backend or ML is in scope by default. Cloud Functions may be justified for privileged deletion or integrity operations if client Security Rules cannot safely express them.
+
+## 2. User flow
+
+```mermaid
+flowchart TD
+  A[Launch / original logo animation] --> B[Initialize Firebase and restore Auth state]
+  B --> C{Authenticated profile complete?}
+  C -->|No| D[Landing: username and nickname]
+  D --> E[Approved authentication flow]
+  E --> F[Idempotent profile and wallet initialization]
+  F --> G[Home]
+  C -->|Yes| G
+  G --> H[Credit or Debit dialog]
+  H --> I[Validate amount, wallet and note]
+  I --> J[Atomic Firestore transaction]
+  J -->|Committed| G
+  J -->|Error| K[Show error and retry safely]
+  K --> H
+  G <--> L[Analytics]
+  G <--> M[Logs]
+  G <--> N[Settings]
+  M --> O[Transaction details and edit]
+  O --> J
+  G --> P[Edit cash or digital balance]
+  P --> J
+```
+
+### Startup
+
+Use a native splash while Flutter starts, followed by an original short logo animation inspired by the polish of BookMyShow (no copied assets or animation sequence). Owner supplies logo. Initialize Firebase concurrently; route only after auth/profile state is known. No artificial multi-second delay. Honor reduced-motion settings. Offer retry on startup failure; never silently create a second user because a network read failed.
+
+### Page 0 — Landing
+
+Username and nickname are profile fields, not passwords or secure identifiers. Validate trimmed values, show loading, prevent duplicate submissions. Proposed anonymous Auth baseline creates a Firebase UID and a matching Firestore profile; anonymous identity may be lost after reinstall or device loss, so explain recovery limitations and obtain approval before enabling it in production. An approved recoverable credential can be linked without changing UID. If profile initialization fails, retry for the existing UID. Missing profile and connectivity errors are distinct states.
+
+### Page 1 — Home
+
+Greeting with nickname, large total available, separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) buttons sit above Material 3 bottom navigation. Dialog: amount (decimal INR), Cash/Digital selector, small note, submit/cancel; disable submit while in flight. Create occurrence time automatically and persist server creation time. Show confirmation only after the atomic commit; if result is uncertain, retry the same operation ID. A compact timestamp and transaction details/edit are accessible from Logs. Editing a wallet amount is proposed as a signed adjustment, not a silent overwrite; obtain approval first.
+
+### Page 2 — Analytics
+
+Default General / Cash-flow & balance overview. Provide interactive Daily, Weekly, Monthly, Yearly selectors, with date navigation, tooltips, accessible chart descriptions and numeric alternatives. Proposed chart mapping:
+
+| View | Suggested breakdown |
+|---|---|
+| General | Current balance, cash/digital, all-time totals or explicitly labeled selected coverage; trend |
+| Daily | Hourly credits/debits |
+| Weekly | Daily credit/debit grouped bars |
+| Monthly | Daily or weekly buckets |
+| Yearly | Monthly buckets |
+
+Display credits, debits, net flow (credits minus debits), cash/digital spending split, trend. Adjustment entries must be separated from income/spending. Use line or grouped bar charts; use donut only for meaningful nonnegative parts of a whole. Never plot negative balances as pie slices. Empty periods show zero with explanatory text; unavailable data is not zero. Use exact integer paise for calculations and convert to double only at chart boundary. Avoid an unbounded all-time collection scan: use Firestore aggregation queries for filtered totals when appropriate, and bounded trend windows. Add materialized period rollups only once measured scale justifies them, updated atomically or explicitly reconciled. Use half-open UTC ranges derived from approved reporting timezone and week start; re-bucket after occurrence edits.
+
+### Page 3 — Logs
+
+Newest-first ledger history, showing direction, amount, wallet, note and compact date/time. Proposed filter chips for all/credit/debit and cash/digital; paginate by document cursor, not offset. Credit/debit edits show previous values and require explicit save. Date/time may be edited; immutable server creation time is retained. Use optimistic concurrency via revision; stale edits prompt reload rather than silently overwriting. Deletion or reversal behavior awaits approval.
+
+### Page 4 — Settings
+
+General profile and app preferences; proposed theme/system mode, about/version. Clear Cache removes only approved local cached data, not cloud documents or credentials; explain SDK limitations and re-fetch on next sync. Clear Data is destructive and must have an explicit approved scope, confirmation, safe resumable process and verification. Account deletion is a separate pending decision. Never implement remote deletion by deleting a parent document alone.
+
+## 3. Design system (delegated design proposal)
+
+Material 3 ColorScheme from seed `#4946B8`; neutral light surface `#F8F9FC`, dark surface `#14151B`. Semantic credit `#147D58`, debit `#B42335`, neutral digital accent `#4164AA`; derive accessible dark variants and verify actual contrast. Use semantic tokens, not hardcoded page colors. Inter Variable, bundled with license (system fallback supports rupee glyph); tabular figures for monetary amounts. Suggested scale: 32–36sp balance, 22sp headings, 16sp body, 12–14sp metadata; support larger system text. Spacing 4/8/12/16/24/32dp, 16dp page gutters, 16dp card radius. 48dp touch targets; avoid color-only distinctions. Use consistent Material dialogs, NavigationBar and restrained motion. Test small phones, landscape, large text and keyboard insets. No heavy gradients or gratuitous animation.
+
+## 4. Software boundaries
+
+```text
+lib/
+  main.dart
+  app/                  # bootstrap, router, theme, dependency injection
+  core/                 # money, date/time, typed failures, shared UI
+  features/
+    onboarding/         # presentation, viewmodels, domain/data as needed
+    home/
+    ledger/             # transaction entity, repository contract, mutations
+    analytics/
+    logs/
+    settings/
+  data/                 # Firebase adapters and shared repositories
+  firebase_options.dart # environment-specific generated configuration
+assets/                 # logo, licensed fonts
+ test/                  # mirrors lib/
+ integration_test/
+ firestore.rules
+ firestore.indexes.json
+ firebase.json
+```
+
+View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
+
+## 5. Firestore model (proposed schema v1)
+
+All paths scoped to Auth UID. No global username lookup unless approved. Documents have schemaVersion and validated keys. No client-supplied owner UID determines authorization.
+
+| Path | Fields |
+|---|---|
+| `users/{uid}` | username, nickname, currency=`INR`, schemaVersion, createdAt, updatedAt |
+| `users/{uid}/wallets/current` | cashPaise:int, digitalPaise:int, revision:int, lastOperationId:string, updatedAt, schemaVersion |
+| `users/{uid}/transactions/{entryId}` | kind:credit/debit/(adjustment pending), wallet:cash/digital, amountPaise:int (positive), note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion; signed adjustment direction if approved |
+| `users/{uid}/operations/{operationId}` | entryId, action, canonical request fingerprint or validated payload, result revision, createdAt; immutable receipt for retry and rule validation |
+
+Optional future paths: audit revisions and period aggregates, only after approval and schema review. Derive totalPaise from cashPaise + digitalPaise rather than store redundant totals; never directly write total. Initialize approved opening balances consistently with ledger (zero initialization is a proposal, not a product decision). All amount fields integer paise; bound amount and wallet range before writes. Store Firestore Timestamps, not formatted date strings. `createdAt` immutable and server-assigned; `occurredAt` editable; `updatedAt` server-assigned. Default occurrence time is device now with server audit time separately. Handle unresolved server timestamps explicitly.
+
+### Ledger invariants and writes
+
+- Define signed contribution: credit = +amount, debit = -amount, adjustment = signed delta if approved. Wallet totals equal opening balance plus contributions. Display total from both wallet values.
+- Use Firestore `runTransaction` for all balance-changing operations (latest research baseline). Read wallet, operation receipt and affected entry before writing; use stable operation UUID generated once outside transaction callback. Validate expected revision, authorization, bounds and policy. Atomically write entry, wallet and operation receipt. All reads precede writes. No external side effects inside retriable callbacks.
+- Create: apply signed contribution once. Edit: subtract old contribution from its previous wallet, then apply new contribution to its new wallet; update entry revision and timestamps. A note-only or time-only edit has zero monetary delta but remains consistent. An adjustment applies the difference between requested and existing balance inside the transaction. Delete/reverse is not enabled until approved.
+- Receipt replay: if operation exists and matches the canonical request, return committed result without mutation; if mismatched, reject. Disable duplicate taps but do not rely on UI for idempotency. Use one operation per atomic request. Never reuse an ID for a different intent.
+- Client transactions require connectivity; allow clearly labeled cached reads only if approved. Do not queue financial writes without an explicit conflict/retry policy. Distinguish cache from server state. Negative balance behavior and allowed maximums must be approved. For a disallowed negative balance, reject the whole operation.
+- Security Rules must validate ownership, schema, immutable fields, version transition and exact coupled ledger/wallet delta using get/getAfter and operation receipts. If rule complexity or access limits prevent a demonstrably correct proof, deny client mutations and propose a minimal callable Cloud Function; do not ship permissive rules.
+
+Example: cash ₹1,000.00 (100000 paise), digital ₹500.00 (50000). Cash debit ₹125.50 (12550) leaves cash 87450 and total 137450 = ₹1,374.50. Editing debit to ₹100.00 restores 2550 paise to cash.
+
+## 6. Queries, performance and reliability
+
+Listen only to profile/current wallet when relevant. Logs: order by occurredAt descending and stable document ID tie-break, limit 25–50 initially, startAfterDocument cursor. Add filters and composite indexes on actual query requirements. Analytics: date-filter and paginate; aggregate amount totals server-side where supported. Avoid listening to full ledger or storing unbounded arrays. Cache derived aggregates in memory by range and invalidate on committed changes. Measure reads per session, p95 screen load, transaction contention, chart render jank; add rollups only if justified. Per-user wallet summary contention is acceptable for a personal tracker but measure and handle transaction retries. Do not promise limitless scale or zero costs.
+
+## 7. Pending owner decisions (implementation gates)
+
+| ID | Decision | Proposal / gate |
+|---|---|---|
+| D01 | Auth and recovery | Anonymous + optional link versus recoverable sign-in from start; approve before onboarding |
+| D02 | Platforms | Android only vs Android+iOS; approve before configuration |
+| D03 | Negative balances / maximums / opening balance | Reject negative proposed; approve bounds and initialization before ledger |
+| D04 | Direct balance edit | Adjustment history proposed; approve before ledger |
+| D05 | Offline and multi-device support | Online commits, cached read only proposed; approve sync policy |
+| D06 | Reporting timezone / week start | Asia/Kolkata and Monday suggested, not assumed; approve before analytics |
+| D07 | Clear Data / Delete Account | Confirm exact scope, retention and recovery; approve before Settings |
+| D08 | Transaction deletion / audit history | Reversal or deletion, whether edit history retained; approve before Logs |
+| D09 | Note required / length | Optional short note proposed; approve limits before validation |
+| D10 | Categories | No required expense categories in v1; approve before adding |
+| D11 | Firebase location and billing | Confirm geography, budget and plan before provisioning |
+
+## 8. Verification and references
+
+See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for deployment and [STANDARDS.md](STANDARDS.md) for implementation gates. This is a design, not a tested app.
+
+- [Flutter app architecture](https://docs.flutter.dev/app-architecture/guide)
+- [Material Design for Flutter](https://docs.flutter.dev/ui/design/material)
+- [fl_chart](https://pub.dev/packages/fl_chart)
+- [Firestore data model](https://firebase.google.com/docs/firestore/data-model)
+- [Atomic transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
+- [Offline persistence](https://firebase.google.com/docs/firestore/manage-data/enable-offline)
+- [Query cursors](https://firebase.google.com/docs/firestore/query-data/query-cursors)
+- [Firestore best practices](https://firebase.google.com/docs/firestore/best-practices)
