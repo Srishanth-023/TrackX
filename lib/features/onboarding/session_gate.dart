@@ -1,0 +1,320 @@
+import 'package:flutter/material.dart';
+
+import '../home/home_view_model.dart';
+import 'account_setup.dart';
+import 'auth_landing.dart';
+import 'auth_session.dart';
+import 'startup_progress.dart';
+
+class SessionGate extends StatefulWidget {
+  const SessionGate({
+    super.key,
+    required this.repository,
+    required this.accounts,
+    required this.home,
+  });
+
+  final AuthSessionRepository repository;
+  final AccountSetupRepository accounts;
+  final Widget Function(String uid, HomeViewModel home) home;
+
+  @override
+  State<SessionGate> createState() => _SessionGateState();
+}
+
+class _SessionGateState extends State<SessionGate> {
+  late Stream<AuthSession> _session = widget.repository.watch();
+  bool _creatingAccount = false;
+  ({String uid, ProfileDraft draft})? _unfinishedProfile;
+
+  Future<void> _register(
+    String email,
+    String password,
+    ProfileDraft draft,
+  ) async {
+    setState(() => _creatingAccount = true);
+    try {
+      final uid = await widget.repository.createAccount(email, password);
+      _unfinishedProfile = (uid: uid, draft: draft);
+      await widget.accounts.initialize(uid, draft);
+      _unfinishedProfile = null;
+    } finally {
+      if (mounted) setState(() => _creatingAccount = false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      _session = widget.repository.watch();
+      _unfinishedProfile = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AuthSession>(
+    stream: _session,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const StartupProgress(message: 'Restoring your session');
+      }
+
+      final session = snapshot.data;
+      if (session == null || snapshot.connectionState == ConnectionState.done) {
+        return _SessionScreen(
+          message: 'TrackX couldn’t check your session.',
+          onRetry: () {
+            final session = widget.repository.watch();
+            setState(() {
+              _session = session;
+            });
+          },
+        );
+      }
+
+      final uid = session.uid;
+      if (uid == null) {
+        return AuthLanding(
+          signIn: widget.repository.signIn,
+          register: _register,
+          resetPassword: widget.repository.sendPasswordReset,
+        );
+      }
+      if (_creatingAccount) {
+        return const StartupProgress(message: 'Setting up your wallets');
+      }
+      final unfinished = _unfinishedProfile;
+      return _AccountGate(
+        key: ValueKey(uid),
+        uid: uid,
+        accounts: widget.accounts,
+        signOut: widget.repository.signOut,
+        home: widget.home,
+        initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
+      );
+    },
+  );
+}
+
+class _AccountGate extends StatefulWidget {
+  const _AccountGate({
+    super.key,
+    required this.uid,
+    required this.accounts,
+    required this.signOut,
+    required this.home,
+    this.initialDraft,
+  });
+
+  final String uid;
+  final AccountSetupRepository accounts;
+  final Future<void> Function() signOut;
+  final Widget Function(String uid, HomeViewModel home) home;
+  final ProfileDraft? initialDraft;
+
+  @override
+  State<_AccountGate> createState() => _AccountGateState();
+}
+
+class _AccountGateState extends State<_AccountGate> {
+  late Future<bool> _ready = widget.accounts.isInitialized(widget.uid);
+  late final HomeViewModel _home = widget.accounts.homeFor(widget.uid);
+
+  Future<void> _finish(ProfileDraft draft) async {
+    await widget.accounts.initialize(widget.uid, draft);
+    if (mounted) {
+      setState(() {
+        _ready = Future.value(true);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+    future: _ready,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const StartupProgress(message: 'Checking your profile');
+      }
+      if (snapshot.hasError) {
+        final error = snapshot.error;
+        return _SessionScreen(
+          message: error is OnboardingFailure ? error.message : 'TrackX couldn’t load your profile. Check your connection and try again.',
+          onRetry: () {
+            final ready = widget.accounts.isInitialized(widget.uid);
+            setState(() {
+              _ready = ready;
+            });
+          },
+          signOut: widget.signOut,
+        );
+      }
+      if (snapshot.data == true) return widget.home(widget.uid, _home);
+      return _ProfileSetup(
+        initialDraft: widget.initialDraft,
+        finish: _finish,
+        signOut: widget.signOut,
+      );
+    },
+  );
+}
+
+class _ProfileSetup extends StatefulWidget {
+  const _ProfileSetup({
+    required this.finish,
+    required this.signOut,
+    this.initialDraft,
+  });
+
+  final ProfileDraft? initialDraft;
+  final Future<void> Function(ProfileDraft) finish;
+  final Future<void> Function() signOut;
+
+  @override
+  State<_ProfileSetup> createState() => _ProfileSetupState();
+}
+
+class _ProfileSetupState extends State<_ProfileSetup> {
+  final _form = GlobalKey<FormState>();
+  late final _username = TextEditingController(
+    text: widget.initialDraft?.username,
+  );
+  late final _nickname = TextEditingController(
+    text: widget.initialDraft?.nickname,
+  );
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _nickname.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy || _form.currentState?.validate() != true) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      await widget.finish(ProfileDraft(_username.text, _nickname.text));
+    } on OnboardingFailure catch (failure) {
+      error = failure.message;
+    } on Exception {
+      error = 'TrackX couldn’t save your profile. Check your connection and try again.';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = error;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OnboardingScaffold(
+    title: 'Finish setting up your profile',
+    child: Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ProfileFields(
+            username: _username,
+            nickname: _nickname,
+            enabled: !_busy,
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: 12),
+            Semantics(liveRegion: true, child: Text(error)),
+          ],
+          const SizedBox(height: 20),
+          FilledButton(
+            onPressed: _busy ? null : _save,
+            child: Text(_busy ? 'Saving…' : 'Save profile'),
+          ),
+          SignOutButton(signOut: _busy ? null : widget.signOut),
+        ],
+      ),
+    ),
+  );
+}
+
+class _SessionScreen extends StatelessWidget {
+  const _SessionScreen({required this.message, this.onRetry, this.signOut});
+
+  final String message;
+  final VoidCallback? onRetry;
+  final Future<void> Function()? signOut;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('TrackX')),
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(message),
+          if (onRetry != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonal(
+                onPressed: onRetry,
+                child: const Text('Try again'),
+              ),
+            ),
+          ],
+          if (signOut != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SignOutButton(signOut: signOut),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class SignOutButton extends StatefulWidget {
+  const SignOutButton({super.key, required this.signOut});
+
+  final Future<void> Function()? signOut;
+
+  @override
+  State<SignOutButton> createState() => _SignOutButtonState();
+}
+
+class _SignOutButtonState extends State<SignOutButton> {
+  bool _busy = false;
+
+  Future<void> _signOut() async {
+    final signOut = widget.signOut;
+    if (_busy || signOut == null) return;
+    setState(() => _busy = true);
+    try {
+      await signOut();
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('TrackX couldn’t sign you out. Try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: _busy || widget.signOut == null ? null : _signOut,
+    child: const Text('Sign out'),
+  );
+}

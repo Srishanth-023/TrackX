@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phase 01 foundation and implementation blueprint for the remaining phases. Pending decisions require owner approval before implementation. Cloud Firestore is confirmed.
+**Status** Phases 01 and 02 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -11,7 +11,7 @@ TrackX is a personal mobile expense tracker, not a banking or payment applicatio
 | Mobile | Flutter / Dart, Material 3 |
 | Charts | fl_chart |
 | Database | Cloud Firestore (not Realtime Database) |
-| Identity | Firebase Authentication; provider pending approval |
+| Identity | Firebase Authentication with email and password and email-based password reset |
 | App attestation | Firebase App Check |
 | Proposed state / DI | provider, ChangeNotifier ViewModels |
 | Proposed navigation | go_router, persistent bottom navigation |
@@ -52,7 +52,7 @@ Use a native splash while Flutter starts, followed by an original short logo ani
 
 ### Page 0 — Landing
 
-Username and nickname are profile fields, not passwords or secure identifiers. Validate trimmed values, show loading, prevent duplicate submissions. Proposed anonymous Auth baseline creates a Firebase UID and a matching Firestore profile; anonymous identity may be lost after reinstall or device loss, so explain recovery limitations and obtain approval before enabling it in production. An approved recoverable credential can be linked without changing UID. If profile initialization fails, retry for the existing UID. Missing profile and connectivity errors are distinct states.
+Username and nickname are profile fields. Trim them and require one line of up to 40 characters. New users enter both names, their email, and a password. Returning users sign in with email and password. Password reset uses the account’s email address. If profile initialization fails after Auth succeeds, retry under the existing UID. Startup distinguishes a missing profile from a connectivity failure.
 
 ### Page 1 — Home
 
@@ -110,7 +110,7 @@ assets/                 # logo, licensed fonts
 
 View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
 
-Phase 01 uses constructor injection, Flutter's Material 3 `NavigationBar`, and read-only fake profile and wallet repositories. Debug builds open the navigation preview with sample data by default. `TRACKX_ENV=emulator` configures the Firebase SDKs for the local `demo-trackx` project and shows the empty wallet state. Firebase sign-in and Firestore-backed repositories come in later phases. Release startup requires a future approved cloud configuration. All Phase 01 financial data comes from in-memory fixtures.
+Phase 01 uses constructor injection, Flutter's Material 3 `NavigationBar`, and read-only fake profile and wallet repositories. Debug builds open the navigation preview with sample data by default. Phase 02 restores existing credentials and supports email sign-in and account setup in `TRACKX_ENV=emulator` using the local `demo-trackx` project. New accounts create the profile and zero wallet together in a Firestore transaction. The Flutter splash animates a temporary wordmark while initialization runs and honors reduced motion. Release startup requires an approved cloud configuration. All preview financial data comes from in-memory fixtures.
 
 ## 5. Firestore model (proposed schema v1)
 
@@ -123,7 +123,7 @@ All paths scoped to Auth UID. No global username lookup unless approved. Documen
 | `users/{uid}/transactions/{entryId}` | kind:credit/debit/(adjustment pending), wallet:cash/digital, amountPaise:int (positive), note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion; signed adjustment direction if approved |
 | `users/{uid}/operations/{operationId}` | entryId, action, canonical request fingerprint or validated payload, result revision, createdAt; immutable receipt for retry and rule validation |
 
-Optional future paths: audit revisions and period aggregates, only after approval and schema review. Derive totalPaise from cashPaise + digitalPaise rather than store redundant totals; never directly write total. Initialize approved opening balances consistently with ledger (zero initialization is a proposal, not a product decision). All amount fields integer paise; bound amount and wallet range before writes. Store Firestore Timestamps, not formatted date strings. `createdAt` immutable and server-assigned; `occurredAt` editable; `updatedAt` server-assigned. Default occurrence time is device now with server audit time separately. Handle unresolved server timestamps explicitly.
+Optional future paths include audit revisions and period aggregates after approval and schema review. Derive `totalPaise` from cash and digital balances. New accounts start both wallets at zero. Store amounts as integer paise and enforce the approved amount and wallet limits before writes. Store absolute instants as Firestore Timestamps. `createdAt` is immutable and server-assigned, `occurredAt` is editable, and `updatedAt` is server-assigned. New entries use the current device time for occurrence and the server time for auditing. Handle unresolved server timestamps explicitly.
 
 ### Ledger invariants and writes
 
@@ -131,7 +131,7 @@ Optional future paths: audit revisions and period aggregates, only after approva
 - Use Firestore `runTransaction` for all balance-changing operations (latest research baseline). Read wallet, operation receipt and affected entry before writing; use stable operation UUID generated once outside transaction callback. Validate expected revision, authorization, bounds and policy. Atomically write entry, wallet and operation receipt. All reads precede writes. No external side effects inside retriable callbacks.
 - Create: apply signed contribution once. Edit: subtract old contribution from its previous wallet, then apply new contribution to its new wallet; update entry revision and timestamps. A note-only or time-only edit has zero monetary delta but remains consistent. An adjustment applies the difference between requested and existing balance inside the transaction. Delete/reverse is not enabled until approved.
 - Receipt replay: if operation exists and matches the canonical request, return committed result without mutation; if mismatched, reject. Disable duplicate taps but do not rely on UI for idempotency. Use one operation per atomic request. Never reuse an ID for a different intent.
-- Client transactions require connectivity; allow clearly labeled cached reads only if approved. Do not queue financial writes without an explicit conflict/retry policy. Distinguish cache from server state. Negative balance behavior and allowed maximums must be approved. For a disallowed negative balance, reject the whole operation.
+- Financial reads and transactions require server connectivity. Reject an operation in full if it would make a wallet negative or exceed its approved bound. Retain the operation ID while retrying an uncertain result.
 - Security Rules must validate ownership, schema, immutable fields, version transition and exact coupled ledger/wallet delta using get/getAfter and operation receipts. If rule complexity or access limits prevent a demonstrably correct proof, deny client mutations and propose a minimal callable Cloud Function; do not ship permissive rules.
 
 Example: cash ₹1,000.00 (100000 paise), digital ₹500.00 (50000). Cash debit ₹125.50 (12550) leaves cash 87450 and total 137450 = ₹1,374.50. Editing debit to ₹100.00 restores 2550 paise to cash.
@@ -144,17 +144,19 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 
 | ID | Decision | Status / gate |
 |---|---|---|
-| D01 | Auth and recovery | Anonymous + optional link versus recoverable sign-in from start; approve before onboarding |
+| D01 | Auth and recovery | Approved 2026-11-27. Email and password sign-in with email password reset. |
 | D02 | Platforms | Approved 2026-11-27. Android only. |
-| D03 | Negative balances / maximums / opening balance | Reject negative proposed; approve bounds and initialization before ledger |
-| D04 | Direct balance edit | Adjustment history proposed; approve before ledger |
-| D05 | Offline and multi-device support | Online commits, cached read only proposed; approve sync policy |
+| D03 | Negative balances / maximums / opening balance | Approved 2026-11-27. Start both wallets at ₹0.00, reject negative balances, and cap each entry and wallet at ₹10,00,000.00. |
+| D04 | Direct balance edit | Approved 2026-11-27. Balance edits create ledger adjustments. |
+| D05 | Offline and multi-device support | Approved 2026-11-27. Online-only writes, server-confirmed reads, and multi-device access through the same sign-in. |
 | D06 | Reporting timezone / week start | Asia/Kolkata and Monday suggested, not assumed; approve before analytics |
 | D07 | Clear Data / Delete Account | Confirm exact scope, retention and recovery; approve before Settings |
 | D08 | Transaction deletion / audit history | Reversal or deletion, whether edit history retained; approve before Logs |
-| D09 | Note required / length | Optional short note proposed; approve limits before validation |
+| D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
 | D10 | Categories | No required expense categories in v1; approve before adding |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
+
+The owner approved a temporary TrackX wordmark until the original logo is available. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
 
 ## 8. Verification and references
 

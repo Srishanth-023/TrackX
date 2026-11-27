@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../features/onboarding/session_gate.dart';
+import '../features/onboarding/startup_progress.dart';
 import 'app_dependencies.dart';
 import 'app_shell.dart';
 import 'trackx_theme.dart';
@@ -26,16 +28,25 @@ class _TrackXAppState extends State<TrackXApp> {
         future: _dependencies,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const Scaffold(
-              body: Center(
-                child: CircularProgressIndicator(
-                  semanticsLabel: 'Starting TrackX',
-                ),
-              ),
-            );
+            return const StartupProgress(message: 'Starting TrackX');
           }
           final dependencies = snapshot.data;
           if (dependencies != null) {
+            final onboarding = dependencies.onboarding;
+            if (onboarding != null) {
+              return SessionGate(
+                repository: onboarding.sessions,
+                accounts: onboarding.accounts,
+                home: (uid, home) => AppShell(
+                  key: ValueKey(uid),
+                  dependencies: AppDependencies(
+                    home: home,
+                    hasSampleData: false,
+                  ),
+                  signOut: onboarding.sessions.signOut,
+                ),
+              );
+            }
             return AppShell(dependencies: dependencies);
           }
           return Scaffold(

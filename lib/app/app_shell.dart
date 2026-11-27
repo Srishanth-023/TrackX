@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../features/home/home_page.dart';
+import '../features/onboarding/session_gate.dart';
 import 'app_dependencies.dart';
 
 enum _Destination {
@@ -17,9 +18,10 @@ enum _Destination {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.dependencies});
+  const AppShell({super.key, required this.dependencies, this.signOut});
 
   final AppDependencies dependencies;
+  final Future<void> Function()? signOut;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -46,9 +48,20 @@ class _AppShellState extends State<AppShell> {
             ),
             const _EmptyPage(message: 'No spending data to chart yet.'),
             const _EmptyPage(message: 'No ledger entries to show yet.'),
-            const _EmptyPage(
-              message: 'Preferences are unavailable in this build.',
-            ),
+            if (widget.signOut case final signOut?)
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SignOutButton(signOut: signOut),
+                  ),
+                ],
+              )
+            else
+              const _EmptyPage(
+                message: 'Preferences are unavailable in this build.',
+              ),
           ],
         ),
       ),

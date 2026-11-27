@@ -4,6 +4,8 @@ import 'package:flutter/widgets.dart';
 import 'app/app_dependencies.dart';
 import 'app/app_environment.dart';
 import 'app/trackx_app.dart';
+import 'data/firebase_account_setup_repository.dart';
+import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_emulator.dart';
 
 void main() {
@@ -17,7 +19,14 @@ Future<AppDependencies> _initialize() async {
     isDebug: kDebugMode,
   );
   if (environment == AppEnvironment.emulator) {
-    await configureFirebaseEmulator();
+    final firebase = await configureFirebaseEmulator();
+    return AppDependencies.local(
+      environment,
+      onboarding: (
+        sessions: FirebaseAuthSessionRepository(firebase.auth),
+        accounts: FirebaseAccountSetupRepository(firebase.firestore),
+      ),
+    );
   }
   return AppDependencies.local(environment);
 }

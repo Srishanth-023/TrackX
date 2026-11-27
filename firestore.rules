@@ -2,6 +2,51 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function walletPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/wallets/current;
+    }
+
+    function validProfileName(value) {
+      return value is string && value.size() <= 40 &&
+        value.matches('[^[:space:]](.*[^[:space:]])?') &&
+        !value.matches('.*[[:cntrl:]].*');
+    }
+
+    function newProfile(data) {
+      return data.keys().hasOnly(['username', 'nickname', 'currency', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+        validProfileName(data.username) && validProfileName(data.nickname) &&
+        data.currency == 'INR' && data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function openingWallet(data) {
+      return data.keys().hasOnly(['cashPaise', 'digitalPaise', 'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']) &&
+        data.cashPaise is int && data.cashPaise == 0 &&
+        data.digitalPaise is int && data.digitalPaise == 0 &&
+        data.revision is int && data.revision == 0 && data.lastOperationId == '' &&
+        data.schemaVersion is int && data.schemaVersion == 1 && data.updatedAt == request.time;
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow create: if isOwner(uid) && newProfile(request.resource.data) &&
+        !exists(walletPath(uid)) && openingWallet(getAfter(walletPath(uid)).data);
+
+      match /wallets/current {
+        allow get: if isOwner(uid);
+        allow create: if isOwner(uid) && openingWallet(request.resource.data) &&
+          !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -1,0 +1,114 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../features/home/home_view_model.dart';
+import '../features/onboarding/account_setup.dart';
+import '../features/onboarding/auth_session.dart';
+
+class FirebaseAccountSetupRepository implements AccountSetupRepository {
+  const FirebaseAccountSetupRepository(this._firestore);
+
+  final FirebaseFirestore _firestore;
+
+  DocumentReference<Map<String, dynamic>> _profile(String uid) =>
+      _firestore.collection('users').doc(uid);
+
+  DocumentReference<Map<String, dynamic>> _wallet(String uid) =>
+      _profile(uid).collection('wallets').doc('current');
+
+  @override
+  Future<bool> isInitialized(String uid) =>
+      _firestore.runTransaction((transaction) async {
+        final profile = await transaction.get(_profile(uid));
+        final wallet = await transaction.get(_wallet(uid));
+        return _validatePair(profile, wallet);
+      });
+
+  @override
+  Future<void> initialize(String uid, ProfileDraft draft) async {
+    if (ProfileDraft.validateName(draft.username) != null ||
+        ProfileDraft.validateName(draft.nickname) != null) {
+      throw const OnboardingFailure('Check the username and nickname.');
+    }
+    await _firestore.runTransaction((transaction) async {
+      final profile = await transaction.get(_profile(uid));
+      final wallet = await transaction.get(_wallet(uid));
+      if (_validatePair(profile, wallet)) return;
+
+      transaction.set(profile.reference, {
+        'username': draft.username,
+        'nickname': draft.nickname,
+        'currency': 'INR',
+        'schemaVersion': 1,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      transaction.set(wallet.reference, {
+        'cashPaise': 0,
+        'digitalPaise': 0,
+        'revision': 0,
+        'lastOperationId': '',
+        'schemaVersion': 1,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  bool _validatePair(
+    DocumentSnapshot<Map<String, dynamic>> profile,
+    DocumentSnapshot<Map<String, dynamic>> wallet,
+  ) {
+    if (profile.exists != wallet.exists) {
+      throw const OnboardingFailure(
+        'Your account setup is incomplete. Try again later.',
+      );
+    }
+    if (profile.exists) {
+      final profileData = profile.data();
+      final walletData = wallet.data();
+      if (profileData?['username'] is! String ||
+          profileData?['nickname'] is! String ||
+          profileData?['currency'] != 'INR' ||
+          walletData?['cashPaise'] is! int ||
+          walletData?['digitalPaise'] is! int) {
+        throw const OnboardingFailure(
+          'TrackX couldn’t read your account details.',
+        );
+      }
+    }
+    return profile.exists;
+  }
+
+  @override
+  HomeViewModel homeFor(String uid) {
+    final repository = _FirebaseHomeRepository(_profile(uid), _wallet(uid));
+    return HomeViewModel(wallet: repository, profile: repository);
+  }
+}
+
+class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
+  const _FirebaseHomeRepository(this._profile, this._wallet);
+
+  final DocumentReference<Map<String, dynamic>> _profile;
+  final DocumentReference<Map<String, dynamic>> _wallet;
+
+  @override
+  Future<String?> readNickname() async {
+    final data = (await _profile.get(const GetOptions(source: Source.server)))
+        .data();
+    final nickname = data?['nickname'];
+    if (nickname is! String) throw const FormatException('Invalid profile.');
+    return nickname;
+  }
+
+  @override
+  Future<WalletBalance?> readBalance() async {
+    final data = (await _wallet.get(const GetOptions(source: Source.server)))
+        .data();
+    final cash = data?['cashPaise'];
+    final digital = data?['digitalPaise'];
+    if (cash is! int || digital is! int) {
+      throw const FormatException('Invalid wallet.');
+    }
+    return WalletBalance(cashPaise: cash, digitalPaise: digital);
+  }
+}

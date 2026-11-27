@@ -17,7 +17,7 @@ The emulators run without a Firebase account. Use the separately approved dev an
 
 1. Once cloud setup is authorized, create the approved dev project on Spark. TrackX's in-app charts use Firestore data.
 2. Under Build → Firestore Database, create the database in the approved location, in production/locked mode (not open test mode).
-3. Under Authentication → Sign-in method, enable only the approved provider. Anonymous Auth is a proposal pending D01; do not enable it for production until account recovery is resolved. Username and nickname are Firestore profile fields.
+3. Under Authentication → Sign-in method, enable Email/Password. Review the password reset email template before release. Username and nickname are Firestore profile fields.
 4. From the Flutter app root, configure the approved Android app using the owner's application ID. Add Firebase packages when their features are implemented.
 
 ```bash
@@ -42,26 +42,15 @@ Future<void> initializeFirebase() async {
 }
 ```
 
-Listen to `FirebaseAuth.instance.authStateChanges()`; use authenticated UID exclusively for path construction. Distinguish offline failure from missing profile. For anonymous auth if approved, `signInAnonymously()` is called only when no existing session and the user initiates onboarding. Explain recovery limitations; use `linkWithCredential` for approved account upgrade, and handle credential-already-in-use with an explicit merge decision rather than creating or moving financial data silently.
+The app listens to `FirebaseAuth.instance.authStateChanges()` and uses the authenticated UID for Firestore paths. Existing users restore the same account after sign-in. A profile lookup error leads to a retry, while an account with no profile and wallet enters setup. Password reset shows the same confirmation for known and unknown email addresses.
 
 ## 3. Version-controlled rules, indexes and emulators
 
 Use `flutter run --dart-define=TRACKX_ENV=emulator` on an Android virtual device. The SDK maps to host loopback through `10.0.2.2`. Auth listens on port 9099 and Firestore on port 8180. The app initializes Firebase with `demo-trackx`, points both SDKs at the emulators, and disables Firestore persistence before feature access. Cleartext to the emulator host is allowed in the Android debug manifest.
 
-`firebase.json` and `.firebaserc` select the local emulators and demo project. The checked-in baseline denies all client reads and writes:
+The debug emulator entry point supports email and password sign-in, account creation, and password reset. Emulator password reset links appear in Auth emulator output. Account creation writes the INR profile and zero wallet atomically. Repeat setup preserves the existing account data.
 
-```text
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
-```
-
-This intentionally blocks every client operation. Implement explicit per-path rules as each phase lands; do not use broad owner-only recursive write grants, test mode or `allow write: if request.auth != null`. Rules do not filter query results; queries must be compatible with allowed paths and constraints. Admin SDK bypasses Rules: server handlers must enforce auth/authorization/validation and IAM separately.
+`firebase.json` and `.firebaserc` select the local emulators and demo project. The Phase 02 rules allow matching owners to get their profile and current wallet and to create both documents in the same request. Every other path and operation falls through to the default denial. Queries must match the path permissions and constraints. Admin SDK operations bypass Rules and depend on IAM and application authorization.
 
 ### Required production rule behavior (specification, not complete executable rules)
 
@@ -79,7 +68,7 @@ For Logs use `orderBy('occurredAt', descending: true)` with stable document-ID t
 
 ## 4. Rules tests and integrity tests
 
-The foundation tests use Node's built-in runner and the Firebase rules testing SDK against the loaded `firestore.rules`. They cover denied reads and writes for an unauthenticated client, a different UID, and a matching UID. Run them from the repository root:
+The rules tests use Node's built-in runner and the Firebase rules testing SDK against the loaded `firestore.rules`. They cover valid bootstrap, malformed and partial writes, and access across UIDs. Run them from the repository root:
 
 ```bash
 npm --prefix rules-tests run test:emulator

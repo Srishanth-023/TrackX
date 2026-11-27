@@ -36,3 +36,7 @@ npm --prefix rules-tests run test:emulator
 ```
 
 See [Firebase setup](FIREBASE_SETUP.md) for the Android emulator build configuration and [Architecture](ARCHITECTURE.md) for the decision log.
+
+## Run onboarding locally
+
+Start the Firebase Auth and Firestore emulators, then use an Android virtual device to sign up, reset a password, and sign back in with the same account. The emulators use the `demo-trackx` project. See the [Firebase setup](FIREBASE_SETUP.md) for commands and the Android integration test.
