@@ -125,6 +125,7 @@ service cloud.firestore {
 
       match /transactions/{id} {
         allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
         allow create: if isOwner(uid) && validLedgerCreation(uid, id);
       }
 

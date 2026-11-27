@@ -1,0 +1,195 @@
+import '../../core/reporting_time.dart';
+import '../ledger/ledger.dart';
+
+enum ReportPeriod {
+  general('General'),
+  daily('Daily'),
+  weekly('Weekly'),
+  monthly('Monthly'),
+  yearly('Yearly');
+
+  const ReportPeriod(this.label);
+  final String label;
+}
+
+class DateWindow {
+  const DateWindow(this.start, this.end);
+  final DateTime start;
+  final DateTime end;
+
+  bool contains(DateTime instant) =>
+      !instant.isBefore(start) && instant.isBefore(end);
+}
+
+DateWindow reportWindow(ReportPeriod period, DateTime anchor) {
+  final local = reportingTime(anchor);
+  final year = local.year;
+  final month = local.month;
+  final day = local.day;
+  final monday = day - local.weekday + DateTime.monday;
+  return switch (period) {
+    ReportPeriod.general => DateWindow(
+      reportingDate(year, month, day - 29),
+      reportingDate(year, month, day + 1),
+    ),
+    ReportPeriod.daily => DateWindow(
+      reportingDate(year, month, day),
+      reportingDate(year, month, day + 1),
+    ),
+    ReportPeriod.weekly => DateWindow(
+      reportingDate(year, month, monday),
+      reportingDate(year, month, monday + 7),
+    ),
+    ReportPeriod.monthly => DateWindow(
+      reportingDate(year, month, 1),
+      reportingDate(year, month + 1, 1),
+    ),
+    ReportPeriod.yearly => DateWindow(
+      reportingDate(year, 1, 1),
+      reportingDate(year + 1, 1, 1),
+    ),
+  };
+}
+
+DateTime shiftReport(ReportPeriod period, DateTime anchor, int step) {
+  final local = reportingTime(anchor);
+  final start = reportingTime(reportWindow(period, anchor).start);
+  return switch (period) {
+    ReportPeriod.general => reportingDate(
+      local.year,
+      local.month,
+      local.day + step * 30,
+    ),
+    ReportPeriod.daily => reportingDate(
+      local.year,
+      local.month,
+      local.day + step,
+    ),
+    ReportPeriod.weekly => reportingDate(
+      start.year,
+      start.month,
+      start.day + step * 7,
+    ),
+    ReportPeriod.monthly => reportingDate(start.year, start.month + step, 1),
+    ReportPeriod.yearly => reportingDate(start.year + step, 1, 1),
+  };
+}
+
+class CashFlowBucket {
+  const CashFlowBucket(this.start, this.creditPaise, this.debitPaise);
+
+  final DateTime start;
+  final int creditPaise;
+  final int debitPaise;
+}
+
+class CashFlowReport {
+  const CashFlowReport({
+    required this.window,
+    required this.buckets,
+    required this.creditPaise,
+    required this.cashDebitPaise,
+    required this.digitalDebitPaise,
+    required this.adjustments,
+  });
+
+  final DateWindow window;
+  final List<CashFlowBucket> buckets;
+  final int creditPaise;
+  final int cashDebitPaise;
+  final int digitalDebitPaise;
+  final int adjustments;
+  int get debitPaise => cashDebitPaise + digitalDebitPaise;
+  int get netPaise => creditPaise - debitPaise;
+}
+
+CashFlowReport summarize(
+  ReportPeriod period,
+  DateWindow window,
+  Iterable<LedgerEntry> entries,
+) {
+  final start = reportingTime(window.start);
+  final buckets = <DateTime>[];
+  for (var index = 0; ; index++) {
+    final boundary = switch (period) {
+      ReportPeriod.daily => reportingDate(
+        start.year,
+        start.month,
+        start.day,
+        index,
+      ),
+      ReportPeriod.yearly => reportingDate(start.year, start.month + index, 1),
+      _ => reportingDate(start.year, start.month, start.day + index),
+    };
+    if (!boundary.isBefore(window.end)) break;
+    buckets.add(boundary);
+  }
+
+  final credit = List<int>.filled(buckets.length, 0);
+  final debit = List<int>.filled(buckets.length, 0);
+  var cashDebit = 0;
+  var digitalDebit = 0;
+  var adjustments = 0;
+
+  for (final entry in entries) {
+    if (!window.contains(entry.occurredAt)) continue;
+    if (entry.kind == EntryKind.adjustment) {
+      adjustments++;
+      continue;
+    }
+    final bucket = buckets.lastIndexWhere(
+      (boundary) => !entry.occurredAt.isBefore(boundary),
+    );
+    if (entry.kind == EntryKind.credit) {
+      credit[bucket] += entry.amountPaise;
+    } else {
+      debit[bucket] += entry.amountPaise;
+      if (entry.wallet == WalletKind.cash) {
+        cashDebit += entry.amountPaise;
+      } else {
+        digitalDebit += entry.amountPaise;
+      }
+    }
+  }
+
+  return CashFlowReport(
+    window: window,
+    buckets: List.unmodifiable([
+      for (var index = 0; index < buckets.length; index++)
+        CashFlowBucket(buckets[index], credit[index], debit[index]),
+    ]),
+    creditPaise: credit.fold(0, (sum, amount) => sum + amount),
+    cashDebitPaise: cashDebit,
+    digitalDebitPaise: digitalDebit,
+    adjustments: adjustments,
+  );
+}
+
+Future<CashFlowReport> loadCashFlow(
+  LedgerRepository repository,
+  ReportPeriod period,
+  DateTime anchor,
+) async {
+  final window = reportWindow(period, anchor);
+  final entries = <String, LedgerEntry>{};
+  var scanned = 0;
+  LedgerCursor? next;
+  do {
+    final page = await repository.fetchPage(
+      start: window.start,
+      end: window.end,
+      after: next,
+    );
+    scanned += page.entries.length;
+    for (final entry in page.entries) {
+      entries[entry.id] = entry;
+    }
+    if (scanned > 5000) {
+      throw const LedgerFailure(
+        'This period has more than 5,000 entries. Choose a shorter period.',
+      );
+    }
+    next = page.next;
+  } while (next != null);
+  return summarize(period, window, entries.values);
+}

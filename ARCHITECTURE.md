@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phases 01–03 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
+**Status** Phases 01–04 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -59,6 +59,10 @@ Username and nickname are profile fields. Trim them and require one line of up t
 Greeting with nickname, large total available, separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) buttons sit above Material 3 bottom navigation. Dialog: amount (decimal INR), Cash/Digital selector, small note, submit/cancel; disable submit while in flight. Create occurrence time automatically and persist server creation time. Show confirmation only after the atomic commit; if result is uncertain, retry the same operation ID. A compact timestamp and transaction details/edit are accessible from Logs. Editing a wallet amount is proposed as a signed adjustment, not a silent overwrite; obtain approval first.
 
 ### Page 2 — Analytics
+
+General reports cover the selected 30 calendar days and show the current wallet balance separately. Daily, Weekly, Monthly, and Yearly reports use hours, days, days, and months respectively. Each view shows its coverage in Asia/Kolkata and includes a table of numeric interval totals alongside the chart.
+
+The client reads ledger pages of at most 100 entries within the selected half-open UTC window and aggregates up to 5,000 entries in integer paise. Larger periods prompt for a shorter selection. The feature uses `fl_chart` 1.3.1 for graphs and `timezone` 0.11.2 for the IANA reporting calendar. [fl_chart](https://pub.dev/packages/fl_chart/versions/1.3.1) and [timezone](https://pub.dev/packages/timezone/versions/0.11.2).
 
 Default General / Cash-flow & balance overview. Provide interactive Daily, Weekly, Monthly, Yearly selectors, with date navigation, tooltips, accessible chart descriptions and numeric alternatives. Proposed chart mapping:
 

@@ -9,6 +9,89 @@ class FirebaseLedgerRepository implements LedgerRepository {
   final DocumentReference<Map<String, dynamic>> _user;
 
   @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) async {
+    if (limit < 1 || limit > 100) throw ArgumentError.value(limit, 'limit');
+    Query<Map<String, dynamic>> query = _user.collection('transactions');
+    if (start != null) {
+      query = query.where(
+        'occurredAt',
+        isGreaterThanOrEqualTo: Timestamp.fromDate(start),
+      );
+    }
+    if (end != null) {
+      query = query.where('occurredAt', isLessThan: Timestamp.fromDate(end));
+    }
+    query = query
+        .orderBy('occurredAt', descending: true)
+        .orderBy(FieldPath.documentId, descending: true);
+    if (after != null) {
+      query = query.startAfter([
+        Timestamp.fromDate(after.occurredAt),
+        after.id,
+      ]);
+    }
+    final results = await query
+        .limit(limit)
+        .get(const GetOptions(source: Source.server));
+    final entries = List<LedgerEntry>.unmodifiable(
+      results.docs.map(_decodeEntry),
+    );
+    final last = entries.length == limit ? entries.last : null;
+    return LedgerPage(
+      entries,
+      last == null ? null : LedgerCursor(last.occurredAt, last.id),
+    );
+  }
+
+  LedgerEntry _decodeEntry(
+    QueryDocumentSnapshot<Map<String, dynamic>> document,
+  ) {
+    final data = document.data();
+    final kind = EntryKind.values
+        .where((value) => value.name == data['kind'])
+        .firstOrNull;
+    final wallet = WalletKind.values
+        .where((value) => value.name == data['wallet'])
+        .firstOrNull;
+    final amount = data['amountPaise'];
+    final note = data['note'];
+    final occurrence = data['occurredAt'];
+    final revision = data['revision'];
+    final direction = data['adjustmentDirection'];
+    if (kind == null ||
+        wallet == null ||
+        amount is! int ||
+        amount < 1 ||
+        amount > maxWalletPaise ||
+        note is! String ||
+        note.runes.length > maxNoteLength ||
+        occurrence is! Timestamp ||
+        revision is! int ||
+        revision < 0 ||
+        direction is! int ||
+        (kind == EntryKind.adjustment
+            ? direction.abs() != 1
+            : direction != 0)) {
+      throw const LedgerFailure('TrackX couldn’t read a saved transaction.');
+    }
+    return LedgerEntry(
+      id: document.id,
+      kind: kind,
+      wallet: wallet,
+      amountPaise: amount,
+      note: note,
+      occurredAt: occurrence.toDate().toUtc(),
+      revision: revision,
+      adjustmentDirection: direction,
+    );
+  }
+
+  @override
   Future<void> commit(LedgerIntent intent) async {
     intent.validate();
     final id = intent.operationId;

@@ -165,5 +165,11 @@ void main() {
             .data();
     expect(after?['revision'], 4);
     expect(after?['cashPaise'], anyOf(11500, 11600));
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
+    await tester.pumpAndSettle();
+    await waitFor(find.textContaining('Credits  ₹126.50'));
+    expect(find.textContaining('Debits  ₹25.50'), findsOneWidget);
+    expect(find.textContaining('balance adjustments excluded'), findsOneWidget);
   });
 }

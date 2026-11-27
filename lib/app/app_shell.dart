@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../features/analytics/analytics_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/session_gate.dart';
@@ -54,7 +55,14 @@ class _AppShellState extends State<AppShell> {
               hasSampleData: widget.dependencies.hasSampleData,
               ledger: widget.ledger,
             ),
-            const _EmptyPage(message: 'No spending data to chart yet.'),
+            if (widget.ledger case final ledger?)
+              AnalyticsPage(
+                ledger: ledger,
+                home: widget.dependencies.home,
+                active: _selected == _Destination.analytics,
+              )
+            else
+              const _EmptyPage(message: 'No spending data to chart yet.'),
             const _EmptyPage(message: 'No ledger entries to show yet.'),
             if (widget.signOut case final signOut?)
               ListView(

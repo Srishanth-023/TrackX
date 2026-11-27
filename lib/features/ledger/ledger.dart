@@ -105,4 +105,45 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
 
 abstract interface class LedgerRepository {
   Future<void> commit(LedgerIntent intent);
+
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  });
+}
+
+class LedgerEntry {
+  const LedgerEntry({
+    required this.id,
+    required this.kind,
+    required this.wallet,
+    required this.amountPaise,
+    required this.note,
+    required this.occurredAt,
+    required this.revision,
+    required this.adjustmentDirection,
+  });
+
+  final String id;
+  final EntryKind kind;
+  final WalletKind wallet;
+  final int amountPaise;
+  final String note;
+  final DateTime occurredAt;
+  final int revision;
+  final int adjustmentDirection;
+}
+
+class LedgerCursor {
+  const LedgerCursor(this.occurredAt, this.id);
+  final DateTime occurredAt;
+  final String id;
+}
+
+class LedgerPage {
+  const LedgerPage(this.entries, this.next);
+  final List<LedgerEntry> entries;
+  final LedgerCursor? next;
 }

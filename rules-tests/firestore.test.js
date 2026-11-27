@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, increment,
+  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, increment, limit, orderBy, query,
   runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
@@ -141,6 +141,17 @@ test('competing transactions preserve both credits and serialize wallet revision
   await Promise.all([credit(1), credit(2)]);
   const wallet = (await getDocFromServer(ledgerDocuments(firestore, uid, 1).wallet)).data();
   if (wallet.cashPaise !== 200 || wallet.revision !== 2) throw new Error('Lost a concurrent credit.');
+});
+
+test('only the matching owner can query a bounded ledger page', async () => {
+  const path = 'users/ledger-user/transactions';
+  const firestore = environment.authenticatedContext('ledger-user').firestore();
+  const other = environment.authenticatedContext('other-owner').firestore();
+  const ledger = collection(firestore, path);
+  await assertSucceeds(getDocsFromServer(query(ledger, orderBy('occurredAt', 'desc'), limit(100))));
+  await assertFails(getDocsFromServer(ledger));
+  await assertFails(getDocsFromServer(query(ledger, limit(101))));
+  await assertFails(getDocsFromServer(query(collection(other, path), limit(100))));
 });
 
 function profileData(overrides = {}) {
