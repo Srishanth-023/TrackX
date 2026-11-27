@@ -11,11 +11,13 @@ class HomePage extends StatefulWidget {
     required this.viewModel,
     required this.hasSampleData,
     this.ledger,
+    this.refreshRevision = 0,
   });
 
   final HomeViewModel viewModel;
   final bool hasSampleData;
   final LedgerRepository? ledger;
+  final int refreshRevision;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -24,6 +26,14 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   late Future<HomeSnapshot> _snapshot = widget.viewModel.load();
   LedgerIntent? _unconfirmed;
+
+  @override
+  void didUpdateWidget(covariant HomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshRevision != oldWidget.refreshRevision) {
+      _snapshot = widget.viewModel.load();
+    }
+  }
 
   Future<void> _refresh() async {
     final snapshot = widget.viewModel.load();

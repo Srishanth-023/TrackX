@@ -35,6 +35,8 @@ class LedgerIntent {
     required this.amountPaise,
     required this.note,
     required DateTime occurredAt,
+    this.entryId,
+    this.expectedRevision,
   }) : occurredAt = DateTime.fromMillisecondsSinceEpoch(
          occurredAt.millisecondsSinceEpoch,
          isUtc: true,
@@ -46,6 +48,9 @@ class LedgerIntent {
   final int amountPaise;
   final String note;
   final DateTime occurredAt;
+  final String? entryId;
+  final int? expectedRevision;
+  bool get isEdit => entryId != null;
 
   static String newOperationId() {
     final random = Random.secure();
@@ -58,6 +63,24 @@ class LedgerIntent {
 
   void validate() {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(operationId)) {
+      throw const LedgerFailure('TrackX couldn’t identify this operation.');
+    }
+    if (isEdit) {
+      final id = entryId;
+      final revision = expectedRevision;
+      if (id == null ||
+          !RegExp(r'^[0-9a-f]{32}$').hasMatch(id) ||
+          revision == null ||
+          revision < 0 ||
+          kind == EntryKind.adjustment) {
+        throw const LedgerFailure('TrackX couldn’t identify this edit.');
+      }
+      if (occurredAt.isAfter(DateTime.now())) {
+        throw const LedgerFailure(
+          'Choose a date and time that has already occurred.',
+        );
+      }
+    } else if (expectedRevision != null) {
       throw const LedgerFailure('TrackX couldn’t identify this operation.');
     }
     final minimum = kind == EntryKind.adjustment ? 0 : 1;
@@ -93,14 +116,17 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
   if (delta == 0) {
     throw const LedgerFailure('This wallet already has that balance.');
   }
-  final after = currentPaise + delta;
-  if (after < 0) {
+  validateWalletBalance(currentPaise + delta);
+  return delta;
+}
+
+void validateWalletBalance(int balancePaise) {
+  if (balancePaise < 0) {
     throw const LedgerFailure('This wallet has insufficient funds.');
   }
-  if (after > maxWalletPaise) {
+  if (balancePaise > maxWalletPaise) {
     throw const LedgerFailure('The wallet would exceed ₹10,00,000.00.');
   }
-  return delta;
 }
 
 abstract interface class LedgerRepository {
@@ -134,6 +160,12 @@ class LedgerEntry {
   final DateTime occurredAt;
   final int revision;
   final int adjustmentDirection;
+
+  int get signedPaise => switch (kind) {
+    EntryKind.credit => amountPaise,
+    EntryKind.debit => -amountPaise,
+    EntryKind.adjustment => amountPaise * adjustmentDirection,
+  };
 }
 
 class LedgerCursor {

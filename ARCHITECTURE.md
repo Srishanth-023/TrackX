@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phases 01–04 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
+**Status** Phases 01–05 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -78,7 +78,7 @@ Display credits, debits, net flow (credits minus debits), cash/digital spending 
 
 ### Page 3 — Logs
 
-Newest-first ledger history, showing direction, amount, wallet, note and compact date/time. Proposed filter chips for all/credit/debit and cash/digital; paginate by document cursor, not offset. Credit/debit edits show previous values and require explicit save. Date/time may be edited; immutable server creation time is retained. Use optimistic concurrency via revision; stale edits prompt reload rather than silently overwriting. Deletion or reversal behavior awaits approval.
+Newest-first ledger history shows direction, amount, wallet, note, and compact date and time. Pages use a cursor made from occurrence time and document ID. Credit and debit edits show the saved amount, wallet, and date before confirmation. An edit can change the amount, wallet, note, and occurrence in Asia/Kolkata while preserving the server creation time. Future edits are rejected. Revision checks prompt a reload after another device saves. Balance adjustments remain visible in the history. The v1 ledger retains entries and immutably records each edit receipt.
 
 ### Page 4 — Settings
 
@@ -153,7 +153,7 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D03 | Negative balances / maximums / opening balance | Approved 2026-11-27. Start both wallets at ₹0.00, reject negative balances, and cap each entry and wallet at ₹10,00,000.00. |
 | D04 | Direct balance edit | Approved 2026-11-27. Balance edits create ledger adjustments. |
 | D05 | Offline and multi-device support | Approved 2026-11-27. Online-only writes, server-confirmed reads, and multi-device access through the same sign-in. |
-| D06 | Reporting timezone / week start | Approved 2026-11-27. Asia/Kolkata and Monday-start weeks. Future occurrence policy is tracked separately. |
+| D06 | Reporting timezone / week start | Approved 2026-11-27. Asia/Kolkata and Monday-start weeks. Reject future occurrence times on transaction edits. |
 | D07 | Clear Data / Delete Account | Approved 2026-11-27. Clear Cache resets temporary in-app data. Clear Data clears device-only TrackX state and signs out. The cloud account and ledger are preserved. |
 | D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing with immutable operation receipts. Transaction deletion and reversal are disabled in v1. |
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |

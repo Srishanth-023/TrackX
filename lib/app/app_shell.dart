@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../features/analytics/analytics_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
+import '../features/logs/logs_page.dart';
 import '../features/onboarding/session_gate.dart';
 import 'app_dependencies.dart';
 
@@ -37,6 +38,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   _Destination _selected = _Destination.home;
+  int _homeRevision = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +56,7 @@ class _AppShellState extends State<AppShell> {
               viewModel: widget.dependencies.home,
               hasSampleData: widget.dependencies.hasSampleData,
               ledger: widget.ledger,
+              refreshRevision: _homeRevision,
             ),
             if (widget.ledger case final ledger?)
               AnalyticsPage(
@@ -63,7 +66,14 @@ class _AppShellState extends State<AppShell> {
               )
             else
               const _EmptyPage(message: 'No spending data to chart yet.'),
-            const _EmptyPage(message: 'No ledger entries to show yet.'),
+            if (widget.ledger case final ledger?)
+              LogsPage(
+                ledger: ledger,
+                active: _selected == _Destination.logs,
+                onLedgerChanged: () => setState(() => _homeRevision++),
+              )
+            else
+              const _EmptyPage(message: 'No ledger entries to show yet.'),
             if (widget.signOut case final signOut?)
               ListView(
                 padding: const EdgeInsets.all(16),
@@ -85,7 +95,14 @@ class _AppShellState extends State<AppShell> {
         animationDuration: disableAnimations ? Duration.zero : null,
         selectedIndex: _selected.index,
         onDestinationSelected: (index) {
-          setState(() => _selected = _Destination.values[index]);
+          final selected = _Destination.values[index];
+          if (_selected == selected) return;
+          setState(() {
+            _selected = selected;
+            if (selected == _Destination.home && widget.ledger != null) {
+              _homeRevision++;
+            }
+          });
         },
         destinations: [
           for (final destination in _Destination.values)

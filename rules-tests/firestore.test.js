@@ -2,7 +2,8 @@ import { after, before, test } from 'node:test';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, increment, limit, orderBy, query,
+  collection, deleteDoc, doc, documentId, getDocFromServer, getDocsFromServer, increment,
+  limit, orderBy, query, startAfter,
   runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
@@ -59,7 +60,7 @@ function ledgerDocuments(firestore, uid, index, {
   note = '', revision = 1, cash = 100, digital = 0,
 } = {}) {
   const id = index.toString(16).padStart(32, '0');
-  const timestamp = new Date('2026-11-27T00:00:00Z');
+  const timestamp = new Date('2024-02-29T00:00:00Z');
   const path = `users/${uid}`;
   return {
     id,
@@ -152,6 +153,56 @@ test('only the matching owner can query a bounded ledger page', async () => {
   await assertFails(getDocsFromServer(ledger));
   await assertFails(getDocsFromServer(query(ledger, limit(101))));
   await assertFails(getDocsFromServer(query(collection(other, path), limit(100))));
+});
+
+test('cursor keeps equal occurrence timestamps in deterministic document order', async () => {
+  const firestore = environment.authenticatedContext('ledger-user').firestore();
+  const ledger = collection(firestore, 'users/ledger-user/transactions');
+  const ordered = [orderBy('occurredAt', 'desc'), orderBy(documentId(), 'desc')];
+  const first = (await getDocsFromServer(query(ledger, ...ordered, limit(1)))).docs[0];
+  const second = (await getDocsFromServer(query(ledger, ...ordered,
+    startAfter(first.get('occurredAt'), first.id), limit(1)))).docs[0];
+  if (!first || !second || first.id <= second.id ||
+      !first.get('occurredAt').isEqual(second.get('occurredAt'))) {
+    throw new Error('Equal occurrence times were not ordered by document ID.');
+  }
+});
+
+test('edits preserve timestamps, reverse old contributions, and reject stale versions', async () => {
+  const uid = 'editing-user';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const original = ledgerDocuments(firestore, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(firestore), original).commit());
+  const createdAt = (await getDocFromServer(original.entry)).get('createdAt');
+
+  function edit(index, { expected = 0, revision = 2, cash = 0, digital = 150, note = '' } = {}) {
+    const update = ledgerDocuments(firestore, uid, index, { name: 'digital', amount: 150, revision, cash, digital, note });
+    update.entry = original.entry;
+    Object.assign(update.receiptValues, { action: 'edit', entryId: original.id, expectedRevision: expected, resultRevision: expected + 1 });
+    Object.assign(update.entryValues, { revision: expected + 1, createdAt });
+    return update;
+  }
+
+  await assertFails(writeLedger(writeBatch(firestore), edit(2, { cash: 100, digital: 150 })).commit());
+  const forgedTime = edit(3);
+  forgedTime.entryValues.createdAt = serverTimestamp();
+  await assertFails(writeLedger(writeBatch(firestore), forgedTime).commit());
+  const future = edit(7);
+  const tomorrow = new Date(Date.now() + 86400000);
+  future.entryValues.occurredAt = tomorrow;
+  future.receiptValues.occurredAt = tomorrow;
+  await assertFails(writeLedger(writeBatch(firestore), future).commit());
+  await assertSucceeds(writeLedger(writeBatch(firestore), edit(4)).commit());
+  await assertFails(writeLedger(writeBatch(firestore), edit(5, { revision: 3 })).commit());
+  await assertSucceeds(writeLedger(writeBatch(firestore), edit(6, { expected: 1, revision: 3, note: 'Updated' })).commit());
+  await assertFails(deleteDoc(original.entry));
+  const wallet = (await getDocFromServer(original.wallet)).data();
+  const entry = (await getDocFromServer(original.entry)).data();
+  if (wallet.cashPaise !== 0 || wallet.digitalPaise !== 150 ||
+      entry.note !== 'Updated' || entry.revision !== 2 || !entry.createdAt.isEqual(createdAt)) {
+    throw new Error('Edit breached the wallet or entry invariant.');
+  }
 });
 
 function profileData(overrides = {}) {

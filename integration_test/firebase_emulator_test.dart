@@ -171,5 +171,39 @@ void main() {
     await waitFor(find.textContaining('Credits  ₹126.50'));
     expect(find.textContaining('Debits  ₹25.50'), findsOneWidget);
     expect(find.textContaining('balance adjustments excluded'), findsOneWidget);
+
+    final smallCredit = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.kind == EntryKind.credit && entry.amountPaise == 100,
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.pumpAndSettle();
+    final row = find.byKey(ValueKey(smallCredit.id));
+    await waitFor(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await submit('Edit transaction');
+    await fill('Amount', '2.00');
+    await submit('Save');
+    await waitFor(find.text('₹2.00'));
+    final edited = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.id == smallCredit.id,
+    );
+    expect(edited.amountPaise, 200);
+    expect(edited.revision, 1);
+    await expectLater(
+      ledger.commit(
+        LedgerIntent(
+          operationId: LedgerIntent.newOperationId(),
+          kind: EntryKind.credit,
+          wallet: WalletKind.cash,
+          amountPaise: 500,
+          note: '',
+          occurredAt: smallCredit.occurredAt,
+          entryId: smallCredit.id,
+          expectedRevision: smallCredit.revision,
+        ),
+      ),
+      throwsA(isA<LedgerFailure>()),
+    );
   });
 }
