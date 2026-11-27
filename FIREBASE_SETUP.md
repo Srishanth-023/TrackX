@@ -1,35 +1,28 @@
 # TrackX — Firebase and Cloud Firestore Setup
 
-**Status:** Setup guide, not an executed deployment. See [ARCHITECTURE.md](ARCHITECTURE.md) for the proposed model, open decisions and transaction contract. Cloud Firestore is confirmed; do not enable Realtime Database for TrackX.
+**Status** TrackX runs locally using the `demo-trackx` Firebase configuration. The owner approved Android only and Mumbai (`asia-south1`) on Spark. See [ARCHITECTURE.md](ARCHITECTURE.md) for the decision log and transaction contract.
 
 ## 1. Environments and prerequisites
 
-Install Flutter stable, approved mobile SDK/toolchains, Git, compatible Node.js/npm, Firebase CLI, FlutterFire CLI and emulator prerequisites (including the Java runtime version required by the current Firebase CLI). Check platform support before provisioning. Keep development and production Firebase projects separate; add staging if release requirements justify it. Choose Firestore Standard edition as a proposed simple baseline; select location, data residency and billing only after D11 approval (location cannot simply be changed in place). Never use production personal data in tests.
+The local toolchain uses Flutter 3.47.8 with Dart 3.13.7, Android SDK 36, Node.js 24.18.0, and JDK 21. The rules test package pins Firebase CLI 15.36.0. Install its dependencies before starting the emulators.
 
 ```bash
-flutter doctor -v
-node --version
-npm install -g firebase-tools
-firebase --version
-firebase login
-dart pub global activate flutterfire_cli
-flutterfire --version
+npm --prefix rules-tests ci --ignore-scripts
+npm --prefix rules-tests run emulators
 ```
 
-Ensure the Dart pub cache bin directory is in PATH. On Windows PowerShell this is commonly `$env:LOCALAPPDATA\Pub\Cache\bin` (verify your installation).
+The emulators run without a Firebase account. Use the separately approved dev and production projects for cloud deployment. Spark permits one free-tier Firestore database per project. Firestore Standard edition remains the proposed starting point. Review the free quotas and the limits for the eventual sign-in provider before provisioning. [Firestore locations](https://firebase.google.com/docs/firestore/locations) and [Firestore quotas and pricing](https://firebase.google.com/docs/firestore/pricing).
 
 ## 2. Console and Flutter setup
 
-1. In Firebase Console, create the approved dev project. Analytics service is optional and not required for TrackX's in-app charts; avoid extra collection by default.
+1. Once cloud setup is authorized, create the approved dev project on Spark. TrackX's in-app charts use Firestore data.
 2. Under Build → Firestore Database, create the database in the approved location, in production/locked mode (not open test mode).
 3. Under Authentication → Sign-in method, enable only the approved provider. Anonymous Auth is a proposal pending D01; do not enable it for production until account recovery is resolved. Username and nickname are Firestore profile fields.
-4. From the Flutter app root, add dependencies and configure only approved platforms. Substitute actual project IDs; use the owner's app IDs/package names. Do not add packages speculatively.
+4. From the Flutter app root, configure the approved Android app using the owner's application ID. Add Firebase packages when their features are implemented.
 
 ```bash
-flutter pub add firebase_core firebase_auth cloud_firestore firebase_app_check
-flutter pub add fl_chart intl provider go_router
-flutterfire configure --project=<DEV_PROJECT_ID>
-flutter pub get
+dart pub global activate flutterfire_cli
+flutterfire configure --project=<DEV_PROJECT_ID> --platforms=android
 ```
 
 Select approved platforms in the interactive wizard. Repeat with explicit production project only when release configuration is approved; keep environment-specific generated options separate and use a compile-time environment mapping. Verify package IDs, signing certificates and application IDs for each environment. Generated client Firebase options and platform config are identifiers, not Admin credentials; treat them per repository policy but never rely on hiding them for authorization. Do not bundle service-account keys, API secrets, debug App Check tokens, or privileged tokens in Flutter.
@@ -53,22 +46,9 @@ Listen to `FirebaseAuth.instance.authStateChanges()`; use authenticated UID excl
 
 ## 3. Version-controlled rules, indexes and emulators
 
-```bash
-firebase init firestore
-firebase init emulators
-# Select Authentication and Firestore; add Functions only if approved.
-firebase emulators:start --only auth,firestore --project demo-trackx
-```
+Use `flutter run --dart-define=TRACKX_ENV=emulator` on an Android virtual device. The SDK maps to host loopback through `10.0.2.2`. Auth listens on port 9099 and Firestore on port 8180. The app initializes Firebase with `demo-trackx`, points both SDKs at the emulators, and disables Firestore persistence before feature access. Cleartext to the emulator host is allowed in the Android debug manifest.
 
-Use `demo-trackx` for hermetic local tests, matching the Flutter emulator app's project ID. Configure emulators after initialization and before any auth or Firestore operation. Android emulator host is normally `10.0.2.2`; iOS simulator/host desktop normally `127.0.0.1`; physical devices need an explicitly configured local host and safe network. Never fall back to prod if emulator connection fails. The default ports are Auth 9099 and Firestore 8080; check `firebase.json`.
-
-```dart
-// Development-only, guarded by environment AND non-release build policy.
-await FirebaseAuth.instance.useAuthEmulator(host, 9099);
-FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
-```
-
-Commit `firebase.json`, `firestore.rules`, `firestore.indexes.json`, rules test source and non-secret environment aliases. Start with a deployable default-deny baseline, not permissive sample rules:
+`firebase.json` and `.firebaserc` select the local emulators and demo project. The checked-in baseline denies all client reads and writes:
 
 ```text
 rules_version = '2';
@@ -99,13 +79,21 @@ For Logs use `orderBy('occurredAt', descending: true)` with stable document-ID t
 
 ## 4. Rules tests and integrity tests
 
-Install `@firebase/rules-unit-testing`, Firebase JS SDK and a chosen test runner in a dedicated test package; lock dependencies. Use `initializeTestEnvironment`, authenticated contexts for two UIDs and unauthenticated context; seed data with `withSecurityRulesDisabled` only in emulator tests. Execute from repository root after adding an actual test script:
+The foundation tests use Node's built-in runner and the Firebase rules testing SDK against the loaded `firestore.rules`. They cover denied reads and writes for an unauthenticated client, a different UID, and a matching UID. Run them from the repository root:
 
 ```bash
-firebase emulators:exec --only auth,firestore --project demo-trackx "npm --prefix rules-tests test"
+npm --prefix rules-tests run test:emulator
 ```
 
-Required cases:
+For the Android startup check, run `npm --prefix rules-tests run emulators` in one terminal. With an Android virtual device running, use a second terminal to verify Firebase initialization and an actual server read denied by the local Rules:
+
+```bash
+flutter test integration_test/firebase_emulator_test.dart -d <ANDROID_DEVICE_ID> --dart-define=TRACKX_ENV=emulator
+```
+
+The rules test package pins the patched gRPC dependency used by the Firebase JavaScript test client. Revisit the override when the upstream Firestore package updates its dependency. [gRPC advisory](https://github.com/grpc/grpc-node/security/advisories/GHSA-m9gg-hp2v-232j) and [gRPC patch versions](https://github.com/grpc/grpc-node/security/advisories/GHSA-f596-whhp-79r4).
+
+Extend the suite as each phase enables the relevant behavior:
 
 - Unauthenticated read/write and user A access to user B denied; unknown paths denied.
 - Valid profile+wallet initialization succeeds once; repeat cannot reset existing balances.

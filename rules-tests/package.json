@@ -1,0 +1,21 @@
+{
+  "name": "trackx-rules-tests",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.18.0" },
+  "scripts": {
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-trackx",
+    "test": "node --test",
+    "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-trackx \"npm test\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.0",
+    "firebase": "12.10.0",
+    "firebase-tools": "15.36.0"
+  },
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "1.13.7"
+    }
+  }
+}

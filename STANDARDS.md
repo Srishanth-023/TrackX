@@ -66,14 +66,13 @@ Use deterministic clock and seeded fake data; test negative/zero/overflow, same-
 On each PR into dev/main use pinned Flutter and Node versions, clean environment, cached dependencies keyed by lockfiles, least-privilege CI token, no secrets in fork PRs. Verify:
 
 ```bash
-flutter pub get
+flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed .
-flutter analyze
-flutter test
-# After implementing test runner and emulator suite:
-firebase emulators:exec --only auth,firestore --project demo-trackx "npm --prefix rules-tests test"
-# Approved platform targets only:
-flutter build apk --debug
+flutter analyze --no-pub
+flutter test --no-pub
+npm --prefix rules-tests ci --ignore-scripts
+npm --prefix rules-tests run test:emulator
+flutter build apk --debug --no-pub
 ```
 
 Use integration tests on approved simulator/device; iOS builds require macOS and valid toolchain. Release signing keys belong in approved secure storage. Check dependency advisories/licenses, manifest permissions, production config, rules and indexes. Review owner decisions and acceptance gates; stage deployment and test before prod. Use tagged releases with changelog, version/build number and known issues; protect main/dev; never force push. Rollback must cover app/rules compatibility, data migration and recovery. Never claim a test was executed when it was not.

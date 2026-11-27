@@ -1,0 +1,86 @@
+import 'package:flutter/material.dart';
+
+import '../features/home/home_page.dart';
+import 'app_dependencies.dart';
+
+enum _Destination {
+  home('Home', Icons.home_outlined, Icons.home),
+  analytics('Analytics', Icons.bar_chart_outlined, Icons.bar_chart),
+  logs('Logs', Icons.receipt_long_outlined, Icons.receipt_long),
+  settings('Settings', Icons.settings_outlined, Icons.settings);
+
+  const _Destination(this.label, this.icon, this.selectedIcon);
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+}
+
+class AppShell extends StatefulWidget {
+  const AppShell({super.key, required this.dependencies});
+
+  final AppDependencies dependencies;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  _Destination _selected = _Destination.home;
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(_selected.label)),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: IndexedStack(
+          index: _selected.index,
+          sizing: StackFit.expand,
+          children: [
+            HomePage(
+              viewModel: widget.dependencies.home,
+              hasSampleData: widget.dependencies.hasSampleData,
+            ),
+            const _EmptyPage(message: 'No spending data to chart yet.'),
+            const _EmptyPage(message: 'No ledger entries to show yet.'),
+            const _EmptyPage(
+              message: 'Preferences are unavailable in this build.',
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        animationDuration: disableAnimations ? Duration.zero : null,
+        selectedIndex: _selected.index,
+        onDestinationSelected: (index) {
+          setState(() => _selected = _Destination.values[index]);
+        },
+        destinations: [
+          for (final destination in _Destination.values)
+            NavigationDestination(
+              icon: Icon(destination.icon),
+              selectedIcon: Icon(destination.selectedIcon),
+              label: destination.label,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyPage extends StatelessWidget {
+  const _EmptyPage({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [Text(message)],
+    );
+  }
+}

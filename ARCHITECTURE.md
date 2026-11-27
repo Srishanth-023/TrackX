@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status:** Implementation blueprint, reconstructed from TrackX research reports; pending decisions must be approved before the affected feature is implemented. Cloud Firestore is confirmed.
+**Status** Phase 01 foundation and implementation blueprint for the remaining phases. Pending decisions require owner approval before implementation. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -110,6 +110,8 @@ assets/                 # logo, licensed fonts
 
 View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
 
+Phase 01 uses constructor injection, Flutter's Material 3 `NavigationBar`, and read-only fake profile and wallet repositories. Debug builds open the navigation preview with sample data by default. `TRACKX_ENV=emulator` configures the Firebase SDKs for the local `demo-trackx` project and shows the empty wallet state. Firebase sign-in and Firestore-backed repositories come in later phases. Release startup requires a future approved cloud configuration. All Phase 01 financial data comes from in-memory fixtures.
+
 ## 5. Firestore model (proposed schema v1)
 
 All paths scoped to Auth UID. No global username lookup unless approved. Documents have schemaVersion and validated keys. No client-supplied owner UID determines authorization.
@@ -138,12 +140,12 @@ Example: cash ₹1,000.00 (100000 paise), digital ₹500.00 (50000). Cash debit 
 
 Listen only to profile/current wallet when relevant. Logs: order by occurredAt descending and stable document ID tie-break, limit 25–50 initially, startAfterDocument cursor. Add filters and composite indexes on actual query requirements. Analytics: date-filter and paginate; aggregate amount totals server-side where supported. Avoid listening to full ledger or storing unbounded arrays. Cache derived aggregates in memory by range and invalidate on committed changes. Measure reads per session, p95 screen load, transaction contention, chart render jank; add rollups only if justified. Per-user wallet summary contention is acceptable for a personal tracker but measure and handle transaction retries. Do not promise limitless scale or zero costs.
 
-## 7. Pending owner decisions (implementation gates)
+## 7. Owner decisions and implementation gates
 
-| ID | Decision | Proposal / gate |
+| ID | Decision | Status / gate |
 |---|---|---|
 | D01 | Auth and recovery | Anonymous + optional link versus recoverable sign-in from start; approve before onboarding |
-| D02 | Platforms | Android only vs Android+iOS; approve before configuration |
+| D02 | Platforms | Approved 2026-11-27. Android only. |
 | D03 | Negative balances / maximums / opening balance | Reject negative proposed; approve bounds and initialization before ledger |
 | D04 | Direct balance edit | Adjustment history proposed; approve before ledger |
 | D05 | Offline and multi-device support | Online commits, cached read only proposed; approve sync policy |
@@ -152,11 +154,11 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D08 | Transaction deletion / audit history | Reversal or deletion, whether edit history retained; approve before Logs |
 | D09 | Note required / length | Optional short note proposed; approve limits before validation |
 | D10 | Categories | No required expense categories in v1; approve before adding |
-| D11 | Firebase location and billing | Confirm geography, budget and plan before provisioning |
+| D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
 
 ## 8. Verification and references
 
-See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for deployment and [STANDARDS.md](STANDARDS.md) for implementation gates. This is a design, not a tested app.
+See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, and [STANDARDS.md](STANDARDS.md) for implementation gates. [README.md](README.md) lists the available foundation checks.
 
 - [Flutter app architecture](https://docs.flutter.dev/app-architecture/guide)
 - [Material Design for Flutter](https://docs.flutter.dev/ui/design/material)
