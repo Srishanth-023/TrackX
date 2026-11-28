@@ -1,0 +1,33 @@
+{
+    "schemaVersion":  1,
+    "configurations":  {
+                           "preview":  {
+                                           "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-bad535c3c3f0.apk",
+                                           "sha256":  "bad535c3c3f0ef51e92af76bfb76f858cec7501deb577a8e1f2e16ce2ace057e",
+                                           "signing":  "debug-signed",
+                                           "verification":  "artifact-checks-passed",
+                                           "productionReady":  false
+                                       },
+                           "emulator":  {
+                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-f7238fb8fa04.apk",
+                                            "sha256":  "f7238fb8fa0451dd33667e799094050b8859efd8f34bb882fc4c88a6e074e8cb",
+                                            "signing":  "debug-signed",
+                                            "verification":  "artifact-checks-passed",
+                                            "productionReady":  false
+                                        },
+                           "production-unsigned":  {
+                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-2f99942acb7e.apk",
+                                                       "sha256":  "2f99942acb7ec8a2f7c8043fbb8cc6700dd38121c8b2208c0e0e8039c02a5459",
+                                                       "signing":  "unsigned",
+                                                       "verification":  "artifact-checks-passed",
+                                                       "productionReady":  false
+                                                   },
+                           "staging-unsigned":  {
+                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-f646ee1b4256.apk",
+                                                    "sha256":  "f646ee1b425606d5c212204085a1c8324f4ec96b03ea88531ed87c8ca8362129",
+                                                    "signing":  "unsigned",
+                                                    "verification":  "artifact-checks-passed",
+                                                    "productionReady":  false
+                                                }
+                       }
+}

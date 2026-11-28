@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/core/reporting_time.dart';
 import 'package:trackx/features/analytics/cash_flow.dart';
@@ -21,6 +22,39 @@ LedgerEntry entry(
 );
 
 void main() {
+  test('general report processes 5,000 entries with exact totals and bounds', () async {
+    final anchor = reportingDate(2024, 3, 1, 12);
+    final window = reportWindow(ReportPeriod.general, anchor);
+    expect(window.start, reportingDate(2024, 2, 1));
+    expect(window.end, reportingDate(2024, 3, 2));
+    final fixtures = [
+      for (var i = 0; i < 5001; i++)
+        entry(
+          '$i',
+          i.isEven ? EntryKind.credit : EntryKind.debit,
+          WalletKind.digital,
+          i.isEven ? 125 : 100,
+          window.start,
+        ),
+    ];
+    final atLimit = _SyntheticPages(fixtures.take(5000).toList());
+    final timer = Stopwatch()..start();
+    final report = await loadCashFlow(atLimit, ReportPeriod.general, anchor);
+    timer.stop();
+    debugPrint(
+      'Synthetic 5,000-entry pagination and summary: ${timer.elapsedMicroseconds} us',
+    );
+    expect(report.creditPaise, 312500);
+    expect(report.digitalDebitPaise, 250000);
+    expect(report.netPaise, 62500);
+    expect(report.buckets, hasLength(30));
+    expect(atLimit.reads, 51);
+    await expectLater(
+      loadCashFlow(_SyntheticPages(fixtures), ReportPeriod.general, anchor),
+      throwsA(isA<LedgerFailure>()),
+    );
+  });
+
   test('abandoned reports stop requesting older pages', () async {
     final repository = _PageRepository();
     await expectLater(
@@ -77,6 +111,29 @@ void main() {
     expect(year.end, reportingDate(2025, 1, 1));
     expect(summarize(ReportPeriod.yearly, year, []).buckets, hasLength(12));
   });
+}
+
+class _SyntheticPages extends _PageRepository {
+  _SyntheticPages(this.entries);
+
+  final List<LedgerEntry> entries;
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) async {
+    reads++;
+    final offset = after == null ? 0 : int.parse(after.id) + 1;
+    final page = entries.skip(offset).take(limit).toList();
+    final last = page.length == limit ? page.last : null;
+    return LedgerPage(
+      page,
+      last == null ? null : LedgerCursor(last.occurredAt, last.id),
+    );
+  }
 }
 
 class _PageRepository implements LedgerRepository {

@@ -87,7 +87,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
       widget.onUnconfirmed(null);
       if (mounted) Navigator.of(context).pop(true);
     } on LedgerFailure catch (error) {
-      _showFailure(error.message, uncertain: _unconfirmed || error.uncertain);
+      _showFailure(error.message, uncertain: error.uncertain);
     } on Exception {
       _showFailure(
         'TrackX couldn’t confirm the transaction. Retry to check its status.',

@@ -29,9 +29,17 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
-      - run: sdkmanager 'platforms;android-36' 'ndk;28.2.13676358'
-      - run: flutter build apk --debug --no-pub
-      - run: flutter build apk --release --target-platform android-arm64 --dart-define=TRACKX_ENV=staging
+      - run: sdkmanager 'platforms;android-36' 'ndk;28.2.13676358' 'build-tools;36.0.0'
+      - name: Build and verify Android APKs
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'trackx-releases'
+          foreach ($configuration in @('preview', 'staging-unsigned', 'production-unsigned')) {
+            ./scripts/trackx-build.ps1 -Action Build -Configuration $configuration -ReleaseDirectory $archive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ./scripts/trackx-build.ps1 -Action Verify -ReleaseDirectory $archive
+          exit $LASTEXITCODE
 
   firestore-rules:
     runs-on: ubuntu-24.04

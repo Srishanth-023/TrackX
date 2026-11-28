@@ -14,6 +14,8 @@ class HomePage extends StatefulWidget {
     this.refreshRevision = 0,
     this.active = true,
     this.onUnconfirmed,
+    this.initialPending,
+    this.blockedByOtherOperation = false,
   });
 
   final HomeViewModel viewModel;
@@ -22,6 +24,8 @@ class HomePage extends StatefulWidget {
   final int refreshRevision;
   final bool active;
   final ValueChanged<bool>? onUnconfirmed;
+  final LedgerIntent? initialPending;
+  final bool blockedByOtherOperation;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -31,7 +35,7 @@ class _HomePageState extends State<HomePage> {
   late Future<HomeSnapshot>? _snapshot = widget.active
       ? widget.viewModel.load()
       : null;
-  LedgerIntent? _unconfirmed;
+  late LedgerIntent? _unconfirmed = widget.initialPending;
 
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
@@ -90,7 +94,7 @@ class _HomePageState extends State<HomePage> {
     if (!widget.active) return const SizedBox.shrink();
     final theme = Theme.of(context);
 
-    return FutureBuilder<HomeSnapshot>(
+    final content = FutureBuilder<HomeSnapshot>(
       future: _snapshot,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -119,7 +123,10 @@ class _HomePageState extends State<HomePage> {
         final balance = home?.balance;
         final nickname = home?.nickname;
         final canWrite =
-            widget.ledger != null && _unconfirmed == null && balance != null;
+            widget.ledger != null &&
+            _unconfirmed == null &&
+            !widget.blockedByOtherOperation &&
+            balance != null;
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
@@ -134,16 +141,6 @@ class _HomePageState extends State<HomePage> {
                 Text('Sample balances', style: theme.textTheme.bodyMedium),
               ],
               const SizedBox(height: 16),
-              if (_unconfirmed case final pending?) ...[
-                const Text('TrackX couldn’t confirm the previous transaction.'),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton(
-                    onPressed: () => _open(pending.kind),
-                    child: const Text('Check transaction status'),
-                  ),
-                ),
-              ],
               if (balance == null)
                 const Text('No wallet balances are available yet.')
               else ...[
@@ -203,6 +200,21 @@ class _HomePageState extends State<HomePage> {
           ),
         );
       },
+    );
+    final pending = _unconfirmed;
+    if (pending == null) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: TextButton(
+            onPressed: () => _open(pending.kind),
+            child: const Text('Check transaction status'),
+          ),
+        ),
+        Expanded(child: content),
+      ],
     );
   }
 }

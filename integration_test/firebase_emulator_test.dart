@@ -1,14 +1,42 @@
+import 'dart:io';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:trackx/app/app_dependencies.dart';
+import 'package:trackx/app/app_environment.dart';
+import 'package:trackx/app/trackx_app.dart';
 import 'package:trackx/data/firebase_account_setup_repository.dart';
+import 'package:trackx/data/firebase_auth_session_repository.dart';
 import 'package:trackx/data/firebase_ledger_repository.dart';
+import 'package:trackx/data/recoverable_ledger.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
+import 'package:trackx/features/onboarding/auth_session.dart';
 import 'package:trackx/main.dart' as app;
+
+class _LostResponse implements LedgerRepository {
+  _LostResponse(this.delegate);
+
+  final LedgerRepository delegate;
+
+  @override
+  Future<void> commit(LedgerIntent intent) async {
+    await delegate.commit(intent);
+    throw const LedgerFailure('Simulated response loss.', uncertain: true);
+  }
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) => delegate.fetchPage(start: start, end: end, after: after, limit: limit);
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +51,10 @@ void main() {
     expect(firebase.options.projectId, 'demo-trackx');
     final auth = FirebaseAuth.instanceFor(app: firebase);
     await auth.signOut();
-    addTearDown(auth.signOut);
+    var leaveRecoveryFixture = false;
+    addTearDown(() async {
+      if (!leaveRecoveryFixture) await auth.signOut();
+    });
     await tester.pumpAndSettle();
     expect(find.text('Forgot password?'), findsOneWidget);
     expect(find.text('Sample balances'), findsNothing);
@@ -104,6 +135,18 @@ void main() {
     );
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
+    await expectLater(
+      FirebaseAuthSessionRepository(auth)
+          .signIn(email, 'wrong-fixture-password'),
+      throwsA(
+        isA<OnboardingFailure>().having(
+          (error) => error.message,
+          'message',
+          'Check your email and password and try again.',
+        ),
+      ),
+    );
+    expect(auth.currentUser, isNull);
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
@@ -233,5 +276,194 @@ void main() {
     );
     expect(retained.amountPaise, 200);
     expect(retained.revision, 1);
+
+    final offlineCredit = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.credit,
+      wallet: WalletKind.digital,
+      amountPaise: 375,
+      note: '',
+      occurredAt: DateTime.now(),
+    );
+    final receipt = profile
+        .collection('operations')
+        .doc(offlineCredit.operationId);
+    final digitalEntry = profile
+        .collection('transactions')
+        .doc(offlineCredit.operationId);
+    const server = GetOptions(source: Source.server);
+    if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
+      debugPrint('TRACKX_AUDIT_DISCONNECT_NETWORK');
+      try {
+        await _waitForEmulatorTransport(online: false);
+        await expectLater(
+          ledger.commit(offlineCredit).timeout(const Duration(seconds: 45)),
+          throwsA(
+            isA<LedgerFailure>().having(
+              (error) => error.uncertain,
+              'uncertain',
+              isTrue,
+            ),
+          ),
+        );
+      } finally {
+        debugPrint('TRACKX_AUDIT_RECONNECT_NETWORK');
+        await _waitForEmulatorTransport(online: true);
+      }
+    }
+    expect((await receipt.get(server)).exists, isFalse);
+    expect((await digitalEntry.get(server)).exists, isFalse);
+
+    await ledger.commit(offlineCredit);
+    await ledger.commit(offlineCredit);
+    final digitalDebit = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.debit,
+      wallet: WalletKind.digital,
+      amountPaise: 125,
+      note: '',
+      occurredAt: DateTime.now(),
+    );
+    await ledger.commit(digitalDebit);
+    final walletPath = profile.collection('wallets').doc('current');
+    final beforeRejectedDebit = (await walletPath.get(server)).data();
+    final rejected = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.debit,
+      wallet: WalletKind.digital,
+      amountPaise: 251,
+      note: '',
+      occurredAt: DateTime.now(),
+    );
+    await expectLater(ledger.commit(rejected), throwsA(isA<LedgerFailure>()));
+    expect((await walletPath.get(server)).data(), beforeRejectedDebit);
+    expect(
+      (await profile
+              .collection('operations')
+              .doc(rejected.operationId)
+              .get(server))
+          .exists,
+      isFalse,
+    );
+    expect(
+      (await profile
+              .collection('transactions')
+              .doc(rejected.operationId)
+              .get(server))
+          .exists,
+      isFalse,
+    );
+
+    final ledgerEntries = (await ledger.fetchPage()).entries;
+    final totals = {for (final wallet in WalletKind.values) wallet: 0};
+    for (final entry in ledgerEntries) {
+      final contribution = switch (entry.kind) {
+        EntryKind.credit => entry.amountPaise,
+        EntryKind.debit => -entry.amountPaise,
+        EntryKind.adjustment => entry.adjustmentDirection * entry.amountPaise,
+      };
+      totals.update(entry.wallet, (value) => value + contribution);
+    }
+    final balance = await repository.homeFor(uid).wallet.readBalance();
+    expect(balance!.cashPaise, totals[WalletKind.cash]);
+    expect(balance.digitalPaise, 250);
+    expect(balance.digitalPaise, totals[WalletKind.digital]);
+    expect(balance.totalPaise, totals.values.reduce((a, b) => a + b));
+
+    final store = AndroidPendingLedgerStore('demo-trackx', uid);
+    final responseLost = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.credit,
+      wallet: WalletKind.digital,
+      amountPaise: 50,
+      note: 'Recovery fixture',
+      occurredAt: DateTime.now(),
+    );
+    await expectLater(
+      RecoverableLedger(_LostResponse(ledger), store).commit(responseLost),
+      throwsA(isA<LedgerFailure>()),
+    );
+    final savedBalance = (await walletPath.get(server)).data();
+    expect(savedBalance?['digitalPaise'], 300);
+    expect(
+      await const AndroidPendingLedgerStore('demo-trackx', 'other-user').read(),
+      isNull,
+    );
+    expect(await AndroidPendingLedgerStore('demo-other', uid).read(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      TrackXApp(
+        initialize: () async => AppDependencies.forEnvironment(
+          AppEnvironment.emulator,
+          onboarding: (
+            sessions: FirebaseAuthSessionRepository(auth),
+            accounts: repository,
+          ),
+          ledgerFor: (uid) => RecoverableLedger(
+            FirebaseLedgerRepository(firestore, uid),
+            AndroidPendingLedgerStore('demo-trackx', uid),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await waitFor(find.text('Check transaction status'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Confirm the pending transaction before signing out.'),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.text('Clear Cache'));
+    await tester.tap(find.text('Clear Cache'));
+    await tester.pumpAndSettle();
+    expect(await store.read(), isNotNull);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check transaction status'));
+    await tester.pumpAndSettle();
+    await submit('Retry');
+    await waitFor(find.text('Transaction saved.'));
+    expect(await store.read(), isNull);
+    expect((await walletPath.get(server)).data(), savedBalance);
+
+    if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
+      final processFixture = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.digital,
+        amountPaise: 50,
+        note: 'Process restart fixture',
+        occurredAt: DateTime.now(),
+      );
+      await expectLater(
+        RecoverableLedger(_LostResponse(ledger), store).commit(processFixture),
+        throwsA(isA<LedgerFailure>()),
+      );
+      expect((await walletPath.get(server)).data()?['digitalPaise'], 350);
+      leaveRecoveryFixture = true;
+    }
   });
+}
+
+Future<void> _waitForEmulatorTransport({required bool online}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 25));
+  do {
+    var connected = false;
+    try {
+      final socket = await Socket.connect(
+        '10.0.2.2',
+        8180,
+        timeout: const Duration(milliseconds: 750),
+      );
+      socket.destroy();
+      connected = true;
+    } on SocketException {
+      // The host harness toggles the disposable emulator's connectivity.
+    }
+    if (connected == online) return;
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+  } while (DateTime.now().isBefore(deadline));
+  throw StateError('The Android transport did not reach the expected state.');
 }

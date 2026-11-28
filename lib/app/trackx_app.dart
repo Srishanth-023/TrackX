@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/recoverable_ledger.dart';
+import '../features/ledger/ledger.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
 import 'app_dependencies.dart';
@@ -37,15 +39,19 @@ class _TrackXAppState extends State<TrackXApp> {
               return SessionGate(
                 repository: onboarding.sessions,
                 accounts: onboarding.accounts,
-                home: (uid, home) => AppShell(
+                home: (uid, home) => _LedgerRecoveryGate(
                   key: ValueKey(uid),
-                  dependencies: AppDependencies(
-                    home: home,
-                    hasSampleData: false,
-                  ),
-                  signOut: onboarding.sessions.signOut,
-                  readProfile: () => onboarding.accounts.readProfile(uid),
                   ledger: dependencies.ledgerFor?.call(uid),
+                  builder: (ledger, pending) => AppShell(
+                    dependencies: AppDependencies(
+                      home: home,
+                      hasSampleData: false,
+                    ),
+                    signOut: onboarding.sessions.signOut,
+                    readProfile: () => onboarding.accounts.readProfile(uid),
+                    ledger: ledger,
+                    initialPending: pending,
+                  ),
                 ),
               );
             }
@@ -79,6 +85,61 @@ class _TrackXAppState extends State<TrackXApp> {
           );
         },
       ),
+    );
+  }
+}
+
+class _LedgerRecoveryGate extends StatefulWidget {
+  const _LedgerRecoveryGate({
+    super.key,
+    required this.ledger,
+    required this.builder,
+  });
+
+  final LedgerRepository? ledger;
+  final Widget Function(LedgerRepository?, LedgerIntent?) builder;
+
+  @override
+  State<_LedgerRecoveryGate> createState() => _LedgerRecoveryGateState();
+}
+
+class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
+  late final _ledger = widget.ledger;
+  late Future<LedgerIntent?>? _pending = _load();
+
+  Future<LedgerIntent?>? _load() {
+    final ledger = _ledger;
+    return ledger is RecoverableLedger ? ledger.loadPending() : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_pending == null) return widget.builder(_ledger, null);
+    return FutureBuilder<LedgerIntent?>(
+      future: _pending,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const StartupProgress(message: 'Checking transaction status');
+        }
+        if (!snapshot.hasError) return widget.builder(_ledger, snapshot.data);
+        return Scaffold(
+          appBar: AppBar(title: const Text('TrackX')),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Text(
+                  'TrackX couldn’t check for an unconfirmed transaction.',
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _pending = _load()),
+                  child: const Text('Try again'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

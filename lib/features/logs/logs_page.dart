@@ -13,6 +13,8 @@ class LogsPage extends StatefulWidget {
     required this.onLedgerChanged,
     required this.onUnconfirmed,
     required this.cacheRevision,
+    this.initialPending,
+    this.blockedByOtherOperation = false,
   });
 
   final LedgerRepository ledger;
@@ -20,6 +22,8 @@ class LogsPage extends StatefulWidget {
   final VoidCallback onLedgerChanged;
   final ValueChanged<bool> onUnconfirmed;
   final int cacheRevision;
+  final LedgerIntent? initialPending;
+  final bool blockedByOtherOperation;
 
   @override
   State<LogsPage> createState() => _LogsPageState();
@@ -28,7 +32,7 @@ class LogsPage extends StatefulWidget {
 class _LogsPageState extends State<LogsPage> {
   List<LedgerEntry> _entries = const [];
   LedgerCursor? _next;
-  LedgerIntent? _unconfirmed;
+  late LedgerIntent? _unconfirmed = widget.initialPending;
   bool _loading = false;
   String? _error;
   int _request = 0;
@@ -122,7 +126,9 @@ class _LogsPageState extends State<LogsPage> {
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Close'),
           ),
-          if (entry.kind != EntryKind.adjustment && _unconfirmed == null)
+          if (entry.kind != EntryKind.adjustment &&
+              _unconfirmed == null &&
+              !widget.blockedByOtherOperation)
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Edit transaction'),

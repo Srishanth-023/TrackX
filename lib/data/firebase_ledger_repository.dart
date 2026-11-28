@@ -227,6 +227,22 @@ class FirebaseLedgerRepository implements LedgerRepository {
               await _walletChanged(wallet, revisionAtCommit)) {
             continue;
           }
+          try {
+            final receipt = (await operation.get(
+              const GetOptions(source: Source.server),
+            )).data();
+            if (receipt != null &&
+                payload.entries.every(
+                  (field) => receipt[field.key] == field.value,
+                )) {
+              return;
+            }
+          } on FirebaseException {
+            throw const LedgerFailure(
+              'TrackX couldn’t authorize this transaction. Retry to confirm its status.',
+              uncertain: true,
+            );
+          }
           throw const LedgerFailure(
             'TrackX couldn’t authorize this transaction.',
           );

@@ -10,6 +10,7 @@ import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_cloud.dart';
 import 'data/firebase_emulator.dart';
 import 'data/firebase_ledger_repository.dart';
+import 'data/recoverable_ledger.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +26,7 @@ Future<AppDependencies> _initialize() async {
   if (environment == AppEnvironment.preview) {
     return AppDependencies.forEnvironment(environment);
   }
-  final firebase = environment == AppEnvironment.emulator
+  final firebase = kDebugMode && environment == AppEnvironment.emulator
       ? await configureFirebaseEmulator()
       : await configureFirebaseCloud(FirebaseBuildOptions.cloud(environment));
   return AppDependencies.forEnvironment(
@@ -34,6 +35,9 @@ Future<AppDependencies> _initialize() async {
       sessions: FirebaseAuthSessionRepository(firebase.auth),
       accounts: FirebaseAccountSetupRepository(firebase.firestore),
     ),
-    ledgerFor: (uid) => FirebaseLedgerRepository(firebase.firestore, uid),
+    ledgerFor: (uid) => RecoverableLedger(
+      FirebaseLedgerRepository(firebase.firestore, uid),
+      AndroidPendingLedgerStore(firebase.firestore.app.options.projectId, uid),
+    ),
   );
 }

@@ -43,6 +43,19 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+**/local.properties
+
+# Local archive lock and incomplete catalog writes
+/releases/.archive.lock
+/releases/**/*.tmp
+/releases/**/*.backup
 
 # Local Firebase tooling and credentials
 node_modules/

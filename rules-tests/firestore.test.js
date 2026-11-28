@@ -131,17 +131,37 @@ test('competing transactions preserve both credits and serialize wallet revision
   const uid = 'concurrent-ledger-user';
   const firestore = environment.authenticatedContext(uid).firestore();
   await assertSucceeds(bootstrap(firestore, uid));
-  const credit = (index) => runTransaction(firestore, async (transaction) => {
-    const operation = ledgerDocuments(firestore, uid, index);
+  const credit = (session, index) => runTransaction(session, async (transaction) => {
+    const operation = ledgerDocuments(session, uid, index);
     await transaction.get(operation.wallet);
     delete operation.walletValues.digitalPaise;
     operation.walletValues.cashPaise = increment(100);
     operation.walletValues.revision = increment(1);
     writeLedger(transaction, operation);
   });
-  await Promise.all([credit(1), credit(2)]);
+  const secondSession = environment.authenticatedContext(uid).firestore();
+  await Promise.all([credit(firestore, 1), credit(secondSession, 2)]);
   const wallet = (await getDocFromServer(ledgerDocuments(firestore, uid, 1).wallet)).data();
   if (wallet.cashPaise !== 200 || wallet.revision !== 2) throw new Error('Lost a concurrent credit.');
+});
+
+test('operation receipts are immutable and private to their account', async () => {
+  const uid = 'receipt-owner';
+  const owner = environment.authenticatedContext(uid).firestore();
+  const other = environment.authenticatedContext('receipt-other').firestore();
+  await assertSucceeds(bootstrap(owner, uid));
+  const saved = ledgerDocuments(owner, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(owner), saved).commit());
+  await assertFails(updateDoc(saved.operation, { note: 'changed' }));
+  await assertFails(deleteDoc(saved.operation));
+  const foreign = ledgerDocuments(other, uid, 1);
+  await assertFails(getDocFromServer(foreign.operation));
+  await assertFails(getDocFromServer(foreign.entry));
+  await assertFails(updateDoc(foreign.entry, { note: 'changed' }));
+  const receipt = await assertSucceeds(getDocFromServer(saved.operation));
+  if (receipt.get('note') !== '' || receipt.get('amountPaise') !== 100) {
+    throw new Error('Rejected changes modified the receipt.');
+  }
 });
 
 test('only the matching owner can query a bounded ledger page', async () => {

@@ -2,9 +2,11 @@
 
 ## Candidate status
 
-The 28 November 2026 local candidate passed formatting, the pinned lockfile check, Flutter analysis, 17 Flutter tests, 12 Firestore rules tests, and the Android emulator integration test. The x64 emulator build and unsigned ARM64 release build assembled successfully. The release manifest excludes the emulator network configuration and Android debug mode.
+The original 28 November 2026 local candidate passed formatting, the pinned lockfile check, Flutter analysis, 17 Flutter tests, 12 Firestore rules tests, and the Android emulator integration test. The x64 emulator and unsigned ARM64 staging APKs assembled successfully.
 
-The unsigned ARM64 candidate SHA-256 is `11016f29a45d4a56a9ce0c684b44f5d21291bb9f5d7aab7ff7c781931781c279`. The npm audit found 14 moderate advisories in the Node emulator tooling. Hosted CI, a release-signed staging smoke test on a physical device, Play Integrity attestation, and production signoff remain pending.
+The original unsigned ARM64 APK has SHA-256 `11016f29a45d4a56a9ce0c684b44f5d21291bb9f5d7aab7ff7c781931781c279`. Its Android manifest excludes debug settings, but the archive inspection found emulator strings in its Dart AOT code. The archive preserves it with status `release-isolation-failed`. See [the latest build manifest](releases/latest/manifest.json) for the rebuilt local APKs. The original npm audit found 14 moderate advisories in the Node emulator tooling. Hosted CI, a release-signed staging smoke test on a physical device, Play Integrity attestation, and production signoff remain pending.
+
+The final audit added Android pending-transaction recovery and records its verification and open release gates in the [audit report](docs/audit/FINAL_AUDIT_REPORT.md).
 
 ## Local checks
 
@@ -12,14 +14,17 @@ Use the pinned Flutter, Node, and Java versions in the [setup guide](README.md).
 
 Build an emulator APK that talks to the Auth and Firestore emulators running on the same host as the Android virtual device.
 
-```bash
-flutter build apk --debug --dart-define=TRACKX_ENV=emulator
+```powershell
+flutter pub get --enforce-lockfile
+./scripts/trackx-build.ps1 -Action Build -Configuration emulator
 ```
 
-An unsigned ARM64 release APK can verify compilation. Let Flutter regenerate plugin metadata when switching from a debug build to release. Provide approved cloud client options and signing to exercise staging. [Flutter release plugin registration](https://github.com/flutter/flutter/issues/169336).
+Build unsigned ARM64 APKs to check compilation and inspect both release configurations. Use approved cloud client options and signing to exercise Firebase staging. See the [build archive guide](releases/README.md) for the verification criteria and how to retain historical binaries.
 
-```bash
-flutter build apk --release --target-platform android-arm64 --dart-define=TRACKX_ENV=staging
+```powershell
+./scripts/trackx-build.ps1 -Action Build -Configuration staging-unsigned
+./scripts/trackx-build.ps1 -Action Build -Configuration production-unsigned
+./scripts/trackx-build.ps1 -Action Verify
 ```
 
 ## Configure an approved target
@@ -37,6 +42,12 @@ Supply the public Firebase Android client options through a Dart define file on 
 
 Set `TRACKX_ANDROID_APPLICATION_ID` to the approved Android ID. For a signed build, supply `TRACKX_SIGN_RELEASE=true`, `TRACKX_KEYSTORE_FILE`, `TRACKX_KEYSTORE_PASSWORD`, `TRACKX_KEY_ALIAS`, and `TRACKX_KEY_PASSWORD` through the approved signing environment. The Android staging client configuration and signing credentials use separate inputs.
 
+```powershell
+./scripts/trackx-build.ps1 -Action Build -Configuration staging -ClientOptions 'path to staging client options.json'
+```
+
+For Google Play, build the AAB with Flutter and retain it through the approved distribution process. The archive script handles APKs.
+
 ```bash
 flutter build appbundle --release --dart-define=TRACKX_ENV=staging --dart-define-from-file=<STAGING_CLIENT_OPTIONS>
 ```
@@ -48,7 +59,7 @@ For production, use `TRACKX_ENV=production`, the production client options, and 
 1. Obtain approval for the exact Firebase project and deployment scope. Run hosted CI from the review branch and retain its results.
 2. Verify the approved project is on Spark in Mumbai. Deploy the reviewed rules and indexes to staging using the explicit project ID. Record the previous rules and app version before any deployment.
 3. Smoke test the release-signed Android app on a physical device. Verify app attestation, sign-in and reset, account isolation, a credit and debit, receipt replay, cross-wallet editing, date boundaries, and device-only clearing. Verify chart labels and numeric alternatives with TalkBack, large text, and reduced motion.
-4. Measure cold and warm startup and scrolling on the release device. Check read counts for ledger and report queries, Auth usage, and App Check metrics. Review the privacy notice and support contact before publishing.
+4. Measure cold and warm startup and scrolling on the release device. Check read counts for ledger and report queries, Auth usage, and App Check metrics. Review the privacy notice and support contact. For Google Play, verify the approved in-app and external account-deletion request paths before publishing.
 5. Obtain the owner's production signoff for the exact app build, rules, indexes, and rollout. Record the build number, release commit and artifact checksum.
 
 ## Rollback and recovery
@@ -56,3 +67,5 @@ For production, use `TRACKX_ENV=production`, the production client options, and 
 Pause rollout and retain the current release metadata when a regression is confirmed. Review compatibility with wallet, transaction, and receipt schema v1 before restoring an earlier app build or ruleset. Publish a rollback app build with a new build number where the distribution channel requires increasing versions. Restore only reviewed rules whose behavior matches the currently stored documents. Restrict affected writes if the last compatible release cannot preserve the ledger invariant.
 
 Rules and app rollbacks leave stored documents in place. For a suspected ledger inconsistency, inspect the wallet, its immutable operation receipts, and the corresponding entries using authorized access. Work from bounded reads and capture only sanitized findings. Obtain separate approval for any repair or cloud deletion. Spark billing and backup constraints apply to recovery planning.
+
+Resolve any pending transaction before an app downgrade when possible. Older APKs have no interface for the encrypted local retry record. Reinstalling can also remove Android's app data and the encryption key. Confirm the cloud receipt and ledger before manually re-entering a transaction interrupted by a device reset.

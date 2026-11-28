@@ -135,6 +135,7 @@ Optional future paths include audit revisions and period aggregates after approv
 - Create: apply signed contribution once. Edit: subtract old contribution from its previous wallet, then apply new contribution to its new wallet; update entry revision and timestamps. A note-only or time-only edit has zero monetary delta but remains consistent. An adjustment applies the difference between requested and existing balance inside the transaction. Delete/reverse is not enabled until approved.
 - Receipt replay: if operation exists and matches the canonical request, return committed result without mutation; if mismatched, reject. Disable duplicate taps but do not rely on UI for idempotency. Use one operation per atomic request. Never reuse an ID for a different intent.
 - Financial reads and transactions require server connectivity. Reject an operation in full if it would make a wallet negative or exceed its approved bound. Retain the operation ID while retrying an uncertain result.
+- On Android, record the exact pending intent before submission and restore it for the same Firebase project and UID after a process restart. Store it in app-private, non-backed-up storage encrypted with Android Keystore. Remove it when the server confirms the operation or definitively rejects it. Clear Cache preserves the pending record.
 - Security Rules must validate ownership, schema, immutable fields, version transition and exact coupled ledger/wallet delta using get/getAfter and operation receipts. If rule complexity or access limits prevent a demonstrably correct proof, deny client mutations and propose a minimal callable Cloud Function; do not ship permissive rules.
 
 Example: cash ₹1,000.00 (100000 paise), digital ₹500.00 (50000). Cash debit ₹125.50 (12550) leaves cash 87450 and total 137450 = ₹1,374.50. Editing debit to ₹100.00 restores 2550 paise to cash.
@@ -160,6 +161,8 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
 
 The owner approved a temporary TrackX wordmark until the original logo is available. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
+
+On 28 November 2026 the owner approved device-local recovery of an unconfirmed operation and retained existing Android app backup behavior. The recovery record itself is excluded from backup. These decisions extend D05 and preserve the D07 device-only clearing and cloud-ledger semantics.
 
 ## 8. Verification and references
 

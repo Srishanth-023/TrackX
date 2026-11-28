@@ -28,23 +28,27 @@ class AppShell extends StatefulWidget {
     this.signOut,
     this.readProfile,
     this.ledger,
+    this.initialPending,
   });
 
   final AppDependencies dependencies;
   final Future<void> Function()? signOut;
   final Future<ProfileDraft> Function()? readProfile;
   final LedgerRepository? ledger;
+  final LedgerIntent? initialPending;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
 class _AppShellState extends State<AppShell> {
-  _Destination _selected = _Destination.home;
+  late _Destination _selected = _unconfirmedLog
+      ? _Destination.logs
+      : _Destination.home;
   int _homeRevision = 0;
   int _cacheRevision = 0;
-  bool _unconfirmedHome = false;
-  bool _unconfirmedLog = false;
+  late bool _unconfirmedHome = widget.initialPending?.isEdit == false;
+  late bool _unconfirmedLog = widget.initialPending?.isEdit == true;
 
   void _clearCache() {
     setState(() {
@@ -71,6 +75,10 @@ class _AppShellState extends State<AppShell> {
               ledger: widget.ledger,
               refreshRevision: _homeRevision,
               active: _selected == _Destination.home,
+              initialPending: widget.initialPending?.isEdit == false
+                  ? widget.initialPending
+                  : null,
+              blockedByOtherOperation: _unconfirmedLog,
               onUnconfirmed: (pending) =>
                   setState(() => _unconfirmedHome = pending),
             ),
@@ -89,6 +97,10 @@ class _AppShellState extends State<AppShell> {
                 active: _selected == _Destination.logs,
                 onLedgerChanged: () => setState(() => _homeRevision++),
                 cacheRevision: _cacheRevision,
+                initialPending: widget.initialPending?.isEdit == true
+                    ? widget.initialPending
+                    : null,
+                blockedByOtherOperation: _unconfirmedHome,
                 onUnconfirmed: (pending) =>
                     setState(() => _unconfirmedLog = pending),
               )
