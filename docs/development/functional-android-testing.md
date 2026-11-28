@@ -70,7 +70,15 @@ The managed test APK is [TrackX USB Test 0.1.0+1](../../releases/archive/v0.1.0+
 
 ## Optional synthetic accounts
 
-With the emulators running and an AVD available, run one of the following selections through the same test entry point. Replace `emulator-5568` with your AVD ID and choose `empty`, `single`, `typical`, or `large`.
+For a single reusable local mock credential while the emulators are running, run:
+
+```powershell
+npm --prefix rules-tests run seed:mock
+```
+
+This idempotently creates the local emulator account `demo@trackx.test` with password `TrackX@1234` (profile `demo` / `Demo`) and starter Cash (`₹2,500.00`) and Digital (`₹4,579.50`) balances.
+
+With the emulators running and an AVD available, you can also run one of the following selections through the integration test seeder. Replace `emulator-5568` with your AVD ID and choose `empty`, `single`, `typical`, or `large`.
 
 ```powershell
 flutter test integration_test/seed_emulator_test.dart -d emulator-5568 --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_SEED=typical
