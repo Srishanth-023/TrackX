@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_theme.dart';
 
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
@@ -12,6 +16,8 @@ class LedgerDialog extends StatefulWidget {
     required this.onUnconfirmed,
     this.wallet = WalletKind.cash,
     this.balancePaise,
+    this.cashPaise,
+    this.digitalPaise,
     this.retry,
     this.entry,
   });
@@ -21,6 +27,8 @@ class LedgerDialog extends StatefulWidget {
   final ValueChanged<LedgerIntent?> onUnconfirmed;
   final WalletKind wallet;
   final int? balancePaise;
+  final int? cashPaise;
+  final int? digitalPaise;
   final LedgerIntent? retry;
   final LedgerEntry? entry;
 
@@ -85,7 +93,12 @@ class _LedgerDialogState extends State<LedgerDialog> {
     try {
       await widget.repository.commit(intent);
       widget.onUnconfirmed(null);
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) {
+        if (!MediaQuery.disableAnimationsOf(context)) {
+          HapticFeedback.selectionClick();
+        }
+        Navigator.of(context).pop(true);
+      }
     } on LedgerFailure catch (error) {
       _showFailure(error.message, uncertain: error.uncertain);
     } on Exception {
@@ -149,97 +162,127 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final entry = widget.entry;
     final editing = entry != null || widget.retry?.isEdit == true;
     final editable = !_busy && !_unconfirmed;
+    final current = _wallet == WalletKind.cash
+        ? widget.cashPaise
+        : widget.digitalPaise;
+    final fieldText =
+        _input(widget.entry?.amountPaise ?? widget.balancePaise) ?? '';
+    final changed =
+        editable &&
+        (_amount.text != fieldText ||
+            _note.text != (entry?.note ?? '') ||
+            _wallet != (entry?.wallet ?? widget.wallet) ||
+            _occurrence != entry?.occurredAt);
     return PopScope(
-      canPop: !_busy,
-      child: AlertDialog(
-        title: Text(
-          adjustment
-              ? 'Edit ${_wallet.label} balance'
-              : editing
-              ? 'Edit ${widget.kind.label.toLowerCase()}'
-              : widget.kind.label,
-        ),
-        content: Form(
+      canPop: !_busy && !changed,
+      child: FinanceSheet(
+        title: adjustment
+            ? 'Edit ${_wallet.label} balance'
+            : editing
+            ? 'Edit ${widget.kind.label.toLowerCase()}'
+            : widget.kind.label,
+        body: Form(
           key: _form,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (entry != null) ...[
-                  Text(
-                    'Saved: ${formatRupees(entry.amountPaise)} · ${entry.wallet.label}',
-                  ),
-                  Text(
-                    '${reportingDateLabel(entry.occurredAt)} at ${reportingClock(entry.occurredAt)}',
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (!adjustment) ...[
-                  DropdownButtonFormField<WalletKind>(
-                    initialValue: _wallet,
-                    decoration: const InputDecoration(labelText: 'Wallet'),
-                    items: [
-                      for (final wallet in WalletKind.values)
-                        DropdownMenuItem(
-                          value: wallet,
-                          child: Text(wallet.label),
-                        ),
-                    ],
-                    onChanged: editable
-                        ? (wallet) {
-                            if (wallet != null) {
-                              setState(() => _wallet = wallet);
-                            }
-                          }
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                TextFormField(
-                  controller: _amount,
-                  enabled: editable,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: adjustment ? 'New balance' : 'Amount',
-                    prefixText: '₹ ',
-                  ),
-                  validator: (value) {
-                    final paise = parseRupees(value ?? '');
-                    if (paise == null || (!adjustment && paise == 0)) {
-                      return 'Enter a valid amount up to ₹10,00,000.00.';
-                    }
-                    return null;
-                  },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (entry != null) ...[
+                Text(
+                  'Saved: ${formatRupees(entry.amountPaise)} · ${entry.wallet.label}',
                 ),
-                if (!adjustment) ...[
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _note,
-                    enabled: editable,
-                    maxLength: maxNoteLength,
-                    decoration: const InputDecoration(
-                      labelText: 'Note (optional)',
-                    ),
-                    validator: (value) =>
-                        (value?.runes.length ?? 0) > maxNoteLength
-                        ? 'Use up to 200 characters.'
-                        : null,
+                Text(
+                  '${reportingDateLabel(entry.occurredAt)} at ${reportingClock(entry.occurredAt)}',
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextFormField(
+                controller: _amount,
+                autofocus: editable && !editing,
+                onChanged: (_) => setState(() {}),
+                enabled: editable,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                textInputAction: adjustment
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                onFieldSubmitted: adjustment && editable
+                    ? (_) => _save()
+                    : null,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: adjustment ? 'New balance' : 'Amount',
+                  prefixText: '₹ ',
+                ),
+                validator: (value) {
+                  final paise = parseRupees(value ?? '');
+                  if (paise == null || (!adjustment && paise == 0)) {
+                    return 'Enter a valid amount up to ₹10,00,000.00.';
+                  }
+                  return null;
+                },
+              ),
+              if (!adjustment) ...[
+                const SizedBox(height: TrackXSpace.l),
+                Text('Wallet', style: Theme.of(context).textTheme.labelLarge),
+                const SizedBox(height: TrackXSpace.s),
+                SegmentedButton<WalletKind>(
+                  segments: [
+                    for (final wallet in WalletKind.values)
+                      ButtonSegment(value: wallet, label: Text(wallet.label)),
+                  ],
+                  selected: {_wallet},
+                  showSelectedIcon: false,
+                  onSelectionChanged: editable
+                      ? (selection) =>
+                            setState(() => _wallet = selection.single)
+                      : null,
+                ),
+                if (current != null) ...[
+                  const SizedBox(height: TrackXSpace.s),
+                  Text(
+                    'Available in ${_wallet.label}: ${formatRupees(current)}',
                   ),
                 ],
-                if (_occurrence case final occurrence? when editing)
-                  TextButton(
-                    onPressed: editable ? _chooseOccurrence : null,
-                    child: Text(
-                      '${reportingDateLabel(occurrence)} · ${reportingClock(occurrence)} IST',
+                const SizedBox(height: TrackXSpace.l),
+                TextFormField(
+                  controller: _note,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.done,
+                  enabled: editable,
+                  maxLength: maxNoteLength,
+                  decoration: const InputDecoration(
+                    labelText: 'Note (optional)',
+                  ),
+                  validator: (value) =>
+                      (value?.runes.length ?? 0) > maxNoteLength
+                      ? 'Use up to 200 characters.'
+                      : null,
+                ),
+              ],
+              if (_occurrence case final occurrence? when editing)
+                TextButton(
+                  onPressed: editable ? _chooseOccurrence : null,
+                  child: Text(
+                    '${reportingDateLabel(occurrence)} · ${reportingClock(occurrence)} IST',
+                  ),
+                ),
+              if (_error case final error?) ...[
+                const SizedBox(height: TrackXSpace.s),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                if (_error case final error?)
-                  Semantics(liveRegion: true, child: Text(error)),
+                ),
               ],
-            ),
+            ],
           ),
         ),
         actions: [

@@ -26,7 +26,7 @@ The app listens to `FirebaseAuth.instance.authStateChanges()` and uses the authe
 
 ## 3. Version-controlled rules, indexes and emulators
 
-Use `flutter run --dart-define=TRACKX_ENV=emulator` on an Android virtual device. The SDK maps to host loopback through `10.0.2.2`. Auth listens on port 9099 and Firestore on port 8180. The app initializes Firebase with `demo-trackx`, points both SDKs at the emulators, and disables Firestore persistence before feature access. Cleartext to the emulator host is allowed in the Android debug manifest.
+Use `flutter run --dart-define=TRACKX_ENV=emulator` on an Android virtual device. The SDK maps to host loopback through `10.0.2.2`. Auth listens on port 9099 and Firestore on port 8180. The app initializes Firebase with `demo-trackx`, points both SDKs at the emulators, and disables Firestore persistence before feature access. The debug manifest allows cleartext only to the emulator host and device loopback. A USB-connected phone can use the same local demo project with ADB reverse and the explicit `TRACKX_EMULATOR_USB=true` debug build option. [USB testing commands](../README.md#test-a-real-ledger-flow-on-an-android-phone-over-usb)
 
 The debug emulator entry point supports email and password sign-in, account creation, and password reset. Emulator password reset links appear in Auth emulator output. Account creation writes the INR profile and zero wallet atomically. Repeat setup preserves the existing account data.
 

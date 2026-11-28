@@ -83,7 +83,7 @@ function Inventory-Apk($file) {
                 $buffer = New-Object IO.MemoryStream
                 try {
                     $stream.CopyTo($buffer)
-                    if ([Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -match '10\.0\.2\.2|demo-trackx|FIRESTORE_EMULATOR_HOST|FIREBASE_AUTH_EMULATOR_HOST') {
+                    if ([Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -match '10\.0\.2\.2|127\.0\.0\.1|TRACKX_EMULATOR_USB|demo-trackx|FIRESTORE_EMULATOR_HOST|FIREBASE_AUTH_EMULATOR_HOST') {
                         $emulatorMarkers = $true
                     }
                 } finally { $stream.Dispose(); $buffer.Dispose() }

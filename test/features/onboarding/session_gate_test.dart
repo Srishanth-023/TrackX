@@ -75,10 +75,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(app());
-    final progress = tester.widget<CircularProgressIndicator>(
-      find.byType(CircularProgressIndicator),
-    );
-    expect(progress.semanticsLabel, 'Restoring your session');
+    expect(find.text('Restoring your session'), findsOneWidget);
 
     repository.subscriptions.single.add(const AuthSession('test-uid'));
     await tester.pumpAndSettle();
@@ -105,7 +102,7 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pump();
     expect(repository.subscriptions, hasLength(2));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Restoring your session'), findsOneWidget);
     repository.subscriptions.last.add(const AuthSession('restored-uid'));
     await tester.pumpAndSettle();
     expect(find.text('Account ready'), findsOneWidget);

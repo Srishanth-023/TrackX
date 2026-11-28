@@ -9,6 +9,23 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val appearance = getSharedPreferences("trackx_appearance", MODE_PRIVATE)
+        MethodChannel(messenger, "trackx/appearance").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "read" -> result.success(appearance.getString("mode", null))
+                "write" -> {
+                    val mode = call.arguments as? String
+                    if (mode in setOf("light", "dark", "system")) {
+                        appearance.edit().putString("mode", mode).apply()
+                        result.success(null)
+                    } else {
+                        result.error("appearance-mode", "Unsupported appearance mode.", null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         val store = PendingLedgerStorage(applicationContext.noBackupFilesDir)
         MethodChannel(
             messenger, "trackx/pending-ledger", StandardMethodCodec.INSTANCE,

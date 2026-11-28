@@ -40,6 +40,42 @@ class _UnconfirmedLedger implements LedgerRepository {
 }
 
 void main() {
+  testWidgets('transaction save stays reachable above the keyboard', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomePage(
+            viewModel: HomeViewModel(
+              wallet: const FakeWalletRepository(
+                WalletBalance(cashPaise: 0, digitalPaise: 0),
+              ),
+              profile: const FakeProfileRepository('Sam'),
+            ),
+            hasSampleData: false,
+            ledger: _UnconfirmedLedger(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Credit'));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(FilledButton, 'Save').hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a failed balance read leaves the exact retry accessible', (
     tester,
   ) async {
@@ -117,10 +153,7 @@ void main() {
           ),
         ),
       );
-      final progress = tester.widget<CircularProgressIndicator>(
-        find.byType(CircularProgressIndicator),
-      );
-      expect(progress.semanticsLabel, 'Loading balances');
+      expect(find.bySemanticsLabel('Loading balances'), findsOneWidget);
 
       wallet.firstRead.completeError(StateError('Internal repository error'));
       await tester.pumpAndSettle();

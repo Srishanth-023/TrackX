@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../core/format_rupees.dart';
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_theme.dart';
+import '../../core/reporting_time.dart';
+import '../analytics/cash_flow.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 import 'home_view_model.dart';
@@ -16,275 +19,645 @@ class HomePage extends StatefulWidget {
     this.onUnconfirmed,
     this.initialPending,
     this.blockedByOtherOperation = false,
+    this.onProfile,
+    this.onViewLogs,
+    this.onLedgerChanged,
+    this.monthlySnapshot,
   });
 
   final HomeViewModel viewModel;
   final bool hasSampleData;
   final LedgerRepository? ledger;
-  final int refreshRevision;
   final bool active;
+  final int refreshRevision;
   final ValueChanged<bool>? onUnconfirmed;
   final LedgerIntent? initialPending;
   final bool blockedByOtherOperation;
+  final VoidCallback? onProfile;
+  final VoidCallback? onViewLogs;
+  final VoidCallback? onLedgerChanged;
+  final ValueNotifier<CashFlowReport?>? monthlySnapshot;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  late Future<HomeSnapshot>? _snapshot = widget.active
-      ? widget.viewModel.load()
-      : null;
+  Future<HomeSnapshot>? _snapshot;
+  HomeSnapshot? _lastConfirmed;
+  int _generation = 0;
+  Future<List<LedgerEntry>?>? _recent;
   late LedgerIntent? _unconfirmed = widget.initialPending;
+  bool _showBalance = true;
+  bool _editing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _load();
+  }
 
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.refreshRevision != oldWidget.refreshRevision ||
-        (!oldWidget.active && widget.active)) {
-      _snapshot = widget.active ? widget.viewModel.load() : null;
+        widget.viewModel != oldWidget.viewModel ||
+        widget.ledger != oldWidget.ledger) {
+      _generation++;
+      _snapshot = null;
+      _lastConfirmed = null;
+      _recent = null;
+    }
+    if (widget.active && _snapshot == null) _load();
+  }
+
+  void _load() {
+    final generation = ++_generation;
+    _snapshot = widget.viewModel.load().then((snapshot) {
+      if (mounted && generation == _generation) _lastConfirmed = snapshot;
+      return snapshot;
+    });
+    _recent = _readRecent();
+  }
+
+  Future<List<LedgerEntry>?> _readRecent() async {
+    try {
+      final page = await widget.ledger?.fetchPage(limit: 4);
+      return page?.entries ?? const [];
+    } on Exception {
+      return null;
     }
   }
 
   Future<void> _refresh() async {
-    final snapshot = widget.viewModel.load();
-    setState(() {
-      _snapshot = snapshot;
-    });
+    setState(_load);
     try {
-      await snapshot;
+      await _snapshot;
     } catch (_) {
-      // The FutureBuilder renders the read failure and its retry control.
+      // The balance view presents the error and retry action.
     }
   }
 
   Future<void> _open(
     EntryKind kind, {
     WalletKind wallet = WalletKind.cash,
-    int? balancePaise,
+    WalletBalance? balance,
   }) async {
     final ledger = widget.ledger;
-    if (ledger == null) return;
+    if (ledger == null || _editing) return;
+    _editing = true;
     final pending = _unconfirmed;
-    final saved = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => LedgerDialog(
-        kind: pending?.kind ?? kind,
-        wallet: wallet,
-        balancePaise: balancePaise,
-        retry: pending,
-        repository: ledger,
-        onUnconfirmed: (intent) {
-          if (!mounted) return;
-          widget.onUnconfirmed?.call(intent != null);
-          setState(() => _unconfirmed = intent);
-        },
-      ),
-    );
-    if (saved == true && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Transaction saved.')));
-      await _refresh();
+    try {
+      final saved = await showFinanceSheet<bool>(
+        context: context,
+        protectInput: true,
+        builder: (context) => LedgerDialog(
+          kind: pending?.kind ?? kind,
+          wallet: wallet,
+          balancePaise: wallet == WalletKind.cash
+              ? balance?.cashPaise
+              : balance?.digitalPaise,
+          cashPaise: balance?.cashPaise,
+          digitalPaise: balance?.digitalPaise,
+          retry: pending,
+          repository: ledger,
+          onUnconfirmed: (intent) {
+            if (!mounted) return;
+            widget.onUnconfirmed?.call(intent != null);
+            setState(() => _unconfirmed = intent);
+          },
+        ),
+      );
+      if (saved == true && mounted) {
+        widget.onLedgerChanged?.call();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Transaction saved.')));
+        await _refresh();
+      }
+    } finally {
+      _editing = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
+    if (!widget.active && _snapshot == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-
-    final content = FutureBuilder<HomeSnapshot>(
+    return FutureBuilder<HomeSnapshot>(
       future: _snapshot,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(
-            child: CircularProgressIndicator(
-              semanticsLabel: 'Loading balances',
-            ),
-          );
-        }
-        if (snapshot.hasError) {
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text('Balances are unavailable.'),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FilledButton.tonal(
-                  onPressed: _refresh,
-                  child: const Text('Try again'),
-                ),
-              ),
-            ],
-          );
-        }
-        final home = snapshot.data;
+        final home = snapshot.hasError ? _lastConfirmed : snapshot.data;
         final balance = home?.balance;
-        final nickname = home?.nickname;
         final canWrite =
             widget.ledger != null &&
+            !snapshot.hasError &&
             _unconfirmed == null &&
             !widget.blockedByOtherOperation &&
+            snapshot.connectionState == ConnectionState.done &&
             balance != null;
-        return RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            key: const PageStorageKey<String>('home'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            children: [
-              if (nickname != null)
-                Text('Hi, $nickname', style: theme.textTheme.titleLarge),
-              if (widget.hasSampleData) ...[
-                const SizedBox(height: 4),
-                Text('Sample balances', style: theme.textTheme.bodyMedium),
-              ],
-              const SizedBox(height: 16),
-              if (balance == null)
-                const Text('No wallet balances are available yet.')
-              else ...[
-                _BalanceCard(
-                  label: 'Total available',
-                  paise: balance.totalPaise,
-                  isTotal: true,
-                ),
-                const SizedBox(height: 12),
-                _BalanceCard(
-                  label: 'Cash',
-                  paise: balance.cashPaise,
-                  icon: Icons.payments_outlined,
-                  edit: canWrite
-                      ? () => _open(
-                          EntryKind.adjustment,
-                          wallet: WalletKind.cash,
-                          balancePaise: balance.cashPaise,
-                        )
-                      : null,
-                ),
-                const SizedBox(height: 8),
-                _BalanceCard(
-                  label: 'Digital',
-                  paise: balance.digitalPaise,
-                  icon: Icons.account_balance_wallet_outlined,
-                  edit: canWrite
-                      ? () => _open(
-                          EntryKind.adjustment,
-                          wallet: WalletKind.digital,
-                          balancePaise: balance.digitalPaise,
-                        )
-                      : null,
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonal(
-                      onPressed: canWrite
-                          ? () => _open(EntryKind.credit)
-                          : null,
-                      child: const Text('Credit'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.tonal(
-                      onPressed: canWrite ? () => _open(EntryKind.debit) : null,
-                      child: const Text('Debit'),
-                    ),
-                  ),
-                ],
+        final nickname = home?.nickname;
+        final pending = _unconfirmed;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (pending != null)
+              TextButton(
+                onPressed: () => _open(pending.kind),
+                child: const Text('Check transaction status'),
               ),
-            ],
-          ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _refresh,
+                child: ListView(
+                  key: const PageStorageKey<String>('home'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    TrackXSpace.gutter,
+                    TrackXSpace.l,
+                    TrackXSpace.gutter,
+                    TrackXSpace.l,
+                  ),
+                  children: [
+                    FinanceHeading(
+                      nickname == null ? 'Your money' : 'Hi, $nickname',
+                      screen: true,
+                      description: reportingDateLabel(DateTime.now()),
+                      action: widget.onProfile == null
+                          ? null
+                          : IconButton(
+                              tooltip: 'Profile and settings',
+                              onPressed: widget.onProfile,
+                              style: IconButton.styleFrom(
+                                backgroundColor:
+                                    theme.colorScheme.primaryContainer,
+                              ),
+                              icon: nickname == null || nickname.trim().isEmpty
+                                  ? Icon(
+                                      Icons.person_outline,
+                                      color:
+                                          theme.colorScheme.onPrimaryContainer,
+                                    )
+                                  : Text(
+                                      nickname
+                                          .trim()
+                                          .characters
+                                          .first
+                                          .toUpperCase(),
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onPrimaryContainer,
+                                          ),
+                                    ),
+                            ),
+                    ),
+                    const SizedBox(height: TrackXSpace.gutter),
+                    if (balance != null &&
+                        snapshot.connectionState ==
+                            ConnectionState.waiting) ...[
+                      const LinearProgressIndicator(
+                        semanticsLabel: 'Refreshing balances',
+                      ),
+                      const SizedBox(height: TrackXSpace.s),
+                    ],
+                    if (widget.hasSampleData) ...[
+                      const Text('Sample balances'),
+                      const SizedBox(height: TrackXSpace.s),
+                    ],
+                    if (snapshot.hasError) ...[
+                      FinanceState(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Balances are unavailable.',
+                        detail: balance == null
+                            ? 'Check your connection and refresh.'
+                            : 'Showing your last confirmed balances. Refresh to continue recording.',
+                        action: FilledButton.tonal(
+                          onPressed: _refresh,
+                          child: const Text('Try again'),
+                        ),
+                      ),
+                      const SizedBox(height: TrackXSpace.s),
+                    ],
+                    if (!snapshot.hasError &&
+                        balance == null &&
+                        snapshot.connectionState != ConnectionState.done)
+                      const FinanceSkeleton(label: 'Loading balances')
+                    else if (!snapshot.hasError && balance == null)
+                      const FinanceState(
+                        icon: Icons.account_balance_wallet_outlined,
+                        title: 'No wallet balances are available yet.',
+                      )
+                    else if (balance != null) ...[
+                      _HeroBalance(
+                        balance: balance,
+                        visible: _showBalance,
+                        onToggle: () =>
+                            setState(() => _showBalance = !_showBalance),
+                      ),
+                      const SizedBox(height: TrackXSpace.l),
+                      const FinanceHeading('Wallets'),
+                      const SizedBox(height: TrackXSpace.s),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final cash = _WalletCard(
+                            wallet: WalletKind.cash,
+                            paise: balance.cashPaise,
+                            visible: _showBalance,
+                            onEdit: canWrite
+                                ? () => _open(
+                                    EntryKind.adjustment,
+                                    balance: balance,
+                                  )
+                                : null,
+                          );
+                          final digital = _WalletCard(
+                            wallet: WalletKind.digital,
+                            paise: balance.digitalPaise,
+                            visible: _showBalance,
+                            onEdit: canWrite
+                                ? () => _open(
+                                    EntryKind.adjustment,
+                                    wallet: WalletKind.digital,
+                                    balance: balance,
+                                  )
+                                : null,
+                          );
+                          if (constraints.maxWidth < 310 ||
+                              MediaQuery.textScalerOf(context).scale(14) > 18) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                cash,
+                                const SizedBox(height: TrackXSpace.s),
+                                digital,
+                              ],
+                            );
+                          }
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: cash),
+                              const SizedBox(width: TrackXSpace.m),
+                              Expanded(child: digital),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                    if (widget.monthlySnapshot case final monthly?)
+                      ValueListenableBuilder<CashFlowReport?>(
+                        valueListenable: monthly,
+                        builder: (context, report, child) {
+                          if (report == null ||
+                              !report.window.contains(DateTime.now())) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: TrackXSpace.xl),
+                            child: FinancePanel(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const FinanceHeading('This month'),
+                                  const SizedBox(height: TrackXSpace.s),
+                                  Wrap(
+                                    spacing: TrackXSpace.l,
+                                    runSpacing: TrackXSpace.s,
+                                    children: [
+                                      Text(
+                                        'Credits',
+                                        style: theme.textTheme.labelLarge,
+                                      ),
+                                      FinanceAmount(
+                                        report.creditPaise,
+                                        visible: _showBalance,
+                                      ),
+                                      Text(
+                                        'Debits',
+                                        style: theme.textTheme.labelLarge,
+                                      ),
+                                      FinanceAmount(
+                                        report.debitPaise,
+                                        visible: _showBalance,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    const SizedBox(height: TrackXSpace.xl),
+                    FinanceHeading(
+                      'Recent activity',
+                      action: widget.onViewLogs == null
+                          ? null
+                          : TextButton(
+                              onPressed: widget.onViewLogs,
+                              child: const Text('View all'),
+                            ),
+                    ),
+                    const SizedBox(height: TrackXSpace.xs),
+                    FutureBuilder<List<LedgerEntry>?>(
+                      future: _recent,
+                      builder: (context, activity) {
+                        if (activity.connectionState != ConnectionState.done) {
+                          return const FinanceSkeleton(
+                            label: 'Loading recent activity',
+                          );
+                        }
+                        final entries = activity.data;
+                        if (entries == null) {
+                          return FinanceState(
+                            icon: Icons.cloud_off_outlined,
+                            title: 'Recent activity is unavailable.',
+                            action: TextButton(
+                              onPressed: _refresh,
+                              child: const Text('Refresh'),
+                            ),
+                          );
+                        }
+                        if (entries.isEmpty) {
+                          return const FinanceState(
+                            icon: Icons.receipt_long_outlined,
+                            title: 'No recent transactions',
+                            detail: 'Credits and debits will appear here once recorded.',
+                          );
+                        }
+                        return FinancePanel(
+                          padding: EdgeInsets.zero,
+                          child: Column(
+                            children: [
+                              for (final entry in entries)
+                                TransactionRow(
+                                  entry: entry,
+                                  showAmount: _showBalance,
+                                  showDate: true,
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Material(
+              color: theme.colorScheme.surface,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  TrackXSpace.gutter,
+                  TrackXSpace.s,
+                  TrackXSpace.gutter,
+                  TrackXSpace.s,
+                ),
+                child: Column(
+                  children: [
+                    if (widget.hasSampleData)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: TrackXSpace.xs),
+                        child: Text(
+                          'Preview mode · recording unavailable',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      )
+                    else if (widget.blockedByOtherOperation)
+                      Text(
+                        'Check the pending edit in Logs.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _QuickAction(
+                            kind: EntryKind.credit,
+                            onPressed: canWrite
+                                ? () =>
+                                      _open(EntryKind.credit, balance: balance)
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: TrackXSpace.m),
+                        Expanded(
+                          child: _QuickAction(
+                            kind: EntryKind.debit,
+                            onPressed: canWrite
+                                ? () => _open(EntryKind.debit, balance: balance)
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         );
       },
-    );
-    final pending = _unconfirmed;
-    if (pending == null) return content;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: TextButton(
-            onPressed: () => _open(pending.kind),
-            child: const Text('Check transaction status'),
-          ),
-        ),
-        Expanded(child: content),
-      ],
     );
   }
 }
 
-class _BalanceCard extends StatelessWidget {
-  const _BalanceCard({
-    required this.label,
-    required this.paise,
-    this.icon,
-    this.isTotal = false,
-    this.edit,
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({required this.kind, required this.onPressed});
+
+  final EntryKind kind;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TrackXColors.of(context);
+    final credit = kind == EntryKind.credit;
+    return FilledButton.tonal(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: credit
+            ? palette.creditContainer
+            : palette.debitContainer,
+        foregroundColor: credit ? palette.credit : palette.debit,
+        padding: const EdgeInsets.symmetric(
+          horizontal: TrackXSpace.s,
+          vertical: TrackXSpace.s,
+        ),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: TrackXSpace.s,
+        children: [
+          Icon(credit ? Icons.south_west : Icons.north_east, size: 18),
+          Text(kind.label),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroBalance extends StatelessWidget {
+  const _HeroBalance({
+    required this.balance,
+    required this.visible,
+    required this.onToggle,
   });
 
-  final String label;
-  final int paise;
-  final IconData? icon;
-  final bool isTotal;
-  final VoidCallback? edit;
+  final WalletBalance balance;
+  final bool visible;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Card(
-      color: isTotal ? colors.primaryContainer : colors.surfaceContainerLow,
+    final total = balance.totalPaise;
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: TrackXColors.hero,
+        borderRadius: BorderRadius.circular(22),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(
+          TrackXSpace.gutter,
+          TrackXSpace.m,
+          TrackXSpace.gutter,
+          TrackXSpace.gutter,
+        ),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (icon != null) ...[
-              Icon(icon, color: colors.primary),
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Total available',
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: isTotal
-                          ? colors.onPrimaryContainer
-                          : colors.onSurface,
+                      color: TrackXColors.heroMuted,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                ),
+                IconButton(
+                  tooltip: visible ? 'Hide balances' : 'Show balances',
+                  color: TrackXColors.onHero,
+                  onPressed: onToggle,
+                  icon: Icon(
+                    visible
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                ),
+              ],
+            ),
+            TweenAnimationBuilder<double>(
+              key: ValueKey((total, visible)),
+              tween: Tween(begin: animate ? .68 : 1, end: 1),
+              duration: animate
+                  ? const Duration(milliseconds: 155)
+                  : Duration.zero,
+              builder: (context, opacity, child) =>
+                  Opacity(opacity: opacity, child: child),
+              child: FinanceAmount(
+                total,
+                visible: visible,
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  color: TrackXColors.onHero,
+                ),
+              ),
+            ),
+            if (visible &&
+                total > 0 &&
+                balance.cashPaise >= 0 &&
+                balance.digitalPaise >= 0) ...[
+              const SizedBox(height: TrackXSpace.l),
+              ExcludeSemantics(
+                child: LinearProgressIndicator(
+                  value: balance.cashPaise / total,
+                  minHeight: 5,
+                  color: TrackXColors.onHero,
+                  backgroundColor: const Color(0xFF8D85EE),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: TrackXSpace.s),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
                   Text(
-                    formatRupees(paise),
-                    style:
-                        (isTotal
-                                ? theme.textTheme.headlineLarge
-                                : theme.textTheme.titleLarge)
-                            ?.copyWith(
-                              color: isTotal
-                                  ? colors.onPrimaryContainer
-                                  : colors.onSurface,
-                            ),
+                    'Cash',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: TrackXColors.onHero,
+                    ),
+                  ),
+                  Text(
+                    'Digital',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: TrackXColors.heroMuted,
+                    ),
                   ),
                 ],
               ),
-            ),
-            if (edit != null)
-              IconButton(
-                onPressed: edit,
-                tooltip: 'Edit $label balance',
-                icon: const Icon(Icons.edit_outlined),
-              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _WalletCard extends StatelessWidget {
+  const _WalletCard({
+    required this.wallet,
+    required this.paise,
+    required this.visible,
+    this.onEdit,
+  });
+
+  final WalletKind wallet;
+  final int paise;
+  final bool visible;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              FinanceIcon(
+                wallet == WalletKind.cash
+                    ? Icons.payments_outlined
+                    : Icons.account_balance_wallet_outlined,
+              ),
+              if (onEdit != null)
+                IconButton(
+                  tooltip: 'Edit ${wallet.label} balance',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: onEdit,
+                )
+              else
+                const SizedBox(height: TrackXSpace.tap),
+            ],
+          ),
+          Text(
+            wallet.label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: TrackXSpace.xs),
+          FinanceAmount(
+            paise,
+            visible: visible,
+            style: theme.textTheme.headlineSmall,
+          ),
+        ],
       ),
     );
   }

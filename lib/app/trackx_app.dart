@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'finance_widgets.dart';
 
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
@@ -19,13 +22,65 @@ class TrackXApp extends StatefulWidget {
 
 class _TrackXAppState extends State<TrackXApp> {
   late Future<AppDependencies> _dependencies = widget.initialize();
+  static const _appearanceChannel = MethodChannel('trackx/appearance');
+  ThemeMode _appearance = ThemeMode.light;
+  bool _appearanceChanged = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreAppearance();
+  }
+
+  Future<void> _restoreAppearance() async {
+    try {
+      final name = await _appearanceChannel.invokeMethod<String>('read');
+      final saved = ThemeMode.values
+          .where((mode) => mode.name == name)
+          .firstOrNull;
+      if (mounted && !_appearanceChanged && saved != null) {
+        setState(() => _appearance = saved);
+      }
+    } on PlatformException {
+      // Light remains usable if the device cannot read its preference.
+    } on MissingPluginException {
+      // Device preferences are unavailable in the host widget runner.
+    }
+  }
+
+  Future<void> _setAppearance(ThemeMode mode) async {
+    _appearanceChanged = true;
+    setState(() => _appearance = mode);
+    try {
+      await _appearanceChannel.invokeMethod<void>('write', mode.name);
+    } on PlatformException {
+      _messenger.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Appearance changed for this session. Couldn’t save it on this device.',
+          ),
+        ),
+      );
+    } on MissingPluginException {
+      // The setting still applies for the current session.
+    }
+  }
+
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'TrackX',
+      debugShowCheckedModeBanner: false,
       theme: trackxTheme(Brightness.light),
       darkTheme: trackxTheme(Brightness.dark),
+      themeMode: _appearance,
+      scaffoldMessengerKey: _messenger,
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: trackxSystemBars(Theme.of(context)),
+        child: child!,
+      ),
       home: FutureBuilder<AppDependencies>(
         future: _dependencies,
         builder: (context, snapshot) {
@@ -51,11 +106,17 @@ class _TrackXAppState extends State<TrackXApp> {
                     readProfile: () => onboarding.accounts.readProfile(uid),
                     ledger: ledger,
                     initialPending: pending,
+                    appearance: _appearance,
+                    onAppearance: _setAppearance,
                   ),
                 ),
               );
             }
-            return AppShell(dependencies: dependencies);
+            return AppShell(
+              dependencies: dependencies,
+              appearance: _appearance,
+              onAppearance: _setAppearance,
+            );
           }
           return Scaffold(
             appBar: AppBar(title: const Text('TrackX')),
@@ -63,17 +124,15 @@ class _TrackXAppState extends State<TrackXApp> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  const Text(
-                    'TrackX couldn’t start. Check the app configuration and try again.',
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: FilledButton.tonal(
+                  FinanceState(
+                    icon: Icons.cloud_off_outlined,
+                    title: 'TrackX couldn’t start.',
+                    detail: 'Check the app configuration and try again.',
+                    action: FilledButton.tonal(
                       onPressed: () {
-                        final dependencies = widget.initialize();
+                        final retry = widget.initialize();
                         setState(() {
-                          _dependencies = dependencies;
+                          _dependencies = retry;
                         });
                       },
                       child: const Text('Try again'),
@@ -132,7 +191,12 @@ class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
                   'TrackX couldn’t check for an unconfirmed transaction.',
                 ),
                 TextButton(
-                  onPressed: () => setState(() => _pending = _load()),
+                  onPressed: () {
+                    final retry = _load();
+                    setState(() {
+                      _pending = retry;
+                    });
+                  },
                   child: const Text('Try again'),
                 ),
               ],

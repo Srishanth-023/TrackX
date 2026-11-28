@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../features/analytics/analytics_page.dart';
+import '../features/analytics/cash_flow.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
@@ -15,7 +16,6 @@ enum _Destination {
   settings('Settings', Icons.settings_outlined, Icons.settings);
 
   const _Destination(this.label, this.icon, this.selectedIcon);
-
   final String label;
   final IconData icon;
   final IconData selectedIcon;
@@ -29,6 +29,8 @@ class AppShell extends StatefulWidget {
     this.readProfile,
     this.ledger,
     this.initialPending,
+    this.appearance = ThemeMode.light,
+    this.onAppearance,
   });
 
   final AppDependencies dependencies;
@@ -36,6 +38,8 @@ class AppShell extends StatefulWidget {
   final Future<ProfileDraft> Function()? readProfile;
   final LedgerRepository? ledger;
   final LedgerIntent? initialPending;
+  final ThemeMode appearance;
+  final ValueChanged<ThemeMode>? onAppearance;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -46,24 +50,44 @@ class _AppShellState extends State<AppShell> {
       ? _Destination.logs
       : _Destination.home;
   int _homeRevision = 0;
-  int _cacheRevision = 0;
+  int _analyticsRevision = 0;
+  int _logsRevision = 0;
+  int _profileRevision = 0;
   late bool _unconfirmedHome = widget.initialPending?.isEdit == false;
   late bool _unconfirmedLog = widget.initialPending?.isEdit == true;
+  final _monthly = ValueNotifier<CashFlowReport?>(null);
 
-  void _clearCache() {
+  @override
+  void dispose() {
+    _monthly.dispose();
+    super.dispose();
+  }
+
+  void _select(_Destination selected, {bool profile = false}) {
+    if (_selected == selected && !profile) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      _cacheRevision++;
-      _homeRevision++;
+      _selected = selected;
+      if (profile) _profileRevision++;
+    });
+  }
+
+  void _invalidate({bool home = true, bool logs = true}) {
+    _monthly.value = null;
+    setState(() {
+      if (home) _homeRevision++;
+      if (logs) _logsRevision++;
+      _analyticsRevision++;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final ledger = widget.ledger ?? const _EmptyLedger();
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(_selected.label)),
       body: SafeArea(
-        top: false,
         bottom: false,
         child: IndexedStack(
           index: _selected.index,
@@ -81,80 +105,86 @@ class _AppShellState extends State<AppShell> {
               blockedByOtherOperation: _unconfirmedLog,
               onUnconfirmed: (pending) =>
                   setState(() => _unconfirmedHome = pending),
+              onProfile: () => _select(_Destination.settings, profile: true),
+              onViewLogs: () => _select(_Destination.logs),
+              onLedgerChanged: () => _invalidate(home: false),
+              monthlySnapshot: _monthly,
             ),
-            if (widget.ledger case final ledger?)
-              AnalyticsPage(
-                ledger: ledger,
-                home: widget.dependencies.home,
-                active: _selected == _Destination.analytics,
-                cacheRevision: _cacheRevision,
-              )
-            else
-              const _EmptyPage(message: 'No spending data to chart yet.'),
-            if (widget.ledger case final ledger?)
-              LogsPage(
-                ledger: ledger,
-                active: _selected == _Destination.logs,
-                onLedgerChanged: () => setState(() => _homeRevision++),
-                cacheRevision: _cacheRevision,
-                initialPending: widget.initialPending?.isEdit == true
-                    ? widget.initialPending
-                    : null,
-                blockedByOtherOperation: _unconfirmedHome,
-                onUnconfirmed: (pending) =>
-                    setState(() => _unconfirmedLog = pending),
-              )
-            else
-              const _EmptyPage(message: 'No ledger entries to show yet.'),
-            if ((widget.signOut, widget.readProfile) case (
-              final signOut?,
-              final readProfile?,
-            ))
-              SettingsPage(
-                active: _selected == _Destination.settings,
-                readProfile: readProfile,
-                clearCache: _clearCache,
-                signOut: signOut,
-                hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,
-              )
-            else
-              const _EmptyPage(
-                message: 'Preferences are unavailable in this build.',
-              ),
+            AnalyticsPage(
+              ledger: ledger,
+              home: widget.dependencies.home,
+              active: _selected == _Destination.analytics,
+              cacheRevision: _analyticsRevision,
+              preview: widget.ledger == null,
+              onRecordTransaction: widget.ledger == null
+                  ? null
+                  : () => _select(_Destination.home),
+              onMonthlySnapshot: widget.ledger == null
+                  ? null
+                  : (report) => _monthly.value = report,
+            ),
+            LogsPage(
+              ledger: ledger,
+              active: _selected == _Destination.logs,
+              onLedgerChanged: () => _invalidate(logs: false),
+              cacheRevision: _logsRevision,
+              initialPending: widget.initialPending?.isEdit == true
+                  ? widget.initialPending
+                  : null,
+              blockedByOtherOperation: _unconfirmedHome,
+              onUnconfirmed: (pending) =>
+                  setState(() => _unconfirmedLog = pending),
+            ),
+            SettingsPage(
+              active: _selected == _Destination.settings,
+              readProfile: widget.readProfile,
+              clearCache: _invalidate,
+              signOut: widget.signOut,
+              hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,
+              appearance: widget.appearance,
+              onAppearance: widget.onAppearance,
+              profileRevision: _profileRevision,
+            ),
           ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        animationDuration: disableAnimations ? Duration.zero : null,
-        selectedIndex: _selected.index,
-        onDestinationSelected: (index) {
-          final selected = _Destination.values[index];
-          if (_selected == selected) return;
-          setState(() => _selected = selected);
-        },
-        destinations: [
-          for (final destination in _Destination.values)
-            NavigationDestination(
-              icon: Icon(destination.icon),
-              selectedIcon: Icon(destination.selectedIcon),
-              label: destination.label,
-            ),
-        ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: NavigationBar(
+          animationDuration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 175),
+          selectedIndex: _selected.index,
+          onDestinationSelected: (index) => _select(_Destination.values[index]),
+          destinations: [
+            for (final destination in _Destination.values)
+              NavigationDestination(
+                icon: Icon(destination.icon, size: 23),
+                selectedIcon: Icon(destination.selectedIcon, size: 23),
+                label: destination.label,
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _EmptyPage extends StatelessWidget {
-  const _EmptyPage({required this.message});
-
-  final String message;
+class _EmptyLedger implements LedgerRepository {
+  const _EmptyLedger();
 
   @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [Text(message)],
-    );
-  }
+  Future<void> commit(LedgerIntent intent) async => throw const LedgerFailure(
+    'Recording transactions requires a signed-in wallet.',
+  );
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 25,
+  }) async => const LedgerPage([], null);
 }

@@ -1,36 +1,202 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class TrackXColors {
+  const TrackXColors(this.dark);
+
+  factory TrackXColors.of(BuildContext context) =>
+      TrackXColors(Theme.of(context).brightness == Brightness.dark);
+
+  final bool dark;
+  Color get background =>
+      dark ? const Color(0xFF171821) : const Color(0xFFF5F5F7);
+  Color get credit => dark ? const Color(0xFF80DEA0) : const Color(0xFF147A39);
+  Color get creditContainer =>
+      dark ? const Color(0xFF243A2F) : const Color(0xFFE6F4EA);
+  Color get debit => dark ? const Color(0xFFFFA19F) : const Color(0xFFB91C1C);
+  Color get debitContainer =>
+      dark ? const Color(0xFF462B31) : const Color(0xFFFCE8E8);
+  Color get warning => dark ? const Color(0xFFFFC080) : const Color(0xFF92400E);
+  static const hero = Color(0xFF4338CA);
+  static const onHero = Colors.white;
+  static const heroMuted = Color(0xFFE6E3FF);
+}
+
+abstract final class TrackXSpace {
+  static const xs = 4.0;
+  static const s = 8.0;
+  static const m = 12.0;
+  static const l = 16.0;
+  static const gutter = 20.0;
+  static const xl = 24.0;
+  static const xxl = 32.0;
+  static const tap = 48.0;
+  static const cardRadius = 16.0;
+  static const fieldRadius = 12.0;
+}
 
 ThemeData trackxTheme(Brightness brightness) {
-  final colorScheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF4946B8),
-    brightness: brightness,
-    surface: switch (brightness) {
-      Brightness.light => const Color(0xFFF8F9FC),
-      Brightness.dark => const Color(0xFF14151B),
-    },
+  final dark = brightness == Brightness.dark;
+  final palette = TrackXColors(dark);
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: TrackXColors.hero,
+        brightness: brightness,
+      ).copyWith(
+        primary: dark ? const Color(0xFFC4BDFF) : TrackXColors.hero,
+        onPrimary: dark ? const Color(0xFF26205B) : Colors.white,
+        primaryContainer: dark
+            ? const Color(0xFF373064)
+            : const Color(0xFFE6E3FF),
+        onPrimaryContainer: dark
+            ? const Color(0xFFE6E3FF)
+            : const Color(0xFF302679),
+        surface: dark ? const Color(0xFF21232E) : Colors.white,
+        onSurface: dark ? const Color(0xFFEFF0F6) : const Color(0xFF171923),
+        onSurfaceVariant: dark
+            ? const Color(0xFFB2B7C5)
+            : const Color(0xFF636B79),
+        surfaceContainerLow: dark ? const Color(0xFF21232E) : Colors.white,
+        surfaceContainer: dark
+            ? const Color(0xFF292C39)
+            : const Color(0xFFEEF0F3),
+        surfaceContainerHigh: dark
+            ? const Color(0xFF313442)
+            : const Color(0xFFEEF0F3),
+        outline: dark ? const Color(0xFF9198AC) : const Color(0xFF697180),
+        outlineVariant: dark
+            ? const Color(0xFF3F4352)
+            : const Color(0xFFE5E7EB),
+        error: palette.debit,
+        errorContainer: palette.debitContainer,
+        onErrorContainer: palette.debit,
+      );
+  final theme = ThemeData(
+    colorScheme: scheme,
+    fontFamily: 'Inter',
+    scaffoldBackgroundColor: palette.background,
+    useMaterial3: true,
+    visualDensity: VisualDensity.standard,
+    materialTapTargetSize: MaterialTapTargetSize.padded,
   );
-  final theme = ThemeData(colorScheme: colorScheme, useMaterial3: true);
-
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+    borderSide: BorderSide(color: scheme.outlineVariant),
+  );
+  final buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+  );
   return theme.copyWith(
     appBarTheme: AppBarTheme(
-      backgroundColor: colorScheme.surface,
-      foregroundColor: colorScheme.onSurface,
+      backgroundColor: palette.background,
+      foregroundColor: scheme.onSurface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      systemOverlayStyle: trackxSystemBars(theme),
     ),
-    cardTheme: const CardThemeData(
+    cardTheme: CardThemeData(
       margin: EdgeInsets.zero,
+      color: scheme.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(16)),
+        borderRadius: BorderRadius.circular(TrackXSpace.cardRadius),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: scheme.surface,
+      border: border,
+      enabledBorder: border.copyWith(
+        borderSide: BorderSide(color: scheme.outline),
+      ),
+      focusedBorder: border.copyWith(
+        borderSide: BorderSide(color: scheme.primary, width: 2),
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: TrackXSpace.l,
+        vertical: TrackXSpace.m,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, TrackXSpace.tap),
+        shape: buttonShape,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, TrackXSpace.tap),
+        shape: buttonShape,
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 65,
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      indicatorColor: scheme.primaryContainer,
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          fontSize: 11,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          color: states.contains(WidgetState.selected)
+              ? scheme.onSurface
+              : scheme.onSurfaceVariant,
+        ),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
     ),
     textTheme: theme.textTheme.copyWith(
       headlineLarge: theme.textTheme.headlineLarge?.copyWith(
+        fontSize: 36,
         fontWeight: FontWeight.w700,
-        fontFeatures: const [FontFeature.tabularFigures()],
+        letterSpacing: -1.35,
+      ),
+      headlineMedium: theme.textTheme.headlineMedium?.copyWith(
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.65,
+      ),
+      headlineSmall: theme.textTheme.headlineSmall?.copyWith(
+        fontSize: 22,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.45,
       ),
       titleLarge: theme.textTheme.titleLarge?.copyWith(
-        fontFeatures: const [FontFeature.tabularFigures()],
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+      ),
+      titleMedium: theme.textTheme.titleMedium?.copyWith(
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+      ),
+      labelLarge: theme.textTheme.labelLarge?.copyWith(
+        fontWeight: FontWeight.w600,
       ),
     ),
+  );
+}
+
+SystemUiOverlayStyle trackxSystemBars(ThemeData theme) {
+  final dark = theme.brightness == Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: theme.colorScheme.surface,
+    systemNavigationBarIconBrightness: dark
+        ? Brightness.light
+        : Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
   );
 }

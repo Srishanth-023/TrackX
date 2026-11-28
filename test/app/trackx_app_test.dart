@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
@@ -21,9 +22,9 @@ void main() {
     expect(tester.widget<FilledButton>(debit).onPressed, isNull);
 
     for (final (tab, message) in [
-      ('Analytics', 'No spending data to chart yet.'),
+      ('Analytics', 'No credits or debits in this period.'),
       ('Logs', 'No ledger entries to show yet.'),
-      ('Settings', 'Preferences are unavailable in this build.'),
+      ('Settings', 'Guest preview'),
     ]) {
       await tester.tap(find.widgetWithText(NavigationDestination, tab));
       await tester.pumpAndSettle();
@@ -59,6 +60,68 @@ void main() {
     expect(find.text('No wallet balances are available yet.'), findsOneWidget);
     expect(find.text('₹0.00'), findsNothing);
   });
+
+  testWidgets('Light ignores system dark until selected and saves appearance', (
+    tester,
+  ) async {
+    const channel = MethodChannel('trackx/appearance');
+    String? saved;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'write') saved = call.arguments as String;
+      return call.method == 'read' ? saved : null;
+    });
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.platformDispatcher.clearPlatformBrightnessTestValue();
+    });
+
+    Widget screen() => TrackXApp(
+      initialize: () async =>
+          AppDependencies.forEnvironment(AppEnvironment.preview),
+    );
+    Brightness modeFor(String text) =>
+        Theme.of(tester.element(find.text(text))).brightness;
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+    expect(modeFor('Sample balances'), Brightness.light);
+
+    await tester.tap(find.byTooltip('Profile and settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'System'));
+    await tester.pumpAndSettle();
+    expect(saved, 'system');
+    expect(modeFor('Appearance'), Brightness.dark);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+    expect(modeFor('Sample balances'), Brightness.dark);
+  });
+
+  testWidgets(
+    'balance visibility masks all wallet values without changing them',
+    (tester) async {
+      await tester.pumpWidget(
+        TrackXApp(
+          initialize: () async =>
+              AppDependencies.forEnvironment(AppEnvironment.preview),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final amount = find.text('₹3,625.50');
+      expect(amount, findsOneWidget);
+      await tester.tap(find.byTooltip('Hide balances'));
+      await tester.pumpAndSettle();
+      expect(amount, findsNothing);
+      expect(find.text('₹1,250.00'), findsNothing);
+      expect(find.text('₹2,375.50'), findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
+      expect(amount, findsOneWidget);
+    },
+  );
 
   testWidgets('navigation is usable at large text sizes', (tester) async {
     tester.view.physicalSize = const Size(320, 640);

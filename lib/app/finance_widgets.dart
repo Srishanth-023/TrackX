@@ -1,0 +1,357 @@
+import 'package:flutter/material.dart';
+
+import '../core/format_rupees.dart';
+import '../core/reporting_time.dart';
+import '../features/ledger/ledger.dart';
+import 'trackx_theme.dart';
+
+class FinanceAmount extends StatelessWidget {
+  const FinanceAmount(
+    this.paise, {
+    super.key,
+    this.style,
+    this.visible = true,
+    this.signed = false,
+  });
+
+  final int paise;
+  final TextStyle? style;
+  final bool visible;
+  final bool signed;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    visible
+        ? '${signed && paise > 0 ? '+' : ''}${formatRupees(paise)}'
+        : '••••',
+    semanticsLabel: visible ? null : 'Balance hidden',
+    style: (style ?? Theme.of(context).textTheme.titleMedium)?.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    ),
+  );
+}
+
+class FinanceHeading extends StatelessWidget {
+  const FinanceHeading(
+    this.title, {
+    super.key,
+    this.description,
+    this.screen = false,
+    this.action,
+  });
+
+  final String title;
+  final String? description;
+  final bool screen;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: screen
+                      ? theme.textTheme.headlineMedium
+                      : theme.textTheme.titleLarge,
+                ),
+              ),
+              if (description != null) ...[
+                const SizedBox(height: TrackXSpace.xs),
+                Text(
+                  description!,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ?action,
+      ],
+    );
+  }
+}
+
+class FinancePanel extends StatelessWidget {
+  const FinancePanel({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(TrackXSpace.l),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(padding: padding, child: child),
+  );
+}
+
+class FinanceState extends StatelessWidget {
+  const FinanceState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.detail,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FinanceIcon(icon),
+          const SizedBox(height: TrackXSpace.m),
+          Text(title, style: theme.textTheme.titleMedium),
+          if (detail != null) ...[
+            const SizedBox(height: TrackXSpace.xs),
+            Text(
+              detail!,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (action != null) ...[
+            const SizedBox(height: TrackXSpace.s),
+            action!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class FinanceSkeleton extends StatelessWidget {
+  const FinanceSkeleton({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: label,
+    child: FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (fraction, height) in [
+            (0.36, 13.0),
+            (0.64, 27.0),
+            (0.86, 11.0),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: TrackXSpace.xs),
+              child: FractionallySizedBox(
+                widthFactor: fraction,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: SizedBox(height: height),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class FinanceIcon extends StatelessWidget {
+  const FinanceIcon(this.icon, {super.key, this.color, this.background});
+
+  final IconData icon;
+  final Color? color;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background ?? colors.primaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: SizedBox.square(
+        dimension: 36,
+        child: Icon(icon, size: 19, color: color ?? colors.onPrimaryContainer),
+      ),
+    );
+  }
+}
+
+class TransactionRow extends StatelessWidget {
+  const TransactionRow({
+    super.key,
+    required this.entry,
+    this.onTap,
+    this.showAmount = true,
+    this.showDate = false,
+  });
+
+  final LedgerEntry entry;
+  final VoidCallback? onTap;
+  final bool showAmount;
+  final bool showDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = TrackXColors.of(context);
+    final (icon, color, container) = switch (entry.kind) {
+      EntryKind.credit => (
+        Icons.south_west,
+        palette.credit,
+        palette.creditContainer,
+      ),
+      EntryKind.debit => (
+        Icons.north_east,
+        palette.debit,
+        palette.debitContainer,
+      ),
+      EntryKind.adjustment => (
+        Icons.tune,
+        theme.colorScheme.primary,
+        theme.colorScheme.primaryContainer,
+      ),
+    };
+    final title = entry.note.isEmpty ? entry.kind.label : entry.note;
+    final details =
+        '${entry.note.isEmpty ? '' : '${entry.kind.label} · '}${entry.wallet.label} · ${showDate ? '${reportingDateLabel(entry.occurredAt)} · ' : ''}${reportingClock(entry.occurredAt)}';
+    final amount = FinanceAmount(
+      entry.signedPaise,
+      visible: showAmount,
+      signed: true,
+      style: theme.textTheme.titleMedium?.copyWith(color: color),
+    );
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: TrackXSpace.m,
+          horizontal: TrackXSpace.l,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final stack =
+                MediaQuery.textScalerOf(context).scale(14) > 19 ||
+                constraints.maxWidth < 245;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FinanceIcon(icon, color: color, background: container),
+                const SizedBox(width: TrackXSpace.m),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: TrackXSpace.xs),
+                      Text(
+                        details,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (stack) ...[
+                        const SizedBox(height: TrackXSpace.xs),
+                        amount,
+                      ],
+                    ],
+                  ),
+                ),
+                if (!stack) ...[const SizedBox(width: TrackXSpace.s), amount],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+Future<T?> showFinanceSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool protectInput = false,
+}) => showModalBottomSheet<T>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  isDismissible: !protectInput,
+  enableDrag: !protectInput,
+  sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+      ? AnimationStyle.noAnimation
+      : null,
+  builder: builder,
+);
+
+class FinanceSheet extends StatelessWidget {
+  const FinanceSheet({
+    super.key,
+    required this.title,
+    required this.body,
+    required this.actions,
+  });
+
+  final String title;
+  final Widget body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          TrackXSpace.gutter,
+          0,
+          TrackXSpace.gutter,
+          TrackXSpace.l,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FinanceHeading(title),
+            const SizedBox(height: TrackXSpace.m),
+            Flexible(child: SingleChildScrollView(child: body)),
+            const SizedBox(height: TrackXSpace.m),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: TrackXSpace.s,
+              children: actions,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

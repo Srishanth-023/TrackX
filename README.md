@@ -42,6 +42,27 @@ Use the [step-by-step Firebase Console guide](docs/FS.md) to set up cloud stagin
 
 Start the Firebase Auth and Firestore emulators, then use an Android virtual device to sign up, reset a password, and sign back in with the same account. The emulators use the `demo-trackx` project. See the [Firebase setup](docs/FIREBASE_SETUP.md) for commands and the Android integration test.
 
+### Test a real ledger flow on an Android phone over USB
+
+Run `npm --prefix rules-tests run emulators` from the repository root in one PowerShell window. In a second window, connect and authorize your Android phone, then run from the repository root. Replace `YOUR_DEVICE_ID` with the ID shown by `flutter devices`.
+
+```powershell
+$device = 'YOUR_DEVICE_ID'
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb -s $device reverse tcp:9099 tcp:9099
+& $adb -s $device reverse tcp:8180 tcp:8180
+flutter run -d $device --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_EMULATOR_USB=true
+```
+
+Use a disposable account. Cash and Digital start at zero, and Credit and Debit write to the local emulators. Keep the emulators running while you test. Remove the two port mappings when finished.
+
+```powershell
+& $adb -s $device reverse --remove tcp:9099
+& $adb -s $device reverse --remove tcp:8180
+```
+
+### Archive a preview APK
+
 Build and archive a preview APK with PowerShell.
 
 ```powershell

@@ -60,6 +60,11 @@ void main() {
     expect(find.text('Sample balances'), findsNothing);
 
     final firestore = FirebaseFirestore.instanceFor(app: firebase);
+    const usbLoopback = bool.fromEnvironment('TRACKX_EMULATOR_USB');
+    expect(
+      firestore.settings.host,
+      usbLoopback ? '127.0.0.1:8180' : '10.0.2.2:8180',
+    );
     await expectLater(
       firestore
           .doc('foundationSmoke/denied')
@@ -227,7 +232,7 @@ void main() {
     await submit('Edit transaction');
     await fill('Amount', '2.00');
     await submit('Save');
-    await waitFor(find.text('₹2.00'));
+    await waitFor(find.text('+₹2.00'));
     final edited = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.id == smallCredit.id,
     );
@@ -453,7 +458,9 @@ Future<void> _waitForEmulatorTransport({required bool online}) async {
     var connected = false;
     try {
       final socket = await Socket.connect(
-        '10.0.2.2',
+        const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+            ? '127.0.0.1'
+            : '10.0.2.2',
         8180,
         timeout: const Duration(milliseconds: 750),
       );

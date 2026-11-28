@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../home/home_view_model.dart';
@@ -16,12 +18,18 @@ class AnalyticsPage extends StatefulWidget {
     required this.home,
     required this.active,
     required this.cacheRevision,
+    this.preview = false,
+    this.onMonthlySnapshot,
+    this.onRecordTransaction,
   });
 
   final LedgerRepository ledger;
   final HomeViewModel home;
   final bool active;
   final int cacheRevision;
+  final bool preview;
+  final ValueChanged<CashFlowReport>? onMonthlySnapshot;
+  final VoidCallback? onRecordTransaction;
 
   @override
   State<AnalyticsPage> createState() => _AnalyticsPageState();
@@ -32,6 +40,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   DateTime _anchor = DateTime.now();
   Future<({CashFlowReport report, WalletBalance? balance})>? _result;
   int _generation = 0;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -42,14 +51,15 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   @override
   void didUpdateWidget(covariant AnalyticsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final cacheCleared = oldWidget.cacheRevision != widget.cacheRevision;
-    if (cacheCleared) _result = null;
-    if (widget.active &&
-        (cacheCleared ||
-            !oldWidget.active ||
-            oldWidget.ledger != widget.ledger)) {
-      _result = _load();
+    if (oldWidget.cacheRevision != widget.cacheRevision ||
+        oldWidget.ledger != widget.ledger) {
+      _generation++;
+      _result = null;
+    } else if (!widget.active && _loading) {
+      _generation++;
+      _result = null;
     }
+    if (widget.active && _result == null) _result = _load();
   }
 
   Future<({CashFlowReport report, WalletBalance? balance})> _load() async {
@@ -57,17 +67,26 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final anchor = _anchor;
     final generation = ++_generation;
     bool isCurrent() => mounted && widget.active && generation == _generation;
-    final report = await loadCashFlow(
-      widget.ledger,
-      period,
-      anchor,
-      isCurrent: isCurrent,
-    );
-    if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
-    final balance = period == ReportPeriod.general
-        ? await widget.home.wallet.readBalance()
-        : null;
-    return (report: report, balance: balance);
+    _loading = true;
+    try {
+      final report = await loadCashFlow(
+        widget.ledger,
+        period,
+        anchor,
+        isCurrent: isCurrent,
+      );
+      if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
+      final balance = period == ReportPeriod.general && !widget.preview
+          ? await widget.home.wallet.readBalance()
+          : null;
+      if (period == ReportPeriod.monthly &&
+          report.window.contains(DateTime.now())) {
+        widget.onMonthlySnapshot?.call(report);
+      }
+      return (report: report, balance: balance);
+    } finally {
+      if (generation == _generation) _loading = false;
+    }
   }
 
   void _change(ReportPeriod period, DateTime anchor) {
@@ -80,80 +99,101 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
+    if (!widget.active && _result == null) return const SizedBox.shrink();
     final window = reportWindow(_period, _anchor);
     final start = reportingDateLabel(window.start);
     final end = reportingDateLabel(
       window.end.subtract(const Duration(microseconds: 1)),
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      key: const PageStorageKey<String>('analytics'),
+      padding: const EdgeInsets.fromLTRB(
+        TrackXSpace.gutter,
+        TrackXSpace.l,
+        TrackXSpace.gutter,
+        TrackXSpace.xl,
+      ),
       children: [
-        DropdownButtonFormField<ReportPeriod>(
-          initialValue: _period,
-          decoration: const InputDecoration(labelText: 'Report period'),
-          items: [
-            for (final period in ReportPeriod.values)
-              DropdownMenuItem(value: period, child: Text(period.label)),
-          ],
-          onChanged: (period) {
-            if (period != null) _change(period, _anchor);
-          },
+        const FinanceHeading(
+          'Analytics',
+          screen: true,
+          description: 'Cash flow by reporting period',
         ),
-        const SizedBox(height: 8),
-        Row(
+        const SizedBox(height: TrackXSpace.l),
+        Wrap(
+          spacing: TrackXSpace.s,
+          runSpacing: TrackXSpace.xs,
           children: [
-            IconButton(
-              tooltip: 'Previous period',
-              icon: const Icon(Icons.chevron_left),
-              onPressed: () =>
-                  _change(_period, shiftReport(_period, _anchor, -1)),
-            ),
-            Expanded(
-              child: Text(
-                start == end ? start : '$start – $end',
-                textAlign: TextAlign.center,
+            for (final period in ReportPeriod.values)
+              ChoiceChip(
+                label: Text(
+                  period == ReportPeriod.general ? 'Overview' : period.label,
+                ),
+                selected: period == _period,
+                showCheckmark: false,
+                onSelected: (selected) {
+                  if (selected) _change(period, _anchor);
+                },
               ),
-            ),
-            IconButton(
-              tooltip: 'Next period',
-              icon: const Icon(Icons.chevron_right),
-              onPressed: () =>
-                  _change(_period, shiftReport(_period, _anchor, 1)),
-            ),
-            IconButton(
-              tooltip: 'Refresh report',
-              icon: const Icon(Icons.refresh),
-              onPressed: () => _change(_period, _anchor),
-            ),
           ],
         ),
-        const Text('Asia/Kolkata'),
-        const SizedBox(height: 12),
+        const SizedBox(height: TrackXSpace.s),
+        FinancePanel(
+          padding: const EdgeInsets.all(TrackXSpace.xs),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous period',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: () =>
+                    _change(_period, shiftReport(_period, _anchor, -1)),
+              ),
+              Expanded(
+                child: Text(
+                  '${start == end ? start : '$start – $end'}\nAsia/Kolkata',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next period',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: () =>
+                    _change(_period, shiftReport(_period, _anchor, 1)),
+              ),
+              IconButton(
+                tooltip: 'Refresh report',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => _change(_period, _anchor),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: TrackXSpace.l),
         FutureBuilder<({CashFlowReport report, WalletBalance? balance})>(
           future: _result,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(
-                  child: CircularProgressIndicator(
-                    semanticsLabel: 'Loading report',
-                  ),
-                ),
-              );
+              return const FinanceSkeleton(label: 'Loading report');
             }
             final result = snapshot.data;
             if (result == null) {
               final error = snapshot.error;
-              return Text(
-                error is LedgerFailure ? error.message : 'This report is unavailable. Check your connection and refresh.',
+              return FinanceState(
+                icon: Icons.cloud_off_outlined,
+                title: error is LedgerFailure
+                    ? error.message
+                    : 'This report is unavailable.',
+                action: TextButton(
+                  onPressed: () => _change(_period, _anchor),
+                  child: const Text('Refresh report'),
+                ),
               );
             }
             return _CashFlowContent(
               period: _period,
               report: result.report,
               balance: result.balance,
+              onRecordTransaction: widget.onRecordTransaction,
             );
           },
         ),
@@ -167,8 +207,10 @@ class _CashFlowContent extends StatelessWidget {
     required this.period,
     required this.report,
     required this.balance,
+    this.onRecordTransaction,
   });
 
+  final VoidCallback? onRecordTransaction;
   final ReportPeriod period;
   final CashFlowReport report;
   final WalletBalance? balance;
@@ -184,45 +226,85 @@ class _CashFlowContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final summary = [
-      if (balance case final wallet?) ...[
-        ('Current balance', wallet.totalPaise),
-        ('Current Cash', wallet.cashPaise),
-        ('Current Digital', wallet.digitalPaise),
-      ],
-      ('Credits', report.creditPaise),
-      ('Debits', report.debitPaise),
-      ('Net flow', report.netPaise),
-      ('Cash spending', report.cashDebitPaise),
-      ('Digital spending', report.digitalDebitPaise),
-    ];
+    final theme = Theme.of(context);
+    final palette = TrackXColors.of(context);
+    final hasActivity = report.creditPaise != 0 || report.debitPaise != 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (label, amount) in summary)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text('$label  ${formatRupees(amount)}'),
-                  ),
-                if (report.adjustments > 0)
+        FinancePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Net flow', style: theme.textTheme.labelLarge),
+              const SizedBox(height: TrackXSpace.xs),
+              FinanceAmount(
+                report.netPaise,
+                style: theme.textTheme.headlineLarge,
+              ),
+              const SizedBox(height: TrackXSpace.m),
+              Wrap(
+                spacing: TrackXSpace.l,
+                runSpacing: TrackXSpace.s,
+                children: [
                   Text(
-                    '${report.adjustments} balance adjustments excluded from cash flow.',
+                    'Credits  ${formatRupees(report.creditPaise)}',
+                    style: TextStyle(color: palette.credit),
                   ),
+                  Text(
+                    'Debits  ${formatRupees(report.debitPaise)}',
+                    style: TextStyle(color: palette.debit),
+                  ),
+                ],
+              ),
+              if (report.adjustments > 0) ...[
+                const SizedBox(height: TrackXSpace.s),
+                Text(
+                  '${report.adjustments} balance adjustments excluded from cash flow.',
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: TrackXSpace.l),
+        if (!hasActivity)
+          FinanceState(
+            icon: Icons.bar_chart,
+            title: 'No credits or debits in this period.',
+            detail: 'Record transactions to see your cash flow here.',
+            action: onRecordTransaction == null
+                ? null
+                : TextButton(
+                    onPressed: onRecordTransaction,
+                    child: const Text('Go to Home'),
+                  ),
+          )
+        else
+          FinancePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const FinanceHeading('Cash flow'),
+                const SizedBox(height: TrackXSpace.s),
+                Wrap(
+                  spacing: TrackXSpace.l,
+                  children: [
+                    Text(
+                      'Credit · left bar',
+                      style: TextStyle(color: palette.credit),
+                    ),
+                    Text(
+                      'Debit · right bar',
+                      style: TextStyle(color: palette.debit),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: TrackXSpace.s),
+                _FlowChart(buckets: report.buckets, label: _bucketLabel),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        if (report.creditPaise == 0 && report.debitPaise == 0)
-          const Text('No credits or debits in this period.')
-        else ...[
-          _FlowChart(buckets: report.buckets, label: _bucketLabel),
+        if (hasActivity) ...[
           ExpansionTile(
             title: const Text('Amounts by interval'),
             children: [
@@ -236,21 +318,111 @@ class _CashFlowContent extends StatelessWidget {
                 ),
             ],
           ),
+          const SizedBox(height: TrackXSpace.s),
+          FinancePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const FinanceHeading('Spending by wallet'),
+                const SizedBox(height: TrackXSpace.s),
+                Text('Cash  ${formatRupees(report.cashDebitPaise)}'),
+                Text('Digital  ${formatRupees(report.digitalDebitPaise)}'),
+                if (report.cashDebitPaise != report.digitalDebitPaise)
+                  Text(
+                    report.cashDebitPaise > report.digitalDebitPaise
+                        ? 'More spending came from Cash this period.'
+                        : 'More spending came from Digital this period.',
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (balance case final wallet?) ...[
+          const SizedBox(height: TrackXSpace.l),
+          _WalletDistribution(balance: wallet),
         ],
       ],
     );
   }
 }
 
-class _FlowChart extends StatelessWidget {
+class _WalletDistribution extends StatelessWidget {
+  const _WalletDistribution({required this.balance});
+
+  final WalletBalance balance;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final (cash, digital) = (balance.cashPaise, balance.digitalPaise);
+    final positive = cash > 0 && digital > 0;
+    final cashShare = positive ? (100 * cash / balance.totalPaise).round() : 0;
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const FinanceHeading(
+            'Wallet distribution',
+            description: 'Current balance',
+          ),
+          if (positive)
+            SizedBox(
+              height: 144,
+              child: PieChart(
+                PieChartData(
+                  centerSpaceRadius: 38,
+                  sectionsSpace: 3,
+                  sections: [
+                    PieChartSectionData(
+                      value: cash.toDouble(),
+                      color: colors.primary,
+                      radius: 21,
+                      showTitle: false,
+                    ),
+                    PieChartSectionData(
+                      value: digital.toDouble(),
+                      color: colors.outline,
+                      radius: 21,
+                      showTitle: false,
+                    ),
+                  ],
+                ),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+              ),
+            ),
+          const SizedBox(height: TrackXSpace.s),
+          Text(
+            'Cash  ${formatRupees(cash)}${positive ? ' · $cashShare%' : ''}',
+          ),
+          Text(
+            'Digital  ${formatRupees(digital)}${positive ? ' · ${100 - cashShare}%' : ''}',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FlowChart extends StatefulWidget {
   const _FlowChart({required this.buckets, required this.label});
 
   final List<CashFlowBucket> buckets;
   final String Function(DateTime) label;
 
   @override
+  State<_FlowChart> createState() => _FlowChartState();
+}
+
+class _FlowChartState extends State<_FlowChart> {
+  int? _highlighted;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final buckets = widget.buckets;
+    final palette = TrackXColors.of(context);
     final highest = buckets.fold(
       0,
       (highest, bucket) =>
@@ -285,7 +457,7 @@ class _FlowChart extends StatelessWidget {
                           return const SizedBox.shrink();
                         }
                         return Text(
-                          label(buckets[index].start),
+                          widget.label(buckets[index].start),
                           style: Theme.of(context).textTheme.labelSmall,
                         );
                       },
@@ -293,6 +465,14 @@ class _FlowChart extends StatelessWidget {
                   ),
                 ),
                 barTouchData: BarTouchData(
+                  touchCallback: (event, response) {
+                    final next = event.isInterestedForInteractions
+                        ? response?.spot?.touchedBarGroupIndex
+                        : null;
+                    if (next != _highlighted) {
+                      setState(() => _highlighted = next);
+                    }
+                  },
                   touchTooltipData: BarTouchTooltipData(
                     getTooltipItem: (group, groupIndex, rod, rodIndex) {
                       final bucket = buckets[group.x];
@@ -315,12 +495,16 @@ class _FlowChart extends StatelessWidget {
                       barRods: [
                         BarChartRodData(
                           toY: buckets[index].creditPaise / 100,
-                          color: colors.primary,
+                          color: _highlighted == null || _highlighted == index
+                              ? palette.credit
+                              : palette.credit.withValues(alpha: .38),
                           width: 7,
                         ),
                         BarChartRodData(
                           toY: buckets[index].debitPaise / 100,
-                          color: colors.error,
+                          color: _highlighted == null || _highlighted == index
+                              ? palette.debit
+                              : palette.debit.withValues(alpha: .38),
                           width: 7,
                         ),
                       ],

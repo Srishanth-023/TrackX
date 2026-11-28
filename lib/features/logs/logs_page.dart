@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../core/format_rupees.dart';
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
@@ -33,7 +34,13 @@ class _LogsPageState extends State<LogsPage> {
   List<LedgerEntry> _entries = const [];
   LedgerCursor? _next;
   late LedgerIntent? _unconfirmed = widget.initialPending;
+  final _search = TextEditingController();
+  EntryKind? _kind;
+  WalletKind? _wallet;
+  DateTimeRange? _range;
+  bool _filterOpen = false;
   bool _loading = false;
+  bool _loaded = false;
   String? _error;
   int _request = 0;
 
@@ -44,33 +51,46 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant LogsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final cacheCleared = oldWidget.cacheRevision != widget.cacheRevision;
-    if (cacheCleared) {
+    if (oldWidget.cacheRevision != widget.cacheRevision ||
+        oldWidget.ledger != widget.ledger) {
       _request++;
       _entries = const [];
       _next = null;
+      _loaded = false;
       _loading = false;
       _error = null;
     }
-    if (widget.active &&
-        (cacheCleared ||
-            !oldWidget.active ||
-            oldWidget.ledger != widget.ledger)) {
-      _load(refresh: true);
-    }
+    if (widget.active && !_loaded && !_loading) _load(refresh: true);
   }
 
   Future<void> _load({required bool refresh}) async {
     if (_loading && !refresh) return;
     final request = ++_request;
+    final range = _range;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final page = await widget.ledger.fetchPage(
+        start: range == null
+            ? null
+            : reportingDate(
+                range.start.year,
+                range.start.month,
+                range.start.day,
+              ),
+        end: range == null
+            ? null
+            : reportingDate(range.end.year, range.end.month, range.end.day + 1),
         after: refresh ? null : _next,
         limit: 25,
       );
@@ -84,6 +104,7 @@ class _LogsPageState extends State<LogsPage> {
         }
         _entries = known.values.toList(growable: false);
         _next = page.next;
+        _loaded = true;
         _loading = false;
       });
     } on Exception {
@@ -95,31 +116,49 @@ class _LogsPageState extends State<LogsPage> {
     }
   }
 
-  Future<void> _details(LedgerEntry entry) async {
-    final edit = await showDialog<bool>(
+  void _setRange(DateTimeRange? value) {
+    setState(() {
+      _range = value;
+      _entries = const [];
+      _next = null;
+      _loaded = false;
+    });
+    _load(refresh: true);
+  }
+
+  Future<void> _chooseRange() async {
+    final today = reportingTime(DateTime.now());
+    final value = await showDateRangePicker(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(entry.kind.label),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                formatRupees(entry.signedPaise),
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(entry.wallet.label),
-              Text(
-                '${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
-              ),
-              if (entry.note.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(entry.note),
-              ],
-            ],
-          ),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(today.year, today.month, today.day),
+      initialDateRange: _range,
+      helpText: 'Date range · Asia/Kolkata',
+    );
+    if (!mounted || value == null) return;
+    _setRange(value);
+  }
+
+  Future<void> _details(LedgerEntry entry) async {
+    final edit = await showFinanceSheet<bool>(
+      context: context,
+      builder: (context) => FinanceSheet(
+        title: entry.kind.label,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FinanceAmount(
+              entry.signedPaise,
+              signed: true,
+              style: Theme.of(context).textTheme.headlineLarge,
+            ),
+            const SizedBox(height: TrackXSpace.s),
+            Text(
+              '${entry.wallet.label} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
+            ),
+            const SizedBox(height: TrackXSpace.m),
+            Text(entry.note.isEmpty ? 'No note' : entry.note),
+          ],
         ),
         actions: [
           TextButton(
@@ -143,9 +182,9 @@ class _LogsPageState extends State<LogsPage> {
     final retry = _unconfirmed;
     final kind = retry?.kind ?? entry?.kind;
     if (kind == null) return;
-    final saved = await showDialog<bool>(
+    final saved = await showFinanceSheet<bool>(
       context: context,
-      barrierDismissible: false,
+      protectInput: true,
       builder: (context) => LedgerDialog(
         kind: kind,
         repository: widget.ledger,
@@ -160,86 +199,228 @@ class _LogsPageState extends State<LogsPage> {
     );
     if (saved == true && mounted) {
       widget.onLedgerChanged();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Transaction updated.')));
       await _load(refresh: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_unconfirmed != null)
-          TextButton(
-            onPressed: () => _edit(null),
-            child: const Text('Check the unconfirmed edit'),
-          ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => _load(refresh: true),
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: _entries.length + 1,
-              itemBuilder: (context, index) {
-                if (index == _entries.length) {
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: _footer(),
-                  );
-                }
-                final entry = _entries[index];
-                return ListTile(
-                  key: ValueKey(entry.id),
-                  onTap: () => _details(entry),
-                  leading: Icon(switch (entry.kind) {
-                    EntryKind.credit => Icons.south_west,
-                    EntryKind.debit => Icons.north_east,
-                    EntryKind.adjustment => Icons.tune,
-                  }),
-                  title: Text('${entry.kind.label} · ${entry.wallet.label}'),
-                  subtitle: Text(
-                    '${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)}',
+    if (!widget.active && !_loaded) return const SizedBox.shrink();
+    final query = _search.text.trim().toLowerCase();
+    final visible = _entries
+        .where(
+          (entry) =>
+              (_kind == null || entry.kind == _kind) &&
+              (_wallet == null || entry.wallet == _wallet) &&
+              (query.isEmpty ||
+                  '${entry.note} ${entry.kind.label} ${entry.wallet.label}'
+                      .toLowerCase()
+                      .contains(query)),
+        )
+        .toList(growable: false);
+    final hasFilters = _kind != null || _wallet != null || _range != null;
+    return RefreshIndicator(
+      onRefresh: () => _load(refresh: true),
+      child: CustomScrollView(
+        key: const PageStorageKey<String>('logs'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              TrackXSpace.gutter,
+              TrackXSpace.l,
+              TrackXSpace.gutter,
+              TrackXSpace.m,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FinanceHeading(
+                    'Logs',
+                    screen: true,
+                    description: 'Transaction activity',
+                    action: IconButton(
+                      tooltip: 'Refresh transactions',
+                      onPressed: () => _load(refresh: true),
+                      icon: const Icon(Icons.refresh),
+                    ),
                   ),
-                  trailing: Text(formatRupees(entry.signedPaise)),
+                  const SizedBox(height: TrackXSpace.l),
+                  TextField(
+                    controller: _search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Search loaded transactions',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(Icons.close),
+                              onPressed: () => setState(_search.clear),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: TrackXSpace.s),
+                  Wrap(
+                    spacing: TrackXSpace.s,
+                    runSpacing: TrackXSpace.xs,
+                    children: [
+                      FilterChip(
+                        label: const Text('Filters'),
+                        avatar: const Icon(Icons.tune, size: 17),
+                        selected: _filterOpen || hasFilters,
+                        onSelected: (_) =>
+                            setState(() => _filterOpen = !_filterOpen),
+                      ),
+                      if (_range != null)
+                        InputChip(
+                          label: Text(
+                            '${_range!.start.day}/${_range!.start.month} – ${_range!.end.day}/${_range!.end.month}',
+                          ),
+                          onDeleted: () => _setRange(null),
+                        ),
+                    ],
+                  ),
+                  if (_filterOpen) ...[
+                    const SizedBox(height: TrackXSpace.s),
+                    FinancePanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const FinanceHeading('Transaction type'),
+                          Wrap(
+                            spacing: TrackXSpace.s,
+                            children: [
+                              for (final kind in EntryKind.values)
+                                FilterChip(
+                                  label: Text(
+                                    kind == EntryKind.adjustment
+                                        ? 'Adjustment'
+                                        : kind.label,
+                                  ),
+                                  selected: _kind == kind,
+                                  onSelected: (value) => setState(
+                                    () => _kind = value ? kind : null,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const FinanceHeading('Wallet'),
+                          Wrap(
+                            spacing: TrackXSpace.s,
+                            children: [
+                              for (final wallet in WalletKind.values)
+                                FilterChip(
+                                  label: Text(wallet.label),
+                                  selected: _wallet == wallet,
+                                  onSelected: (value) => setState(
+                                    () => _wallet = value ? wallet : null,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          TextButton.icon(
+                            onPressed: _chooseRange,
+                            icon: const Icon(Icons.date_range),
+                            label: const Text('Choose date range'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_unconfirmed != null)
+                    TextButton(
+                      onPressed: () => _edit(null),
+                      child: const Text('Check the unconfirmed edit'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: TrackXSpace.gutter),
+            sliver: SliverList.builder(
+              itemCount: visible.length,
+              itemBuilder: (context, index) {
+                final entry = visible[index];
+                final day = reportingDateLabel(entry.occurredAt);
+                final newDay =
+                    index == 0 ||
+                    day != reportingDateLabel(visible[index - 1].occurredAt);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (newDay)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: TrackXSpace.m,
+                          bottom: TrackXSpace.s,
+                        ),
+                        child: FinanceHeading(day),
+                      ),
+                    FinancePanel(
+                      padding: EdgeInsets.zero,
+                      child: TransactionRow(
+                        key: ValueKey(entry.id),
+                        entry: entry,
+                        onTap: () => _details(entry),
+                      ),
+                    ),
+                    const SizedBox(height: TrackXSpace.xs),
+                  ],
                 );
               },
             ),
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _footer() {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(
-          semanticsLabel: 'Loading transactions',
-        ),
-      );
-    }
-    final error = _error;
-    if (error != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(error),
-          TextButton(
-            onPressed: () => _load(refresh: true),
-            child: const Text('Try again'),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              TrackXSpace.gutter,
+              TrackXSpace.s,
+              TrackXSpace.gutter,
+              TrackXSpace.xl,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_loading)
+                    const FinanceSkeleton(label: 'Loading transactions')
+                  else if (_error case final error?)
+                    FinanceState(
+                      icon: Icons.cloud_off_outlined,
+                      title: error,
+                      action: TextButton(
+                        onPressed: () => _load(refresh: true),
+                        child: const Text('Try again'),
+                      ),
+                    )
+                  else if (visible.isEmpty)
+                    FinanceState(
+                      icon: Icons.receipt_long_outlined,
+                      title: query.isEmpty && !hasFilters
+                          ? 'No ledger entries to show yet.'
+                          : 'No matching transactions',
+                      detail: query.isEmpty && !hasFilters
+                          ? 'New transactions appear here after they are saved.'
+                          : _next != null
+                          ? 'Search and wallet/type filters apply to loaded transactions. Load more to continue.'
+                          : 'Try changing the search or filters.',
+                    ),
+                  if (!_loading && _error == null && _next != null)
+                    TextButton(
+                      onPressed: () => _load(refresh: false),
+                      child: const Text('Load more'),
+                    ),
+                ],
+              ),
+            ),
           ),
         ],
-      );
-    }
-    if (_entries.isEmpty) return const Text('No ledger entries to show yet.');
-    if (_next != null) {
-      return OutlinedButton(
-        onPressed: () => _load(refresh: false),
-        child: const Text('Load more'),
-      );
-    }
-    return const SizedBox.shrink();
+      ),
+    );
   }
 }
