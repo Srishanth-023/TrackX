@@ -214,7 +214,9 @@ void main() {
     await capture('password-reset');
     await submit('Reset password');
     await waitFor(
-      find.text('If an account exists, look for a password reset email.'),
+      find.text(
+        'If an account exists for that email, a password reset link has been sent.',
+      ),
     );
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
@@ -225,7 +227,7 @@ void main() {
         isA<OnboardingFailure>().having(
           (error) => error.message,
           'message',
-          'Check your email and password and try again.',
+          'Unable to sign in with these credentials.',
         ),
       ),
     );
