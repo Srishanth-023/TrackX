@@ -2,6 +2,8 @@
 
 TrackX is a personal Android expense tracker for manually tracking money in INR.
 
+Project documentation is in [docs/](docs/). Read the [repository instructions](docs/AGENTS.md) before contributing.
+
 ## Run the local preview
 
 Install Flutter 3.47.8 with Dart 3.13.7, Android SDK platform 36, NDK `28.2.13676358`, and JDK 21. Use `flutter doctor -v` to check the Android toolchain. Start an Android virtual device or connect an Android device for the preview.
@@ -34,11 +36,11 @@ npm --prefix rules-tests ci --ignore-scripts
 npm --prefix rules-tests run test:emulator
 ```
 
-See [Firebase setup](FIREBASE_SETUP.md) for the Android emulator build configuration and [Architecture](ARCHITECTURE.md) for the decision log.
+Use the [step-by-step Firebase Console guide](docs/FS.md) to set up cloud staging. See [Firebase setup](docs/FIREBASE_SETUP.md) for the emulator build configuration and [Architecture](docs/ARCHITECTURE.md) for the decision log.
 
 ## Run onboarding locally
 
-Start the Firebase Auth and Firestore emulators, then use an Android virtual device to sign up, reset a password, and sign back in with the same account. The emulators use the `demo-trackx` project. See the [Firebase setup](FIREBASE_SETUP.md) for commands and the Android integration test.
+Start the Firebase Auth and Firestore emulators, then use an Android virtual device to sign up, reset a password, and sign back in with the same account. The emulators use the `demo-trackx` project. See the [Firebase setup](docs/FIREBASE_SETUP.md) for commands and the Android integration test.
 
 Build and archive a preview APK with PowerShell.
 
@@ -47,4 +49,4 @@ Build and archive a preview APK with PowerShell.
 ./scripts/trackx-build.ps1 -Action Verify
 ```
 
-See the [build archive guide](releases/README.md) for configuration names and the [Android release runbook](RELEASE.md) for staging, release checks, and rollback.
+See the [build archive guide](releases/README.md) for configuration names and the [Android release runbook](docs/RELEASE.md) for staging, release checks, and rollback.

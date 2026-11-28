@@ -4,13 +4,13 @@
 
 The original 28 November 2026 local candidate passed formatting, the pinned lockfile check, Flutter analysis, 17 Flutter tests, 12 Firestore rules tests, and the Android emulator integration test. The x64 emulator and unsigned ARM64 staging APKs assembled successfully.
 
-The original unsigned ARM64 APK has SHA-256 `11016f29a45d4a56a9ce0c684b44f5d21291bb9f5d7aab7ff7c781931781c279`. Its Android manifest excludes debug settings, but the archive inspection found emulator strings in its Dart AOT code. The archive preserves it with status `release-isolation-failed`. See [the latest build manifest](releases/latest/manifest.json) for the rebuilt local APKs. The original npm audit found 14 moderate advisories in the Node emulator tooling. Hosted CI, a release-signed staging smoke test on a physical device, Play Integrity attestation, and production signoff remain pending.
+The original unsigned ARM64 APK has SHA-256 `11016f29a45d4a56a9ce0c684b44f5d21291bb9f5d7aab7ff7c781931781c279`. Its Android manifest excludes debug settings, but the archive inspection found emulator strings in its Dart AOT code. The archive preserves it with status `release-isolation-failed`. See [the latest build manifest](../releases/latest/manifest.json) for the rebuilt local APKs. The original npm audit found 14 moderate advisories in the Node emulator tooling. Hosted CI, a release-signed staging smoke test on a physical device, Play Integrity attestation, and production signoff remain pending.
 
-The final audit added Android pending-transaction recovery and records its verification and open release gates in the [audit report](docs/audit/FINAL_AUDIT_REPORT.md).
+The final audit added Android pending-transaction recovery and records its verification and open release gates in the [audit report](audit/FINAL_AUDIT_REPORT.md).
 
 ## Local checks
 
-Use the pinned Flutter, Node, and Java versions in the [setup guide](README.md). Run formatter, analysis, Flutter tests, the rules suite, and the Android Firebase integration test. Use disposable demo accounts and an Android virtual device for integration. The integration test exercises onboarding, wallet writes, replay, contention, analytics, Logs edits, and device-only clearing.
+Use the pinned Flutter, Node, and Java versions in the [setup guide](../README.md). Run formatter, analysis, Flutter tests, the rules suite, and the Android Firebase integration test. Use disposable demo accounts and an Android virtual device for integration. The integration test exercises onboarding, wallet writes, replay, contention, analytics, Logs edits, and device-only clearing.
 
 Build an emulator APK that talks to the Auth and Firestore emulators running on the same host as the Android virtual device.
 
@@ -19,7 +19,7 @@ flutter pub get --enforce-lockfile
 ./scripts/trackx-build.ps1 -Action Build -Configuration emulator
 ```
 
-Build unsigned ARM64 APKs to check compilation and inspect both release configurations. Use approved cloud client options and signing to exercise Firebase staging. See the [build archive guide](releases/README.md) for the verification criteria and how to retain historical binaries.
+Build unsigned ARM64 APKs to check compilation and inspect both release configurations. Use approved cloud client options and signing to exercise Firebase staging. See the [build archive guide](../releases/README.md) for the verification criteria and how to retain historical binaries.
 
 ```powershell
 ./scripts/trackx-build.ps1 -Action Build -Configuration staging-unsigned

@@ -20,7 +20,7 @@ Permanent branches `main` (release) and `dev` (integration). Start by checking r
 ```bash
 git init -b main
 # Add approved baseline files, then commit.
-git add ARCHITECTURE.md AGENTS.md FIREBASE_SETUP.md STANDARDS.md
+git add docs/ARCHITECTURE.md docs/AGENTS.md docs/FIREBASE_SETUP.md docs/STANDARDS.md
 git commit -m "docs: establish TrackX project blueprint"
 git switch -c dev
 ```

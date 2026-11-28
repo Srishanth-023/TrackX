@@ -2,7 +2,7 @@
 
 **NOT READY FOR RELEASE**
 
-Version `0.1.0+1`. Branch `phase/07-hardening-release`, checkout base `db6e698`. Review the [local runbook](../../RELEASE.md), the [build workflow](../../releases/README.md), and the [latest archive manifest](../../releases/latest/manifest.json) together.
+Version `0.1.0+1`. Branch `phase/07-hardening-release`, checkout base `db6e698`. Review the [local runbook](../RELEASE.md), the [build workflow](../../releases/README.md), and the [latest archive manifest](../../releases/latest/manifest.json) together.
 
 | Gate | Status | Evidence or blocker |
 | --- | --- | --- |

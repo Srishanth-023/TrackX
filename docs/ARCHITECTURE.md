@@ -166,7 +166,7 @@ On 28 November 2026 the owner approved device-local recovery of an unconfirmed o
 
 ## 8. Verification and references
 
-See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, and [STANDARDS.md](STANDARDS.md) for implementation gates. [README.md](README.md) lists the available foundation checks.
+See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, and [STANDARDS.md](STANDARDS.md) for implementation gates. [README.md](../README.md) lists the available foundation checks.
 
 - [Flutter app architecture](https://docs.flutter.dev/app-architecture/guide)
 - [Material Design for Flutter](https://docs.flutter.dev/ui/design/material)

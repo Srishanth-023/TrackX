@@ -159,9 +159,13 @@ function Save-Apk($file, $info, $commit, $finishedUtc, $clientConfigured) {
     $catalog = [ordered]@{schemaVersion = 1; version = $info.version; buildNumber = $info.buildNumber; artifacts = $items}
     Write-Text $metadata (ConvertTo-Json -Depth 8 -InputObject $catalog)
     Write-Text (Join-Path $folder 'SHA256SUMS.txt') (($items | Sort-Object path | ForEach-Object { "$($_.sha256)  $($_.path)" }) -join "`n")
-    $notes = Join-Path $folder 'RELEASE_NOTES.md'
-    if (!(Test-Path -LiteralPath $notes)) {
-        Write-Text $notes "# TrackX $version`n`nArtifact provenance is recorded in metadata.json. Distribution requires the gates in RELEASE.md."
+    if (!$ReleaseDirectory) {
+        $notesDirectory = Join-Path $root "docs/release-notes/$version"
+        $notes = Join-Path $notesDirectory 'RELEASE_NOTES.md'
+        if (!(Test-Path -LiteralPath $notes)) {
+            New-Item -ItemType Directory -Force -Path $notesDirectory | Out-Null
+            Write-Text $notes "# TrackX $version`n`nSee the [artifact catalog](../../../releases/archive/$version/metadata.json) for provenance and the [release runbook](../../RELEASE.md) for distribution gates."
+        }
     }
     if ($Action -eq 'Build') {
         $channels = [ordered]@{}

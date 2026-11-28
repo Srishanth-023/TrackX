@@ -7,11 +7,11 @@ The starting point was `db6e698` on `phase/07-hardening-release` and `dev`. The 
 | Application and Android | `lib/`, `android/`, `pubspec.yaml`, `pubspec.lock` | Existing paths retained, including native launcher resources |
 | Firebase and tests | Root Firebase config, Rules, and indexes, plus `rules-tests/`, `test/`, and `integration_test/` | Existing paths retained for the Firebase CLI, Rules tests, and Flutter |
 | Automation | `.github/workflows/` and local helper scripts in ignored tooling | CI calls the versioned `scripts/trackx-build.ps1` |
-| Documentation | Root project guides and release runbook | Root guides retained, with `CHANGELOG.md` and this inventory added |
+| Documentation | Project guides at the root and notes beside archived APKs | Guides and changelog in `docs/`, with versioned notes in `docs/release-notes/`. README files stay in their respective directories. |
 | Build output | `build/app/outputs/` and manual copies under `build/verification/` | Normal Flutter output retained, with distributable copies cataloged under `releases/archive/` and pointers under `releases/latest/` |
 | Local state | `.dart_tool/`, `.idea/`, `.pub-cache/`, `.trackx-tooling/`, Gradle caches and Firebase logs | Local and ignored |
 
-The Firebase CLI and Rules tests resolve config, Rules, and indexes from their existing locations. Flutter expects the root pubspecs and generated metadata, and Android consumes the current Gradle, manifest, and resource layout. The project has no standalone Flutter assets to move. No tracked files were moved or deleted. Existing local helpers and manually saved APKs remain in place. Flutter regenerates its normal output paths during builds.
+The Firebase CLI and Rules tests resolve config, Rules, and indexes from their existing locations. Flutter expects the root pubspecs and generated metadata, and Android consumes the current Gradle, manifest, and resource layout. The project has no standalone Flutter assets to move. Existing local helpers and manually saved APKs remain in place. Flutter regenerates its normal output paths during builds.
 
 ## Original APK inventory
 
