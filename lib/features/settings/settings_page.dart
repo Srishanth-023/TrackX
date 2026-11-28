@@ -206,12 +206,15 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (!mounted) return;
+    final updated = saved == null
+        ? widget.readProfile?.call()
+        : Future.value(saved);
+    setState(() {
+      _profile = updated;
+    });
     if (saved != null) {
-      setState(() => _profile = Future.value(saved));
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Profile saved.')));
-    } else {
-      setState(() => _profile = widget.readProfile?.call());
     }
   }
 

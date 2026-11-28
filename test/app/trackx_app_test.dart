@@ -73,6 +73,31 @@ void main() {
     expect(find.text('₹0.00'), findsNothing);
   });
 
+  testWidgets('invalid builds keep device appearance available', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      TrackXApp(
+        initialize: () async => throw const BuildConfigurationFailure(
+          'This build is missing a valid TrackX environment.',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Build configuration unavailable'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Sample balances'), findsNothing);
+
+    await tester.tap(find.text('Device settings'));
+    await tester.pumpAndSettle();
+    final dark = find.widgetWithText(ChoiceChip, 'Dark');
+    await tester.ensureVisible(dark);
+    await tester.tap(dark);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(dark).selected, isTrue);
+    expect(Theme.of(tester.element(dark)).brightness, Brightness.dark);
+  });
+
   testWidgets('Light ignores system dark until selected and saves appearance', (
     tester,
   ) async {
