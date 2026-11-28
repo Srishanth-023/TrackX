@@ -342,6 +342,35 @@
                           "sources":  [
                                           "build/app/outputs/flutter-apk/app-debug.apk"
                                       ]
+                      },
+                      {
+                          "path":  "android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d9344d2ab4db.apk",
+                          "applicationId":  "com.srishanth.trackx.usbtest",
+                          "architectures":  [
+                                                "arm64-v8a"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "arm64-v8a"
+                                                  ],
+                          "sizeBytes":  87925076,
+                          "sha256":  "d9344d2ab4dbb3afbf2d8ef48fc95df8b7b63997d7d494fd0ebf54d187a258a2",
+                          "buildTimestampUtc":  "2026-11-28T14:34:26.2663468Z",
+                          "sourceFileModifiedUtc":  "2026-11-28T14:34:23.1584045Z",
+                          "sourceCommit":  "c25f173e1a5a703285ff105feb3af634e1a26b18",
+                          "firebaseEnvironment":  "emulator",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  "demo-trackx",
+                          "firebaseTransport":  "adb-reverse-loopback",
+                          "debuggable":  true,
+                          "emulatorNetworkConfig":  true,
+                          "emulatorMarkersInAot":  null,
+                          "signing":  "debug-signed",
+                          "certificateSha256":  "18a8dbfaaa6c42befd8fdb568b37a5fbc469719443e336082771a46910367786",
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-debug.apk"
+                                      ]
                       }
                   ]
 }

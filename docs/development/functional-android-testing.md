@@ -56,6 +56,10 @@ Debug mode now defaults to the functional `emulator` environment. A failed Fireb
 
 For hot reload, set `$env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.usbtest'` in the shell and run `flutter run -d $device --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_EMULATOR_USB=true`. Remove that shell override after the session. The USB build uses a separate app sandbox. Emulator sessions are temporary by default, so keep the same emulators running to verify ledger recovery after signing out and back in.
 
+## Archived USB build
+
+The managed test APK is [TrackX USB Test 0.1.0+1](../../releases/archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d9344d2ab4db.apk). The [artifact catalog](../../releases/archive/v0.1.0+1/metadata.json) identifies its source commit, ARM64 Flutter ABI, debug signature, `demo-trackx` project, ADB reverse transport, and full SHA-256. The binary is stored locally in the versioned archive and ignored by Git. It is a development artifact.
+
 ## What Settings supports
 
 - Account shows the signed-in email, profile names and initials. Edits to username and nickname require a server-confirmed update by the owner. A concurrent change is reported with a refresh action through reopening the editor. Reset password uses the signed-in email and existing Firebase flow.
@@ -73,5 +77,14 @@ flutter test integration_test/seed_emulator_test.dart -d emulator-5568 --dart-de
 ```
 
 The command creates a fresh synthetic account and prints its `@example.test` address. The local fixture password is `trackx-local-seed-only`. Use a different address and password for manual tests. The typical dataset includes Cash and Digital, credits and debits, an approved adjustment, dates spanning days, months and years, the maximum valid amount, and a 200-character note. The large dataset adds 240 movements. The seeder uses the actual account and ledger repositories and existing Firestore Rules. It verifies wallet totals and paginates the result. The separate test entry point accepts only the local demo environment and is excluded from the app entry point.
+
+## Verification
+
+- Formatting and static analysis passed. All 31 Flutter tests and 14 Firestore Rules tests passed. The Rules tests checked owner-only profile changes and verified that account metadata cannot be modified through the name editor.
+- The Android integration test passed with a new zero-balance account, Credit, Debit, balance adjustment, Analytics, Logs edit, profile editing, appearance selection, both clearing operations, and sign-in to the same ledger. It also exercised invalid credentials, duplicate operation replay, stale transaction edits, and an actual emulator network interruption.
+- The native restart check force-stopped the disposable app, reinstalled the same-version emulator APK, and relaunched into the unconfirmed transaction. Retrying preserved the ₹3.50 Digital balance and cleared the pending record. The original smoke-test selector expected the amount in a separate Android accessibility node. The post-restart UI inspection verified it in the grouped wallet label.
+- The large fixture created 245 entries over ADB reverse on the Android virtual device. The test verified both wallet totals and paginated through all entries. The USB test APK passed the archive checks, including byte-for-byte checksum verification for all 13 archived APKs.
+- The unsigned ARM64 production-mode APK compiled and passed manifest and Dart snapshot inspection. It excludes the debug network configuration, emulator endpoint markers, and seed fixtures. The check used no cloud client configuration.
+- On the ARM64 Vivo V2403, the archived package installed and ADB reverse routed requests to both the Auth and Firestore emulators. In-app sign-in on the Vivo and live Firebase token expiration were outside the verified results.
 
 For a verified Android release, use the separate [release runbook](../RELEASE.md).

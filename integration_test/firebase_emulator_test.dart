@@ -116,6 +116,14 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Future<void> tapSetting(String label) async {
+      final row = find.text(label);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .35);
+      await tester.pumpAndSettle();
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
     await fill('Username', 'owner');
     await fill('Nickname', 'Sam');
     await fill('Email', email);
@@ -318,17 +326,11 @@ void main() {
     await tester.ensureVisible(light);
     await tester.tap(light);
     await tester.pumpAndSettle();
-    final clearCache = find.text('Clear Cache');
-    await tester.ensureVisible(clearCache);
-    await tester.tap(clearCache);
-    await tester.pumpAndSettle();
+    await tapSetting('Clear Cache');
     await submit('Clear temporary data');
     expect(auth.currentUser?.uid, uid);
 
-    final clearData = find.text('Clear Local Data');
-    await tester.ensureVisible(clearData);
-    await tester.tap(clearData);
-    await tester.pumpAndSettle();
+    await tapSetting('Clear Local Data');
     await submit('Clear and sign out');
     await waitFor(find.text('Forgot password?'));
     expect(auth.currentUser, isNull);
@@ -376,6 +378,8 @@ void main() {
       } finally {
         debugPrint('TRACKX_AUDIT_RECONNECT_NETWORK');
         await _waitForEmulatorTransport(online: true);
+        // The native Firestore channel can still be reconnecting after TCP is up.
+        await _waitForFirestoreServer(profile);
       }
     }
     expect((await receipt.get(server)).exists, isFalse);
@@ -482,9 +486,7 @@ void main() {
       find.text('Confirm the pending transaction before signing out.'),
       findsOneWidget,
     );
-    await tester.ensureVisible(find.text('Clear Cache'));
-    await tester.tap(find.text('Clear Cache'));
-    await tester.pumpAndSettle();
+    await tapSetting('Clear Cache');
     await submit('Clear temporary data');
     expect(await store.read(), isNotNull);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
@@ -536,4 +538,21 @@ Future<void> _waitForEmulatorTransport({required bool online}) async {
     await Future<void>.delayed(const Duration(milliseconds: 250));
   } while (DateTime.now().isBefore(deadline));
   throw StateError('The Android transport did not reach the expected state.');
+}
+
+Future<void> _waitForFirestoreServer(
+  DocumentReference<Map<String, dynamic>> reference,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 25));
+  while (true) {
+    try {
+      await reference.get(const GetOptions(source: Source.server));
+      return;
+    } on FirebaseException catch (error) {
+      if (error.code != 'unavailable' || DateTime.now().isAfter(deadline)) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+  }
 }
