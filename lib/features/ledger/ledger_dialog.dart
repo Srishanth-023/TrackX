@@ -44,11 +44,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
   late LedgerIntent? _intent = widget.retry;
   late bool _unconfirmed = widget.retry != null;
   late final _amount = TextEditingController(
-    text: _input(
-      widget.retry?.amountPaise ??
-          widget.entry?.amountPaise ??
-          widget.balancePaise,
-    ),
+    text: _input(widget.retry?.amountPaise ?? _initialPaise),
   );
   late final _note = TextEditingController(
     text: widget.retry?.note ?? widget.entry?.note,
@@ -57,6 +53,10 @@ class _LedgerDialogState extends State<LedgerDialog> {
       widget.retry?.occurredAt ?? widget.entry?.occurredAt;
   String? _error;
   bool _busy = false;
+
+  int? get _initialPaise =>
+      widget.entry?.amountPaise ??
+      (widget.kind == EntryKind.adjustment ? widget.balancePaise : null);
 
   String? _input(int? paise) {
     if (paise == null) return null;
@@ -168,8 +168,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final current = _wallet == WalletKind.cash
         ? widget.cashPaise
         : widget.digitalPaise;
-    final fieldText =
-        _input(widget.entry?.amountPaise ?? widget.balancePaise) ?? '';
+    final fieldText = _input(_initialPaise) ?? '';
     final changed =
         editable &&
         (_amount.text != fieldText ||

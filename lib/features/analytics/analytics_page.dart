@@ -434,7 +434,45 @@ class _FlowChart extends StatefulWidget {
 }
 
 class _FlowChartState extends State<_FlowChart> {
+  final _scroll = ScrollController(keepScrollOffset: false);
   int? _highlighted;
+  double? _viewport;
+
+  @override
+  void didUpdateWidget(covariant _FlowChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.buckets != widget.buckets) {
+      _viewport = null;
+      _highlighted = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _showLatestActivity(double viewport, double width) {
+    if (_viewport == viewport) return;
+    _viewport = viewport;
+    final buckets = widget.buckets;
+    final active = buckets.lastIndexWhere(
+      (bucket) => bucket.creditPaise > 0 || bucket.debitPaise > 0,
+    );
+    if (active < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          widget.buckets != buckets ||
+          _viewport != viewport) {
+        return;
+      }
+      final focus = (active + .5) * width / buckets.length;
+      final limit = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo((focus - viewport * .75).clamp(0.0, limit).toDouble());
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -450,95 +488,119 @@ class _FlowChartState extends State<_FlowChart> {
     return Semantics(
       label: 'Cash flow chart. Credit and debit amounts are available by interval below.',
       child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: max(constraints.maxWidth, buckets.length * 32.0),
-            height: 220,
-            child: BarChart(
-              BarChartData(
-                minY: 0,
-                maxY: highest / 100 * 1.12,
-                borderData: FlBorderData(show: false),
-                gridData: const FlGridData(drawVerticalLine: false),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(),
-                  leftTitles: const AxisTitles(),
-                  rightTitles: const AxisTitles(),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      getTitlesWidget: (value, meta) {
-                        final index = value.toInt();
-                        if (index < 0 ||
-                            index >= buckets.length ||
-                            index % 2 != 0) {
-                          return const SizedBox.shrink();
-                        }
-                        return Text(
-                          widget.label(buckets[index].start),
-                          style: Theme.of(context).textTheme.labelSmall,
-                        );
-                      },
-                    ),
-                  ),
+        builder: (context, constraints) {
+          final width = max(constraints.maxWidth, buckets.length * 32.0);
+          _showLatestActivity(constraints.maxWidth, width);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (width > constraints.maxWidth)
+                Text(
+                  'Scroll to explore all intervals',
+                  style: theme.textTheme.bodySmall,
                 ),
-                barTouchData: BarTouchData(
-                  touchCallback: (event, response) {
-                    final next = event.isInterestedForInteractions
-                        ? response?.spot?.touchedBarGroupIndex
-                        : null;
-                    if (next != _highlighted) {
-                      setState(() => _highlighted = next);
-                    }
-                  },
-                  touchTooltipData: BarTouchTooltipData(
-                    getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                      final bucket = buckets[group.x];
-                      final amount = rodIndex == 0
-                          ? bucket.creditPaise
-                          : bucket.debitPaise;
-                      final direction = rodIndex == 0 ? 'Credit' : 'Debit';
-                      return BarTooltipItem(
-                        '$direction ${formatRupees(amount)}',
-                        TrackXTypography.chartTooltip(
-                          theme.textTheme,
-                          colors.onSurface,
+              SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: width,
+                  height: 220,
+                  child: BarChart(
+                    BarChartData(
+                      minY: 0,
+                      maxY: highest / 100 * 1.12,
+                      borderData: FlBorderData(show: false),
+                      gridData: const FlGridData(drawVerticalLine: false),
+                      titlesData: FlTitlesData(
+                        topTitles: const AxisTitles(),
+                        leftTitles: const AxisTitles(),
+                        rightTitles: const AxisTitles(),
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            getTitlesWidget: (value, meta) {
+                              final index = value.toInt();
+                              if (index < 0 ||
+                                  index >= buckets.length ||
+                                  index % 2 != 0) {
+                                return const SizedBox.shrink();
+                              }
+                              return Text(
+                                widget.label(buckets[index].start),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              );
+                            },
+                          ),
                         ),
-                      );
-                    },
-                    getTooltipColor: (group) => colors.surfaceContainerHigh,
-                  ),
-                ),
-                barGroups: [
-                  for (var index = 0; index < buckets.length; index++)
-                    BarChartGroupData(
-                      x: index,
-                      barRods: [
-                        BarChartRodData(
-                          toY: buckets[index].creditPaise / 100,
-                          color: _highlighted == null || _highlighted == index
-                              ? palette.credit
-                              : palette.credit.withValues(alpha: .38),
-                          width: 7,
+                      ),
+                      barTouchData: BarTouchData(
+                        touchCallback: (event, response) {
+                          final next = event.isInterestedForInteractions
+                              ? response?.spot?.touchedBarGroupIndex
+                              : null;
+                          if (next != _highlighted) {
+                            setState(() => _highlighted = next);
+                          }
+                        },
+                        touchTooltipData: BarTouchTooltipData(
+                          fitInsideHorizontally: true,
+                          fitInsideVertically: true,
+                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                            final bucket = buckets[group.x];
+                            final amount = rodIndex == 0
+                                ? bucket.creditPaise
+                                : bucket.debitPaise;
+                            final direction = rodIndex == 0
+                                ? 'Credit'
+                                : 'Debit';
+                            return BarTooltipItem(
+                              '$direction ${formatRupees(amount)}',
+                              TrackXTypography.chartTooltip(
+                                theme.textTheme,
+                                colors.onSurface,
+                              ),
+                            );
+                          },
+                          getTooltipColor: (group) =>
+                              colors.surfaceContainerHigh,
                         ),
-                        BarChartRodData(
-                          toY: buckets[index].debitPaise / 100,
-                          color: _highlighted == null || _highlighted == index
-                              ? palette.debit
-                              : palette.debit.withValues(alpha: .38),
-                          width: 7,
-                        ),
+                      ),
+                      barGroups: [
+                        for (var index = 0; index < buckets.length; index++)
+                          BarChartGroupData(
+                            x: index,
+                            barRods: [
+                              BarChartRodData(
+                                toY: buckets[index].creditPaise / 100,
+                                color:
+                                    _highlighted == null ||
+                                        _highlighted == index
+                                    ? palette.credit
+                                    : palette.credit.withValues(alpha: .38),
+                                width: 7,
+                              ),
+                              BarChartRodData(
+                                toY: buckets[index].debitPaise / 100,
+                                color:
+                                    _highlighted == null ||
+                                        _highlighted == index
+                                    ? palette.debit
+                                    : palette.debit.withValues(alpha: .38),
+                                width: 7,
+                              ),
+                            ],
+                          ),
                       ],
                     ),
-                ],
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                  ),
+                ),
               ),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-            ),
-          ),
-        ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -50,6 +50,7 @@ class _HomePageState extends State<HomePage> {
   late LedgerIntent? _unconfirmed = widget.initialPending;
   bool _showBalance = true;
   bool _editing = false;
+  bool _saved = false;
 
   @override
   void initState() {
@@ -60,6 +61,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.active) _saved = false;
     if (widget.refreshRevision != oldWidget.refreshRevision ||
         widget.viewModel != oldWidget.viewModel ||
         widget.ledger != oldWidget.ledger) {
@@ -106,6 +108,7 @@ class _HomePageState extends State<HomePage> {
     final ledger = widget.ledger;
     if (ledger == null || _editing) return;
     _editing = true;
+    if (_saved) setState(() => _saved = false);
     final pending = _unconfirmed;
     try {
       final saved = await showFinanceSheet<bool>(
@@ -130,8 +133,7 @@ class _HomePageState extends State<HomePage> {
       );
       if (saved == true && mounted) {
         widget.onLedgerChanged?.call();
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Transaction saved.')));
+        setState(() => _saved = true);
         await _refresh();
       }
     } finally {
@@ -456,6 +458,14 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
+                    if (_saved)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          'Transaction saved.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -588,18 +598,23 @@ class _HeroBalance extends StatelessWidget {
               ),
               const SizedBox(height: TrackXSpace.s),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Cash',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: TrackXColors.onHero,
+                  Expanded(
+                    child: Text(
+                      'Cash',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: TrackXColors.onHero,
+                      ),
                     ),
                   ),
-                  Text(
-                    'Digital',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: TrackXColors.heroMuted,
+                  const SizedBox(width: TrackXSpace.s),
+                  Expanded(
+                    child: Text(
+                      'Digital',
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: TrackXColors.heroMuted,
+                      ),
                     ),
                   ),
                 ],

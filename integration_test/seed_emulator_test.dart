@@ -21,6 +21,15 @@ void main() {
         throw StateError('Seeding requires TRACKX_ENV=emulator in debug mode.');
       }
       final dataset = _Dataset.values.byName(selection);
+      const largeRows = int.fromEnvironment(
+        'TRACKX_STRESS_ROWS',
+        defaultValue: 245,
+      );
+      if (largeRows < 5 || largeRows > 1000) {
+        throw StateError(
+          'The synthetic large dataset supports 5 to 1,000 rows.',
+        );
+      }
       final firebase = await configureFirebaseEmulator();
       if (firebase.firestore.app.options.projectId != 'demo-trackx') {
         throw StateError('Seeding requires the local demo-trackx environment.');
@@ -110,26 +119,46 @@ void main() {
         );
         await add(EntryKind.adjustment, WalletKind.cash, 240000, now);
       }
+      final countBeforeStress = count;
+      final seedTime = Stopwatch()..start();
       if (dataset == _Dataset.large) {
-        for (var day = 0; day < 120; day++) {
-          final wallet = day.isEven ? WalletKind.cash : WalletKind.digital;
-          final date = now.subtract(Duration(days: day, seconds: 1));
-          await add(EntryKind.credit, wallet, 100, date, 'Synthetic credit');
-          await add(EntryKind.debit, wallet, 75, date, 'Synthetic debit');
+        for (var index = 0; index < largeRows - countBeforeStress; index++) {
+          final pair = index ~/ 2;
+          final wallet = pair.isEven ? WalletKind.cash : WalletKind.digital;
+          final date = now.subtract(
+            Duration(days: pair % 25, seconds: index + 1),
+          );
+          final credit = index.isEven;
+          await add(
+            credit ? EntryKind.credit : EntryKind.debit,
+            wallet,
+            credit ? 100 : 75,
+            date,
+            credit ? 'Synthetic credit' : 'Synthetic debit',
+          );
         }
       }
+      seedTime.stop();
 
       final home = await setup.homeFor(user.uid).load();
       expect(home.balance?.cashPaise, cash);
       expect(home.balance?.digitalPaise, digital);
       LedgerCursor? cursor;
       var fetched = 0;
+      var pages = 0;
+      final pageTime = Stopwatch()..start();
       do {
         final page = await ledger.fetchPage(after: cursor, limit: 25);
+        pages++;
         fetched += page.entries.length;
         cursor = page.next;
       } while (cursor != null);
+      pageTime.stop();
       expect(fetched, count);
+      if (dataset == _Dataset.large) expect(fetched, largeRows);
+      debugPrint(
+        'TrackX pagination: ${pageTime.elapsedMilliseconds} ms for $pages requests; additional seed writes ${seedTime.elapsedMilliseconds} ms.',
+      );
       // The printed address is synthetic. Its local-only fixture password is in the guide.
       debugPrint('TrackX seeded $count synthetic records for $email');
     },

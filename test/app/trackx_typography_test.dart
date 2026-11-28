@@ -174,7 +174,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final chart = tester.widget<BarChart>(find.byType(BarChart));
+      final chartFinder = find.byType(BarChart);
+      final chartScroll = tester.widget<SingleChildScrollView>(
+        find.ancestor(
+          of: chartFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      expect(chartScroll.controller!.offset, greaterThan(0));
+      expect(find.text('Scroll to explore all intervals'), findsOneWidget);
+      final chart = tester.widget<BarChart>(chartFinder);
+      expect(
+        chart.data.barTouchData.touchTooltipData.fitInsideHorizontally,
+        isTrue,
+      );
       final group = chart.data.barGroups.singleWhere(
         (group) => group.barRods.first.toY > 0,
       );

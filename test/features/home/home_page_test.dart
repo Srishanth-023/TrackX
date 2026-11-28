@@ -40,6 +40,69 @@ class _UnconfirmedLedger implements LedgerRepository {
 }
 
 void main() {
+  testWidgets('new entries start blank and consecutive actions stay tappable', (
+    tester,
+  ) async {
+    final ledger = _UnconfirmedLedger();
+    ledger.firstResponse.complete();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: NavigationBar(
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.home), label: 'Home'),
+              NavigationDestination(
+                icon: Icon(Icons.settings),
+                label: 'Settings',
+              ),
+            ],
+          ),
+          body: HomePage(
+            viewModel: const HomeViewModel(
+              wallet: FakeWalletRepository(
+                WalletBalance(cashPaise: 12550, digitalPaise: 3200),
+              ),
+              profile: FakeProfileRepository('Sam'),
+            ),
+            hasSampleData: false,
+            ledger: ledger,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final amount = find.widgetWithText(TextFormField, 'Amount');
+    final credit = find.widgetWithText(FilledButton, 'Credit');
+    final debit = find.widgetWithText(FilledButton, 'Debit');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.tap(credit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(amount).controller!.text, isEmpty);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(ledger.attempts, isEmpty);
+    await tester.enterText(amount, '10.50');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transaction saved.'), findsOneWidget);
+    expect(debit.hitTestable(), findsOneWidget);
+    await tester.tap(debit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(amount).controller!.text, isEmpty);
+    expect(ledger.attempts.single.amountPaise, 1050);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    final edit = find.byTooltip('Edit Cash balance');
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    final adjustment = find.widgetWithText(TextFormField, 'New balance');
+    expect(tester.widget<TextFormField>(adjustment).controller!.text, '125.50');
+  });
+
   testWidgets('transaction save stays reachable above the keyboard', (
     tester,
   ) async {

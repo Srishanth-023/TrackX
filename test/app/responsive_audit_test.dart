@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/app/app_dependencies.dart';
+import 'package:trackx/app/app_shell.dart';
+import 'package:trackx/app/trackx_theme.dart';
+import 'package:trackx/data/fake_repositories.dart';
+import 'package:trackx/features/home/home_view_model.dart';
+import 'package:trackx/features/ledger/ledger.dart';
+import 'package:trackx/features/onboarding/account_setup.dart';
+
+final _longNote = List.filled(20, 'Long note ').join().trimRight();
+
+class _Ledger implements LedgerRepository {
+  @override
+  Future<void> commit(LedgerIntent intent) async {}
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) async {
+    final entry = LedgerEntry(
+      id: 'fixture',
+      kind: EntryKind.credit,
+      wallet: WalletKind.cash,
+      amountPaise: maxWalletPaise,
+      note: _longNote,
+      occurredAt: DateTime.now().subtract(const Duration(minutes: 1)),
+      revision: 0,
+      adjustmentDirection: 0,
+    );
+    return LedgerPage([entry], null);
+  }
+}
+
+void main() {
+  for (final width in [320.0, 360.0, 393.0, 412.0, 480.0, 600.0]) {
+    for (final scale in [1.0, 1.3, 1.5, 2.0]) {
+      testWidgets(
+        'financial routes at ${width.toInt()}dp and ${(scale * 100).round()}%',
+        (tester) async {
+          tester.view.physicalSize = Size(width, width < 360 ? 640 : 820);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetViewInsets);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          final username = List.filled(40, 'W').join();
+          final nickname = List.filled(40, 'M').join();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: trackxTheme(Brightness.light),
+              home: AppShell(
+                dependencies: AppDependencies(
+                  home: HomeViewModel(
+                    wallet: const FakeWalletRepository(
+                      WalletBalance(
+                        cashPaise: maxWalletPaise,
+                        digitalPaise: maxWalletPaise,
+                      ),
+                    ),
+                    profile: FakeProfileRepository(nickname),
+                  ),
+                  hasSampleData: false,
+                ),
+                ledger: _Ledger(),
+                appearance: ThemeMode.light,
+                onAppearance: (_) {},
+                readProfile: () async => ProfileDraft(username, nickname),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final total = find.text('₹20,00,000.00');
+          await tester.scrollUntilVisible(
+            total,
+            100,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey<String>('home')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(total.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          Future<void> select(String tab) async {
+            await tester.tap(find.widgetWithText(NavigationDestination, tab));
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+          }
+
+          final debit = find
+              .widgetWithText(FilledButton, 'Debit')
+              .hitTestable();
+          expect(debit, findsOneWidget);
+          await tester.tap(debit);
+          await tester.pumpAndSettle();
+          tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+          await tester.pumpAndSettle();
+          expect(
+            find.widgetWithText(FilledButton, 'Save').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.tap(
+            find.widgetWithText(TextButton, 'Cancel').hitTestable(),
+          );
+          await tester.pumpAndSettle();
+          tester.view.resetViewInsets();
+
+          await select('Analytics');
+          expect(find.text('Yearly'), findsWidgets);
+          await tester.tap(find.widgetWithText(ChoiceChip, 'Weekly'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await select('Logs');
+          final note = find.text(_longNote).hitTestable();
+          expect(note, findsOneWidget);
+          await tester.tap(note);
+          await tester.pumpAndSettle();
+          final sheet = find.byType(BottomSheet);
+          expect(
+            find.descendant(of: sheet, matching: find.text(_longNote)),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.tap(
+            find.widgetWithText(TextButton, 'Close').hitTestable(),
+          );
+          await tester.pumpAndSettle();
+          await select('Settings');
+          expect(find.text(username), findsOneWidget);
+          expect(find.text(nickname), findsOneWidget);
+        },
+      );
+    }
+  }
+}

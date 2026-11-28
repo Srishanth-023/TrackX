@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
@@ -44,6 +45,43 @@ void main() {
   testWidgets('Android creates zero wallets and restores them on sign-in', (
     tester,
   ) async {
+    if (const bool.fromEnvironment('TRACKX_AUDIT_SCREENSHOTS')) {
+      final frames = <FrameTiming>[];
+      final scheduler = SchedulerBinding.instance;
+      scheduler.addTimingsCallback(frames.addAll);
+      addTearDown(() {
+        scheduler.removeTimingsCallback(frames.addAll);
+        if (frames.isEmpty) return;
+        final ui = frames.map((f) => f.buildDuration.inMicroseconds).toList()
+          ..sort();
+        final raster =
+            frames.map((f) => f.rasterDuration.inMicroseconds).toList()..sort();
+        final p95 = (frames.length * .95).ceil() - 1;
+        final overBudget = frames
+            .where(
+              (f) =>
+                  f.buildDuration.inMicroseconds > 16667 ||
+                  f.rasterDuration.inMicroseconds > 16667,
+            )
+            .length;
+        debugPrint(
+          'TRACKX_AUDIT_FRAMES ${frames.length} UI_p95_us=${ui[p95]} raster_p95_us=${raster[p95]} over_60Hz_budget=$overBudget',
+        );
+      });
+    }
+
+    Future<void> capture(String screen) async {
+      if (!const bool.fromEnvironment('TRACKX_AUDIT_SCREENSHOTS')) return;
+      await tester.pumpAndSettle();
+      debugPrint('TRACKX_AUDIT_SCREEN $screen');
+      await tester.pump(const Duration(milliseconds: 650));
+    }
+
+    void record(String task, Stopwatch timer) {
+      if (!const bool.fromEnvironment('TRACKX_AUDIT_SCREENSHOTS')) return;
+      debugPrint('TRACKX_AUDIT_TASK $task ${timer.elapsedMilliseconds}');
+    }
+
     app.main();
     await tester.pumpAndSettle();
 
@@ -58,6 +96,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Forgot password?'), findsOneWidget);
     expect(find.text('Sample balances'), findsNothing);
+    await capture('sign-in');
 
     final firestore = FirebaseFirestore.instanceFor(app: firebase);
     const usbLoopback = bool.fromEnvironment('TRACKX_EMULATOR_USB');
@@ -109,13 +148,6 @@ void main() {
       expect(target, count);
     }
 
-    Future<void> acknowledgeSave() async {
-      final feedback = find.text('Transaction saved.');
-      await waitFor(feedback);
-      ScaffoldMessenger.of(tester.element(feedback)).hideCurrentSnackBar();
-      await tester.pumpAndSettle();
-    }
-
     Future<void> tapSetting(String label) async {
       final row = find.text(label);
       await Scrollable.ensureVisible(tester.element(row), alignment: .35);
@@ -124,12 +156,14 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    await capture('registration');
     await fill('Username', 'owner');
     await fill('Nickname', 'Sam');
     await fill('Email', email);
     await fill('Password', password);
     await submit('Create account');
     await waitFor(find.text('Hi, Sam'));
+    await capture('home-empty');
 
     final uid = auth.currentUser!.uid;
     final repository = FirebaseAccountSetupRepository(firestore);
@@ -160,11 +194,13 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, period), findsOneWidget);
     }
     await waitFor(find.text('Credits  ₹0.00'));
+    await capture('analytics-empty');
     await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
     await tester.pumpAndSettle();
     await waitFor(find.text('No ledger entries to show yet.'));
     expect(find.text('Search loaded transactions'), findsOneWidget);
     expect(find.text('Filters'), findsOneWidget);
+    await capture('logs-empty');
     await tester.ensureVisible(find.text('Go to Home to record'));
     await tester.tap(find.text('Go to Home to record'));
     await tester.pumpAndSettle();
@@ -175,6 +211,7 @@ void main() {
     await tester.tap(find.text('Forgot password?'));
     await tester.pumpAndSettle();
     await fill('Email', email);
+    await capture('password-reset');
     await submit('Reset password');
     await waitFor(
       find.text('If an account exists, look for a password reset email.'),
@@ -200,17 +237,22 @@ void main() {
     expect(auth.currentUser?.uid, uid);
 
     await submit('Credit');
+    await capture('credit');
     await fill('Amount', '125.50');
+    final creditTimer = Stopwatch()..start();
     await submit('Save');
     await waitFor(find.text('₹125.50'), count: findsNWidgets(2));
-    await acknowledgeSave();
+    await waitFor(find.text('Transaction saved.'));
+    record('credit-confirmation', creditTimer);
 
     final ledger = FirebaseLedgerRepository(firestore, uid);
     await submit('Debit');
+    await capture('debit');
     await fill('Amount', '25.50');
+    final debitTimer = Stopwatch()..start();
     await submit('Save');
     await waitFor(find.text('₹100.00'), count: findsNWidgets(2));
-    await acknowledgeSave();
+    record('debit-confirmation', debitTimer);
     final savedDebit = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.kind == EntryKind.debit,
     );
@@ -237,14 +279,17 @@ void main() {
     await tester.ensureVisible(editCash);
     await tester.tap(editCash);
     await tester.pumpAndSettle();
+    await capture('adjustment');
     await fill('New balance', '115');
+    final adjustmentTimer = Stopwatch()..start();
     await submit('Save');
     await waitFor(find.text('₹115.00'), count: findsNWidgets(2));
-    await acknowledgeSave();
+    record('adjustment-confirmation', adjustmentTimer);
     await submit('Credit');
     await fill('Amount', '1');
     await submit('Save');
     await waitFor(find.text('₹116.00'), count: findsNWidgets(2));
+    await capture('home-populated');
     final after =
         (await profile
                 .collection('wallets')
@@ -259,6 +304,14 @@ void main() {
     await waitFor(find.textContaining('Credits  ₹126.50'));
     expect(find.textContaining('Debits  ₹25.50'), findsOneWidget);
     expect(find.textContaining('balance adjustments excluded'), findsOneWidget);
+    await capture('analytics-populated');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Monthly'));
+    await tester.pumpAndSettle();
+    await waitFor(find.textContaining('Credits  ₹126.50'));
+    await tester.ensureVisible(find.text('Amounts by interval'));
+    await tester.tap(find.text('Amounts by interval'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Credit ₹126.50'), findsWidgets);
 
     final smallCredit = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.kind == EntryKind.credit && entry.amountPaise == 100,
@@ -267,9 +320,20 @@ void main() {
     await tester.pumpAndSettle();
     final row = find.byKey(ValueKey(smallCredit.id));
     await waitFor(row);
+    await capture('logs-populated');
+    final search = find.widgetWithText(TextField, 'Search loaded transactions');
+    await tester.enterText(search, 'no result fixture');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching transactions'), findsOneWidget);
+    await capture('logs-no-results');
+    await tester.enterText(search, '');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
+    await capture('transaction-details');
     await submit('Edit transaction');
+    await capture('transaction-edit');
     await fill('Amount', '2.00');
     await submit('Save');
     await waitFor(find.text('+₹2.00'));
@@ -298,11 +362,13 @@ void main() {
     await tester.pumpAndSettle();
     await waitFor(find.text('owner'));
     expect(find.text(email), findsOneWidget);
+    await capture('settings');
     Future<void> editProfile(String username, String nickname) async {
       final edit = find.text('Edit profile');
       await tester.ensureVisible(edit);
       await tester.tap(edit);
       await tester.pumpAndSettle();
+      if (nickname == 'Asha') await capture('profile-edit');
       await fill('Username', username);
       await fill('Nickname', nickname);
       await submit('Save profile');
@@ -318,19 +384,23 @@ void main() {
     await tester.pumpAndSettle();
     await editProfile('owner', 'Sam');
     final dark = find.widgetWithText(ChoiceChip, 'Dark');
-    await tester.ensureVisible(dark);
-    await tester.tap(dark);
+    await Scrollable.ensureVisible(tester.element(dark), alignment: .25);
+    await tester.pumpAndSettle();
+    await tester.tap(dark.hitTestable());
     await tester.pumpAndSettle();
     expect(Theme.of(tester.element(dark)).brightness, Brightness.dark);
+    await capture('settings-dark');
     final light = find.widgetWithText(ChoiceChip, 'Light');
-    await tester.ensureVisible(light);
-    await tester.tap(light);
+    await Scrollable.ensureVisible(tester.element(light), alignment: .25);
+    await tester.pumpAndSettle();
+    await tester.tap(light.hitTestable());
     await tester.pumpAndSettle();
     await tapSetting('Clear Cache');
     await submit('Clear temporary data');
     expect(auth.currentUser?.uid, uid);
 
     await tapSetting('Clear Local Data');
+    await capture('confirmation');
     await submit('Clear and sign out');
     await waitFor(find.text('Forgot password?'));
     expect(auth.currentUser, isNull);

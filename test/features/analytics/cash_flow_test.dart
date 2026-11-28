@@ -28,7 +28,7 @@ void main() {
     expect(window.start, reportingDate(2024, 2, 1));
     expect(window.end, reportingDate(2024, 3, 2));
     final fixtures = [
-      for (var i = 0; i < 5001; i++)
+      for (var i = 0; i < 10000; i++)
         entry(
           '$i',
           i.isEven ? EntryKind.credit : EntryKind.debit,
@@ -49,10 +49,12 @@ void main() {
     expect(report.netPaise, 62500);
     expect(report.buckets, hasLength(30));
     expect(atLimit.reads, 51);
+    final tenThousand = _SyntheticPages(fixtures);
     await expectLater(
-      loadCashFlow(_SyntheticPages(fixtures), ReportPeriod.general, anchor),
+      loadCashFlow(tenThousand, ReportPeriod.general, anchor),
       throwsA(isA<LedgerFailure>()),
     );
+    expect(tenThousand.reads, 51);
   });
 
   test('abandoned reports stop requesting older pages', () async {

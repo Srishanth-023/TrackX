@@ -20,15 +20,19 @@ class FinanceAmount extends StatelessWidget {
   final bool visible;
   final bool signed;
 
+  String get _text => visible
+      ? '${signed && paise > 0 ? '+' : ''}${formatRupees(paise)}'
+      : '••••';
+
+  TextStyle _style(BuildContext context) => TrackXTypography.financial(
+    Theme.of(context).textTheme.titleMedium!.merge(style),
+  );
+
   @override
   Widget build(BuildContext context) => Text(
-    visible
-        ? '${signed && paise > 0 ? '+' : ''}${formatRupees(paise)}'
-        : '••••',
+    _text,
     semanticsLabel: visible ? null : 'Balance hidden',
-    style: TrackXTypography.financial(
-      Theme.of(context).textTheme.titleMedium!.merge(style),
-    ),
+    style: _style(context),
   );
 }
 
@@ -184,6 +188,7 @@ class FinanceIcon extends StatelessWidget {
   final IconData icon;
   final Color? color;
   final Color? background;
+  static const extent = 36.0;
 
   @override
   Widget build(BuildContext context) {
@@ -194,7 +199,7 @@ class FinanceIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
       ),
       child: SizedBox.square(
-        dimension: 36,
+        dimension: extent,
         child: Icon(icon, size: 19, color: color ?? colors.onPrimaryContainer),
       ),
     );
@@ -254,9 +259,21 @@ class TransactionRow extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final text = TextPainter(
+              text: TextSpan(text: amount._text, style: amount._style(context)),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            const minimumDetailsWidth = 104.0;
             final stack =
-                MediaQuery.textScalerOf(context).scale(14) > 19 ||
-                constraints.maxWidth < 245;
+                text.width +
+                    FinanceIcon.extent +
+                    TrackXSpace.m +
+                    TrackXSpace.s +
+                    minimumDetailsWidth >
+                constraints.maxWidth;
+            text.dispose();
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
