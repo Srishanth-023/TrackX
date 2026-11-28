@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'finance_widgets.dart';
-
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
 import 'app_dependencies.dart';
 import 'app_shell.dart';
+import 'finance_widgets.dart';
 import 'trackx_theme.dart';
 
 class TrackXApp extends StatefulWidget {
@@ -23,6 +22,8 @@ class TrackXApp extends StatefulWidget {
 class _TrackXAppState extends State<TrackXApp> {
   late Future<AppDependencies> _dependencies = widget.initialize();
   static const _appearanceChannel = MethodChannel('trackx/appearance');
+  static final _lightTheme = trackxTheme(Brightness.light);
+  static final _darkTheme = trackxTheme(Brightness.dark);
   ThemeMode _appearance = ThemeMode.light;
   bool _appearanceChanged = false;
 
@@ -73,8 +74,8 @@ class _TrackXAppState extends State<TrackXApp> {
     return MaterialApp(
       title: 'TrackX',
       debugShowCheckedModeBanner: false,
-      theme: trackxTheme(Brightness.light),
-      darkTheme: trackxTheme(Brightness.dark),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
       themeMode: _appearance,
       scaffoldMessengerKey: _messenger,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(

@@ -30,5 +30,13 @@ flutter:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter-Variable.ttf
+    - family: Noto Sans Devanagari
+      fonts:
+        - asset: assets/fonts/NotoSansDevanagari-Variable.ttf
+    - family: Noto Sans Tamil
+      fonts:
+        - asset: assets/fonts/NotoSansTamil-Variable.ttf
   assets:
     - assets/fonts/Inter-OFL.txt
+    - assets/fonts/NotoSansDevanagari-OFL.txt
+    - assets/fonts/NotoSansTamil-OFL.txt

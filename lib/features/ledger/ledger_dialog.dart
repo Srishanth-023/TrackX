@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
+import '../../app/trackx_typography.dart';
 
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
@@ -158,6 +159,8 @@ class _LedgerDialogState extends State<LedgerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final adjustment = widget.kind == EntryKind.adjustment;
     final entry = widget.entry;
     final editing = entry != null || widget.retry?.isEdit == true;
@@ -190,6 +193,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
               if (entry != null) ...[
                 Text(
                   'Saved: ${formatRupees(entry.amountPaise)} · ${entry.wallet.label}',
+                  style: figures,
                 ),
                 Text(
                   '${reportingDateLabel(entry.occurredAt)} at ${reportingClock(entry.occurredAt)}',
@@ -201,8 +205,8 @@ class _LedgerDialogState extends State<LedgerDialog> {
                 autofocus: editable && !editing,
                 onChanged: (_) => setState(() {}),
                 enabled: editable,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                style: TrackXTypography.financial(
+                  theme.textTheme.headlineSmall!,
                 ),
                 textInputAction: adjustment
                     ? TextInputAction.done
@@ -245,6 +249,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
                   const SizedBox(height: TrackXSpace.s),
                   Text(
                     'Available in ${_wallet.label}: ${formatRupees(current)}',
+                    style: figures,
                   ),
                 ],
                 const SizedBox(height: TrackXSpace.l),
@@ -276,8 +281,8 @@ class _LedgerDialogState extends State<LedgerDialog> {
                   liveRegion: true,
                   child: Text(
                     error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
                     ),
                   ),
                 ),

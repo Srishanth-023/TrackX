@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
+import '../../app/trackx_typography.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../home/home_view_model.dart';
@@ -227,6 +228,8 @@ class _CashFlowContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final label = theme.textTheme.labelMedium!;
+    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final palette = TrackXColors.of(context);
     final hasActivity = report.creditPaise != 0 || report.debitPaise != 0;
     return Column(
@@ -249,11 +252,11 @@ class _CashFlowContent extends StatelessWidget {
                 children: [
                   Text(
                     'Credits  ${formatRupees(report.creditPaise)}',
-                    style: TextStyle(color: palette.credit),
+                    style: figures.copyWith(color: palette.credit),
                   ),
                   Text(
                     'Debits  ${formatRupees(report.debitPaise)}',
-                    style: TextStyle(color: palette.debit),
+                    style: figures.copyWith(color: palette.debit),
                   ),
                 ],
               ),
@@ -291,11 +294,11 @@ class _CashFlowContent extends StatelessWidget {
                   children: [
                     Text(
                       'Credit · left bar',
-                      style: TextStyle(color: palette.credit),
+                      style: label.copyWith(color: palette.credit),
                     ),
                     Text(
                       'Debit · right bar',
-                      style: TextStyle(color: palette.debit),
+                      style: label.copyWith(color: palette.debit),
                     ),
                   ],
                 ),
@@ -314,6 +317,9 @@ class _CashFlowContent extends StatelessWidget {
                   title: Text(_bucketLabel(bucket.start)),
                   subtitle: Text(
                     'Credit ${formatRupees(bucket.creditPaise)} · Debit ${formatRupees(bucket.debitPaise)}',
+                    style: TrackXTypography.financial(
+                      theme.textTheme.bodySmall!,
+                    ),
                   ),
                 ),
             ],
@@ -325,8 +331,14 @@ class _CashFlowContent extends StatelessWidget {
               children: [
                 const FinanceHeading('Spending by wallet'),
                 const SizedBox(height: TrackXSpace.s),
-                Text('Cash  ${formatRupees(report.cashDebitPaise)}'),
-                Text('Digital  ${formatRupees(report.digitalDebitPaise)}'),
+                Text(
+                  'Cash  ${formatRupees(report.cashDebitPaise)}',
+                  style: figures,
+                ),
+                Text(
+                  'Digital  ${formatRupees(report.digitalDebitPaise)}',
+                  style: figures,
+                ),
                 if (report.cashDebitPaise != report.digitalDebitPaise)
                   Text(
                     report.cashDebitPaise > report.digitalDebitPaise
@@ -353,7 +365,9 @@ class _WalletDistribution extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final (cash, digital) = (balance.cashPaise, balance.digitalPaise);
     final positive = cash > 0 && digital > 0;
     final cashShare = positive ? (100 * cash / balance.totalPaise).round() : 0;
@@ -395,9 +409,11 @@ class _WalletDistribution extends StatelessWidget {
           const SizedBox(height: TrackXSpace.s),
           Text(
             'Cash  ${formatRupees(cash)}${positive ? ' · $cashShare%' : ''}',
+            style: figures,
           ),
           Text(
             'Digital  ${formatRupees(digital)}${positive ? ' · ${100 - cashShare}%' : ''}',
+            style: figures,
           ),
         ],
       ),
@@ -420,7 +436,8 @@ class _FlowChartState extends State<_FlowChart> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final buckets = widget.buckets;
     final palette = TrackXColors.of(context);
     final highest = buckets.fold(
@@ -482,7 +499,10 @@ class _FlowChartState extends State<_FlowChart> {
                       final direction = rodIndex == 0 ? 'Credit' : 'Debit';
                       return BarTooltipItem(
                         '$direction ${formatRupees(amount)}',
-                        TextStyle(color: colors.onSurface),
+                        TrackXTypography.chartTooltip(
+                          theme.textTheme,
+                          colors.onSurface,
+                        ),
                       );
                     },
                     getTooltipColor: (group) => colors.surfaceContainerHigh,

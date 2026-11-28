@@ -77,9 +77,12 @@ void main() {
       tester.platformDispatcher.clearPlatformBrightnessTestValue();
     });
 
+    var initializations = 0;
     Widget screen() => TrackXApp(
-      initialize: () async =>
-          AppDependencies.forEnvironment(AppEnvironment.preview),
+      initialize: () async {
+        initializations++;
+        return AppDependencies.forEnvironment(AppEnvironment.preview);
+      },
     );
     Brightness modeFor(String text) =>
         Theme.of(tester.element(find.text(text))).brightness;
@@ -94,6 +97,17 @@ void main() {
     expect(saved, 'system');
     expect(modeFor('Appearance'), Brightness.dark);
 
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.pumpAndSettle();
+    final search = find.byType(TextField).hitTestable();
+    await tester.enterText(search, 'Rent');
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(search)).brightness, Brightness.light);
+    expect(tester.widget<TextField>(search).controller!.text, 'Rent');
+    expect(initializations, 1);
+
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();

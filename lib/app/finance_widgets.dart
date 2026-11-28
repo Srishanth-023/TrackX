@@ -4,6 +4,7 @@ import '../core/format_rupees.dart';
 import '../core/reporting_time.dart';
 import '../features/ledger/ledger.dart';
 import 'trackx_theme.dart';
+import 'trackx_typography.dart';
 
 class FinanceAmount extends StatelessWidget {
   const FinanceAmount(
@@ -25,8 +26,8 @@ class FinanceAmount extends StatelessWidget {
         ? '${signed && paise > 0 ? '+' : ''}${formatRupees(paise)}'
         : '••••',
     semanticsLabel: visible ? null : 'Balance hidden',
-    style: (style ?? Theme.of(context).textTheme.titleMedium)?.copyWith(
-      fontFeatures: const [FontFeature.tabularFigures()],
+    style: TrackXTypography.financial(
+      Theme.of(context).textTheme.titleMedium!.merge(style),
     ),
   );
 }

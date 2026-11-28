@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'trackx_typography.dart';
+
 class TrackXColors {
   const TrackXColors(this.dark);
 
@@ -71,9 +73,19 @@ ThemeData trackxTheme(Brightness brightness) {
         errorContainer: palette.debitContainer,
         onErrorContainer: palette.debit,
       );
+  final text = TrackXTypography.material(
+    scheme.onSurface,
+    scheme.onSurfaceVariant,
+  );
   final theme = ThemeData(
     colorScheme: scheme,
-    fontFamily: 'Inter',
+    fontFamily: TrackXTypography.family,
+    fontFamilyFallback: TrackXTypography.fallbackFamilies,
+    textTheme: text,
+    primaryTextTheme: TrackXTypography.material(
+      scheme.onPrimary,
+      scheme.onPrimary,
+    ),
     scaffoldBackgroundColor: palette.background,
     useMaterial3: true,
     visualDensity: VisualDensity.standard,
@@ -94,6 +106,8 @@ ThemeData trackxTheme(Brightness brightness) {
       elevation: 0,
       scrolledUnderElevation: 0,
       systemOverlayStyle: trackxSystemBars(theme),
+      titleTextStyle: text.titleLarge,
+      toolbarTextStyle: text.bodyMedium,
     ),
     cardTheme: CardThemeData(
       margin: EdgeInsets.zero,
@@ -107,6 +121,11 @@ ThemeData trackxTheme(Brightness brightness) {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: scheme.surface,
+      labelStyle: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+      hintStyle: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+      helperStyle: text.bodySmall,
+      errorStyle: text.bodySmall?.copyWith(color: scheme.error),
+      counterStyle: text.bodySmall,
       border: border,
       enabledBorder: border.copyWith(
         borderSide: BorderSide(color: scheme.outline),
@@ -121,15 +140,50 @@ ThemeData trackxTheme(Brightness brightness) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        textStyle: text.labelLarge,
         minimumSize: const Size(0, TrackXSpace.tap),
         shape: buttonShape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        textStyle: text.labelLarge,
         minimumSize: const Size(0, TrackXSpace.tap),
         shape: buttonShape,
       ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        textStyle: text.labelLarge,
+        minimumSize: const Size(0, TrackXSpace.tap),
+        shape: buttonShape,
+      ),
+    ),
+    chipTheme: theme.chipTheme.copyWith(labelStyle: text.labelMedium),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(textStyle: WidgetStatePropertyAll(text.labelLarge)),
+    ),
+    dialogTheme: DialogThemeData(
+      titleTextStyle: text.headlineSmall,
+      contentTextStyle: text.bodyMedium,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      contentTextStyle: text.bodyMedium?.copyWith(
+        color: scheme.onInverseSurface,
+      ),
+    ),
+    listTileTheme: ListTileThemeData(
+      titleTextStyle: text.titleMedium,
+      subtitleTextStyle: text.bodySmall,
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(textStyle: text.bodyLarge),
+    popupMenuTheme: PopupMenuThemeData(textStyle: text.bodyMedium),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: scheme.inverseSurface,
+        borderRadius: BorderRadius.circular(TrackXSpace.s),
+      ),
+      textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 65,
@@ -138,8 +192,7 @@ ThemeData trackxTheme(Brightness brightness) {
       elevation: 0,
       indicatorColor: scheme.primaryContainer,
       labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => TextStyle(
-          fontSize: 11,
+        (states) => text.labelMedium?.copyWith(
           fontWeight: states.contains(WidgetState.selected)
               ? FontWeight.w700
               : FontWeight.w500,
@@ -154,34 +207,6 @@ ThemeData trackxTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-    ),
-    textTheme: theme.textTheme.copyWith(
-      headlineLarge: theme.textTheme.headlineLarge?.copyWith(
-        fontSize: 36,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -1.35,
-      ),
-      headlineMedium: theme.textTheme.headlineMedium?.copyWith(
-        fontSize: 26,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -.65,
-      ),
-      headlineSmall: theme.textTheme.headlineSmall?.copyWith(
-        fontSize: 22,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -.45,
-      ),
-      titleLarge: theme.textTheme.titleLarge?.copyWith(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-      ),
-      titleMedium: theme.textTheme.titleMedium?.copyWith(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-      ),
-      labelLarge: theme.textTheme.labelLarge?.copyWith(
-        fontWeight: FontWeight.w600,
       ),
     ),
   );
