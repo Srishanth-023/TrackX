@@ -85,6 +85,25 @@ Clear Cache discards temporary report and history views in memory. Firestore per
 
 Clear Data requires confirmation, clears temporary app state, and signs out of Firebase Auth on the device. The cloud account, wallet, and ledger remain available on sign-in. Account deletion and cloud erasure require a separate approved operational process.
 
+### Clear all documents from TrackX staging
+
+Use [flush_database.py](../scripts/flush_database.py) only for an approved staging reset. It deletes every document in the **TrackX (`trackx-23`) `(default)` Firestore database**, including nested data below already-deleted parent documents. It preserves Firebase Authentication accounts, Rules, indexes, and project settings. The Firestore profiles, balances, transactions, and receipts are deleted. Existing users can still sign in and may be asked to set up a new profile and empty wallets.
+
+1. Verify the project ID and database in Firebase Console. Stop all apps and jobs that write to that database for the duration of the reset. Proceed only if the records can be permanently discarded.
+2. Open an interactive PowerShell window at the TrackX repository root. Use Python 3.11 or newer with the Google Cloud CLI installed. Sign in for Application Default Credentials using an authorized Google account with Firestore document list, read and delete access. The standard `roles/datastore.user` role supplies data access. User ADC may also require the Service Usage Consumer role on the quota project. Firebase CLI sign-in does not supply ADC. [Firestore authentication](https://docs.cloud.google.com/firestore/native/docs/authentication) · [Firestore IAM](https://docs.cloud.google.com/iam/docs/roles-permissions/firestore) · [ADC troubleshooting](https://docs.cloud.google.com/docs/authentication/troubleshoot-adc)
+
+   ```powershell
+   python -m pip install 'firebase-admin>=7,<8'
+   gcloud auth application-default login --project trackx-23
+   $env:GOOGLE_CLOUD_PROJECT = 'trackx-23'
+   python scripts/flush_database.py
+   ```
+
+3. Check the printed project and database. Type `DELETE trackx-23 (default)` exactly to confirm, or enter anything else to cancel. The script validates the SDK-resolved project independently of the local `demo-trackx` CLI alias. Close any shell using `FIRESTORE_EMULATOR_HOST` before running this cloud tool. If `FIREBASE_CONFIG` specifies a different project, use a clean shell and repeat the setup. Keep credentials outside the repository and prefer ADC with short-lived credentials.
+4. Wait for `Verification: database is empty.` The script counts acknowledged deletions and verifies with a fresh scan. Quota, access, concurrent changes, or network errors may leave a partial reset. Review the printed error category and keep writers stopped before retrying. Rerunning requires a new confirmation. An unacknowledged batch may have committed.
+
+The script uses standard Firestore reads and batched document deletes on Spark. The free quota can limit how much data can be cleared in one run. It does not use managed bulk deletion, managed exports, or changes to billing. [Firestore document deletion](https://firebase.google.com/docs/firestore/manage-data/delete-data) · [Firestore quotas](https://firebase.google.com/docs/firestore/quotas)
+
 ## 7. Cost, deployment and release checklist
 
 Watch reads/writes/deletes, index storage, network and listener reconnect behavior. Prefer bounded queries and cursors; offset queries bill skipped reads. Review current [pricing](https://firebase.google.com/docs/firestore/pricing) for selected region and plan; never promise the free tier is sufficient. Budget alerts notify rather than cap spend. Add alerts and least-privilege quotas where available. Avoid paid Functions until need and plan confirmed. Review backup/restore options, retention and data deletion requirements with owner.
