@@ -99,9 +99,9 @@ Use least privilege for console and CI. Prefer short-lived workload identity/ADC
 
 ## 6. Cache, clear data and account deletion
 
-Clear Cache is local only. Firestore persistence can contain sensitive records; review platform encryption and the approved offline threat model. Clear memory caches immediately and carefully coordinate listeners, pending writes, and SDK lifecycle. FlutterFire `terminate()` / `clearPersistence()` have lifecycle constraints; do not promise secure erasure, do not call while active, do not drop pending writes silently, and test actual supported platform behavior. Use an approved restart/reinitialization flow if required. Do not sign out or remove credentials as an incidental effect.
+Clear Cache discards temporary report and history views in memory. Firestore persistence is disabled and the app refreshes visible data from the server. The current sign-in and any unconfirmed retry remain available.
 
-Clear Data scope is pending D07. A remote reset must confirm exactly which records/profile/account are affected, block concurrent mutations, use an idempotent resumable deletion job with bounded batches, verify subcollections and restore a consistent wallet if retaining account. Parent document deletion is not recursive. For arbitrary large data sets or account deletion, a narrowly scoped trusted backend may be required; obtain approval for cost and implementation. Verify caller UID, recent authentication where appropriate, and ensure no arbitrary path accepted. Do not expose recursive CLI deletion as an end-user feature. Auth account deletion is distinct from Firestore deletion; design ordering so partial failures can be recovered. Communicate irreversible effects and any backup retention.
+Clear Data requires confirmation, clears temporary app state, and signs out of Firebase Auth on the device. The cloud account, wallet, and ledger remain available on sign-in. Account deletion and cloud erasure require a separate approved operational process.
 
 ## 7. Cost, deployment and release checklist
 

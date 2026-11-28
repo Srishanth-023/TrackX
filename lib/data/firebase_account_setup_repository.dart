@@ -79,6 +79,21 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
   }
 
   @override
+  Future<ProfileDraft> readProfile(String uid) async {
+    final profile = (await _profile(
+      uid,
+    ).get(const GetOptions(source: Source.server))).data();
+    final username = profile?['username'];
+    final nickname = profile?['nickname'];
+    if (username is! String || nickname is! String) {
+      throw const OnboardingFailure(
+        'TrackX couldn’t read your account details.',
+      );
+    }
+    return ProfileDraft(username, nickname);
+  }
+
+  @override
   HomeViewModel homeFor(String uid) {
     final repository = _FirebaseHomeRepository(_profile(uid), _wallet(uid));
     return HomeViewModel(wallet: repository, profile: repository);

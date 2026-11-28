@@ -12,26 +12,33 @@ class HomePage extends StatefulWidget {
     required this.hasSampleData,
     this.ledger,
     this.refreshRevision = 0,
+    this.active = true,
+    this.onUnconfirmed,
   });
 
   final HomeViewModel viewModel;
   final bool hasSampleData;
   final LedgerRepository? ledger;
   final int refreshRevision;
+  final bool active;
+  final ValueChanged<bool>? onUnconfirmed;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  late Future<HomeSnapshot> _snapshot = widget.viewModel.load();
+  late Future<HomeSnapshot>? _snapshot = widget.active
+      ? widget.viewModel.load()
+      : null;
   LedgerIntent? _unconfirmed;
 
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.refreshRevision != oldWidget.refreshRevision) {
-      _snapshot = widget.viewModel.load();
+    if (widget.refreshRevision != oldWidget.refreshRevision ||
+        (!oldWidget.active && widget.active)) {
+      _snapshot = widget.active ? widget.viewModel.load() : null;
     }
   }
 
@@ -65,7 +72,9 @@ class _HomePageState extends State<HomePage> {
         retry: pending,
         repository: ledger,
         onUnconfirmed: (intent) {
-          if (mounted) setState(() => _unconfirmed = intent);
+          if (!mounted) return;
+          widget.onUnconfirmed?.call(intent != null);
+          setState(() => _unconfirmed = intent);
         },
       ),
     );
@@ -78,6 +87,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.active) return const SizedBox.shrink();
     final theme = Theme.of(context);
 
     return FutureBuilder<HomeSnapshot>(

@@ -11,11 +11,15 @@ class LogsPage extends StatefulWidget {
     required this.ledger,
     required this.active,
     required this.onLedgerChanged,
+    required this.onUnconfirmed,
+    required this.cacheRevision,
   });
 
   final LedgerRepository ledger;
   final bool active;
   final VoidCallback onLedgerChanged;
+  final ValueChanged<bool> onUnconfirmed;
+  final int cacheRevision;
 
   @override
   State<LogsPage> createState() => _LogsPageState();
@@ -38,8 +42,18 @@ class _LogsPageState extends State<LogsPage> {
   @override
   void didUpdateWidget(covariant LogsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final cacheCleared = oldWidget.cacheRevision != widget.cacheRevision;
+    if (cacheCleared) {
+      _request++;
+      _entries = const [];
+      _next = null;
+      _loading = false;
+      _error = null;
+    }
     if (widget.active &&
-        (!oldWidget.active || oldWidget.ledger != widget.ledger)) {
+        (cacheCleared ||
+            !oldWidget.active ||
+            oldWidget.ledger != widget.ledger)) {
       _load(refresh: true);
     }
   }
@@ -132,7 +146,9 @@ class _LogsPageState extends State<LogsPage> {
         entry: entry,
         retry: retry,
         onUnconfirmed: (intent) {
-          if (mounted) setState(() => _unconfirmed = intent);
+          if (!mounted) return;
+          widget.onUnconfirmed(intent != null);
+          setState(() => _unconfirmed = intent);
         },
       ),
     );

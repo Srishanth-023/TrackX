@@ -44,6 +44,7 @@ class _TrackXAppState extends State<TrackXApp> {
                     hasSampleData: false,
                   ),
                   signOut: onboarding.sessions.signOut,
+                  readProfile: () => onboarding.accounts.readProfile(uid),
                   ledger: dependencies.ledgerFor?.call(uid),
                 ),
               );

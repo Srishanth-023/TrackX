@@ -4,7 +4,8 @@ import '../features/analytics/analytics_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
-import '../features/onboarding/session_gate.dart';
+import '../features/onboarding/account_setup.dart';
+import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
 
 enum _Destination {
@@ -25,11 +26,13 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.dependencies,
     this.signOut,
+    this.readProfile,
     this.ledger,
   });
 
   final AppDependencies dependencies;
   final Future<void> Function()? signOut;
+  final Future<ProfileDraft> Function()? readProfile;
   final LedgerRepository? ledger;
 
   @override
@@ -39,6 +42,16 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   _Destination _selected = _Destination.home;
   int _homeRevision = 0;
+  int _cacheRevision = 0;
+  bool _unconfirmedHome = false;
+  bool _unconfirmedLog = false;
+
+  void _clearCache() {
+    setState(() {
+      _cacheRevision++;
+      _homeRevision++;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,12 +70,16 @@ class _AppShellState extends State<AppShell> {
               hasSampleData: widget.dependencies.hasSampleData,
               ledger: widget.ledger,
               refreshRevision: _homeRevision,
+              active: _selected == _Destination.home,
+              onUnconfirmed: (pending) =>
+                  setState(() => _unconfirmedHome = pending),
             ),
             if (widget.ledger case final ledger?)
               AnalyticsPage(
                 ledger: ledger,
                 home: widget.dependencies.home,
                 active: _selected == _Destination.analytics,
+                cacheRevision: _cacheRevision,
               )
             else
               const _EmptyPage(message: 'No spending data to chart yet.'),
@@ -71,18 +88,22 @@ class _AppShellState extends State<AppShell> {
                 ledger: ledger,
                 active: _selected == _Destination.logs,
                 onLedgerChanged: () => setState(() => _homeRevision++),
+                cacheRevision: _cacheRevision,
+                onUnconfirmed: (pending) =>
+                    setState(() => _unconfirmedLog = pending),
               )
             else
               const _EmptyPage(message: 'No ledger entries to show yet.'),
-            if (widget.signOut case final signOut?)
-              ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: SignOutButton(signOut: signOut),
-                  ),
-                ],
+            if ((widget.signOut, widget.readProfile) case (
+              final signOut?,
+              final readProfile?,
+            ))
+              SettingsPage(
+                active: _selected == _Destination.settings,
+                readProfile: readProfile,
+                clearCache: _clearCache,
+                signOut: signOut,
+                hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,
               )
             else
               const _EmptyPage(
@@ -97,12 +118,7 @@ class _AppShellState extends State<AppShell> {
         onDestinationSelected: (index) {
           final selected = _Destination.values[index];
           if (_selected == selected) return;
-          setState(() {
-            _selected = selected;
-            if (selected == _Destination.home && widget.ledger != null) {
-              _homeRevision++;
-            }
-          });
+          setState(() => _selected = selected);
         },
         destinations: [
           for (final destination in _Destination.values)

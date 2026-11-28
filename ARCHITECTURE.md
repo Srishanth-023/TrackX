@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phases 01–05 have passed local verification. Pending decisions require owner approval before their implementation. Cloud Firestore is confirmed.
+**Status** Phases 01–06 have passed local verification. Phase 07 prepares the Android release candidate. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -82,7 +82,7 @@ Newest-first ledger history shows direction, amount, wallet, note, and compact d
 
 ### Page 4 — Settings
 
-General profile and app preferences; proposed theme/system mode, about/version. Clear Cache removes only approved local cached data, not cloud documents or credentials; explain SDK limitations and re-fetch on next sync. Clear Data is destructive and must have an explicit approved scope, confirmation, safe resumable process and verification. Account deletion is a separate pending decision. Never implement remote deletion by deleting a parent document alone.
+General settings show the profile, currency, and app version. Clear Cache releases temporary in-app views and refreshes data when it is needed. After confirmation, Clear Data clears device-only state and signs out. The cloud account and ledger are available at the next sign-in. Unconfirmed transaction retries remain available while clearing the display cache and must be resolved before signing out.
 
 ## 3. Design system (delegated design proposal)
 

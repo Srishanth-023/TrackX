@@ -205,5 +205,33 @@ void main() {
       ),
       throwsA(isA<LedgerFailure>()),
     );
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.pumpAndSettle();
+    await waitFor(find.text('owner'));
+    final clearCache = find.text('Clear Cache');
+    await tester.ensureVisible(clearCache);
+    await tester.tap(clearCache);
+    await tester.pumpAndSettle();
+    expect(auth.currentUser?.uid, uid);
+
+    final clearData = find.text('Clear Data');
+    await tester.ensureVisible(clearData);
+    await tester.tap(clearData);
+    await tester.pumpAndSettle();
+    await submit('Clear and sign out');
+    await waitFor(find.text('Forgot password?'));
+    expect(auth.currentUser, isNull);
+
+    await fill('Email', email);
+    await fill('Password', password);
+    await submit('Sign in');
+    await waitFor(find.text('Hi, Sam'));
+    expect(auth.currentUser?.uid, uid);
+    final retained = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.id == smallCredit.id,
+    );
+    expect(retained.amountPaise, 200);
+    expect(retained.revision, 1);
   });
 }

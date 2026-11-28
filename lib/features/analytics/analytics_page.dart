@@ -15,11 +15,13 @@ class AnalyticsPage extends StatefulWidget {
     required this.ledger,
     required this.home,
     required this.active,
+    required this.cacheRevision,
   });
 
   final LedgerRepository ledger;
   final HomeViewModel home;
   final bool active;
+  final int cacheRevision;
 
   @override
   State<AnalyticsPage> createState() => _AnalyticsPageState();
@@ -39,8 +41,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   @override
   void didUpdateWidget(covariant AnalyticsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final cacheCleared = oldWidget.cacheRevision != widget.cacheRevision;
+    if (cacheCleared) _result = null;
     if (widget.active &&
-        (!oldWidget.active || oldWidget.ledger != widget.ledger)) {
+        (cacheCleared ||
+            !oldWidget.active ||
+            oldWidget.ledger != widget.ledger)) {
       _result = _load();
     }
   }

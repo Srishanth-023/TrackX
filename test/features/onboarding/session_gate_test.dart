@@ -36,6 +36,10 @@ class _SessionRepository implements AuthSessionRepository {
 
 class _AccountRepository implements AccountSetupRepository {
   @override
+  Future<ProfileDraft> readProfile(String uid) async =>
+      ProfileDraft('user', 'Sam');
+
+  @override
   HomeViewModel homeFor(String uid) => const HomeViewModel(
     wallet: FakeWalletRepository(null),
     profile: FakeProfileRepository(null),
