@@ -1,0 +1,77 @@
+# Test TrackX on Android
+
+## Pick the right build
+
+The reported sample wallet matches TrackX's visual preview path. Through Prompt 2, running Flutter without `TRACKX_ENV` selected `preview`. That path supplied the fake Sam profile and ₹3,625.50 total and intentionally omitted Auth and the ledger writer. The Prompt 2 APK installed for the typography check used that configuration and the separate `com.srishanth.trackx.typographytest` app ID. The exact Settings message “Preferences are unavailable in this build” was in the older preview UI and was removed in the Prompt 1 redesign. Without inspecting the other installed binary, those symptoms identify the preview path but cannot identify its source commit.
+
+Debug mode now defaults to the functional `emulator` environment. A failed Firebase initialization shows an error and recovery controls. A missing production or staging configuration reports a build error. Only `TRACKX_ENV=preview` opens the visual demo with labeled sample balances.
+
+| Build | How it connects |
+| --- | --- |
+| Visual preview | No Firebase. Read-only fictional Home balance. |
+| AVD debug | `demo-trackx` through Android's virtual host `10.0.2.2`. |
+| TrackX USB Test | `demo-trackx` through device loopback and ADB reverse. ARM64 debug-signed APK under app ID `com.srishanth.trackx.usbtest`. |
+| Cloud staging or production | Explicit approved cloud client configuration and existing App Check. |
+
+## Install on a physical Android phone
+
+1. Open PowerShell in the TrackX repository. Install the local tooling once using the [project setup](../../README.md). Start Auth and Firestore and leave this window running.
+
+   ```powershell
+   npm --prefix rules-tests ci --ignore-scripts
+   npm --prefix rules-tests run emulators
+   ```
+
+2. Enable USB debugging on the phone, connect it with a data cable, unlock it, and accept the computer authorization prompt. In a second PowerShell window, list the attached devices.
+
+   ```powershell
+   $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+   & $adb devices -l
+   ```
+
+3. Replace `YOUR_DEVICE_ID` with the ID on the row marked `device`. Forward the phone's two loopback ports to the development computer. If the USB session is interrupted, reconnect and check the mappings again.
+
+   ```powershell
+   $device = 'YOUR_DEVICE_ID'
+   & $adb -s $device reverse tcp:9099 tcp:9099
+   & $adb -s $device reverse tcp:8180 tcp:8180
+   & $adb -s $device reverse --list
+   ```
+
+4. From the repository root, read the current USB APK path and install it. If the APK is absent, build it first with `./scripts/trackx-build.ps1 -Action Build -Configuration emulator-usb`.
+
+   ```powershell
+   $manifest = Get-Content releases/latest/manifest.json -Raw | ConvertFrom-Json
+   $apk = Join-Path (Resolve-Path releases).Path $manifest.configurations.'emulator-usb'.path
+   & $adb -s $device install -r $apk
+   ```
+
+5. Open **TrackX USB Test** on the phone. Register with a disposable address ending in `@example.test` and a test-only password. A registered account starts with ₹0.00 in both wallets. Record Credit before a Debit and use the pencil on either wallet to adjust its balance. Test password reset links appear in the local Auth emulator output.
+6. If account setup or balances cannot load, verify that the emulators are still running and both mappings are listed, then retry. The ports bind to the development computer's loopback. Wi-Fi and the Firebase Console are unnecessary. Remove each mapping at the end of testing.
+
+   ```powershell
+   & $adb -s $device reverse --remove tcp:9099
+   & $adb -s $device reverse --remove tcp:8180
+   ```
+
+For hot reload, set `$env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.usbtest'` in the shell and run `flutter run -d $device --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_EMULATOR_USB=true`. Remove that shell override after the session. The USB build uses a separate app sandbox. Emulator sessions are temporary by default, so keep the same emulators running to verify ledger recovery after signing out and back in.
+
+## What Settings supports
+
+- Account shows the signed-in email, profile names and initials. Edits to username and nickname require a server-confirmed update by the owner. A concurrent change is reported with a refresh action through reopening the editor. Reset password uses the signed-in email and existing Firebase flow.
+- Appearance applies Light, Dark or System immediately. It is stored on the device and remains available from Device settings when startup or session checks fail.
+- General displays INR and Asia/Kolkata. The approved balance visibility control stays on Home and resets with that screen's session. Visual masking only changes what's displayed.
+- Clear Cache refreshes temporary in-app data and keeps the session. Clear Local Data clears temporary account views and signs out. The server account and ledger remain available after signing back in. It keeps the device appearance. An unconfirmed ledger operation blocks sign-out and clearing local data until its outcome is checked.
+- About shows the installed Android version and build, the selected backend, and the bundled open-source licenses.
+
+## Optional synthetic accounts
+
+With the emulators running and an AVD available, run one of the following selections through the same test entry point. Replace `emulator-5568` with your AVD ID and choose `empty`, `single`, `typical`, or `large`.
+
+```powershell
+flutter test integration_test/seed_emulator_test.dart -d emulator-5568 --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_SEED=typical
+```
+
+The command creates a fresh synthetic account and prints its `@example.test` address. The local fixture password is `trackx-local-seed-only`. Use a different address and password for manual tests. The typical dataset includes Cash and Digital, credits and debits, an approved adjustment, dates spanning days, months and years, the maximum valid amount, and a 200-character note. The large dataset adds 240 movements. The seeder uses the actual account and ledger repositories and existing Firestore Rules. It verifies wallet totals and paginates the result. The separate test entry point accepts only the local demo environment and is excluded from the app entry point.
+
+For a verified Android release, use the separate [release runbook](../RELEASE.md).

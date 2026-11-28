@@ -46,6 +46,28 @@ test('an authenticated user cannot create documents on unknown paths', async () 
   await assertFails(setDoc(doc(firestore, 'unknown/document'), { value: 1 }));
 });
 
+test('only the owner can update the two profile names with a server timestamp', async () => {
+  const uid = 'profile-editor';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const profile = doc(firestore, 'users', uid);
+  const original = (await getDocFromServer(profile)).data();
+  const names = { username: 'renamed', nickname: 'Renamed', updatedAt: serverTimestamp() };
+  const other = environment.authenticatedContext('other-user').firestore();
+  await assertFails(updateDoc(doc(other, 'users', uid), names));
+  await assertFails(updateDoc(profile, { ...names, email: 'new@example.test' }));
+  await assertFails(updateDoc(profile, { ...names, currency: 'USD' }));
+  await assertFails(updateDoc(profile, { ...names, createdAt: serverTimestamp() }));
+  await assertFails(updateDoc(profile, { ...names, nickname: 'n'.repeat(41) }));
+  await assertFails(updateDoc(profile, { ...names, updatedAt: original.updatedAt }));
+  await assertSucceeds(updateDoc(profile, names));
+  const saved = (await getDocFromServer(profile)).data();
+  if (saved.username !== names.username || saved.nickname !== names.nickname ||
+      saved.currency !== original.currency || !saved.createdAt.isEqual(original.createdAt)) {
+    throw new Error('Profile update changed the wrong fields.');
+  }
+});
+
 test('an authenticated owner cannot write a malformed ledger bundle', async () => {
   const firestore = environment.authenticatedContext('owner').firestore();
   const batch = writeBatch(firestore);

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Build','Import','Verify')][string]$Action,
-    [ValidateSet('preview','emulator','staging-unsigned','production-unsigned','staging','production')][string]$Configuration,
+    [ValidateSet('preview','emulator','emulator-usb','staging-unsigned','production-unsigned','staging','production')][string]$Configuration,
     [string[]]$Artifact,
     [ValidateSet('unknown','preview','emulator','staging','production')][string]$FirebaseEnvironment = 'unknown',
     [string]$OriginCommit,
@@ -148,6 +148,13 @@ function Save-Apk($file, $info, $commit, $finishedUtc, $clientConfigured) {
             sourceFileModifiedUtc = $file.LastWriteTimeUtc.ToString('o')
             sourceCommit = $(if ($commit) { $commit } else { $null })
             firebaseEnvironment = $FirebaseEnvironment; firebaseClientConfigured = $clientConfigured
+            firebaseProject = $(if ($Action -eq 'Build' -and $FirebaseEnvironment -eq 'emulator') { 'demo-trackx' } else { $null })
+            firebaseTransport = $(if ($Action -eq 'Build') {
+                switch ($Configuration) {
+                    'emulator' { 'android-emulator-host' }
+                    'emulator-usb' { 'adb-reverse-loopback' }
+                }
+            } else { $null })
             debuggable = $info.debuggable; emulatorNetworkConfig = $info.emulatorNetworkConfig
             emulatorMarkersInAot = $info.emulatorMarkersInAot
             signing = $info.signing; certificateSha256 = $info.certificateSha256
@@ -255,9 +262,9 @@ try {
         }
 
         if (!$Configuration) { throw 'Select an explicit Configuration.' }
-        $debug = $Configuration -in @('preview','emulator')
+        $debug = $Configuration -in @('preview','emulator','emulator-usb')
         $signed = $Configuration -in @('staging','production')
-        $FirebaseEnvironment = $Configuration -replace '-unsigned$', ''
+        $FirebaseEnvironment = if ($Configuration -eq 'emulator-usb') { 'emulator' } else { $Configuration -replace '-unsigned$', '' }
         if ($signed -and (!$ClientOptions -or $env:TRACKX_SIGN_RELEASE -ne 'true')) {
             throw 'Signed builds require ClientOptions and the configured signing environment.'
         }
@@ -280,6 +287,9 @@ try {
             $arguments += @('--target-platform','android-arm64')
         }
         if ($Configuration -eq 'emulator') { $arguments += @('--target-platform','android-x64') }
+        if ($Configuration -eq 'emulator-usb') {
+            $arguments += @('--target-platform','android-arm64','--dart-define=TRACKX_EMULATOR_USB=true')
+        }
         if ($signed) {
             $resolved = (Resolve-Path -LiteralPath $ClientOptions).Path
             $options = Get-Content -LiteralPath $resolved -Raw | ConvertFrom-Json
@@ -295,6 +305,8 @@ try {
 
         $previousSigning = $env:TRACKX_SIGN_RELEASE
         $previousDebug = $env:DEBUG
+        $previousApplicationId = $env:TRACKX_ANDROID_APPLICATION_ID
+        if ($Configuration -eq 'emulator-usb') { $env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.usbtest' }
         if (!$signed) { $env:TRACKX_SIGN_RELEASE = 'false' }
         if ($windowsHost) { $env:DEBUG = $null }
         $started = [DateTime]::UtcNow
@@ -305,6 +317,7 @@ try {
         } finally {
             $env:TRACKX_SIGN_RELEASE = $previousSigning
             $env:DEBUG = $previousDebug
+            $env:TRACKX_ANDROID_APPLICATION_ID = $previousApplicationId
         }
         $finished = [DateTime]::UtcNow.ToString('o')
 
@@ -323,7 +336,10 @@ try {
             default { 'arm64-v8a' }
         }
         if (($info.architectures -join ',') -ne ($expectedAbis -join ',')) { throw 'APK Flutter ABIs differ from the selected configuration.' }
-        if ($Configuration -eq 'emulator' -and !$info.emulatorNetworkConfig) { throw 'Emulator network config is missing.' }
+        if ($FirebaseEnvironment -eq 'emulator' -and !$info.emulatorNetworkConfig) { throw 'Emulator network config is missing.' }
+        if ($Configuration -eq 'emulator-usb' -and $info.applicationId -cne 'com.srishanth.trackx.usbtest') {
+            throw 'USB testing APK must use the isolated application ID.'
+        }
         if (!$debug -and ($info.emulatorNetworkConfig -or $info.emulatorMarkersInAot)) {
             throw 'Release APK contains TrackX emulator markers or debug network configuration.'
         }

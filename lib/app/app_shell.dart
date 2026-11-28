@@ -27,6 +27,9 @@ class AppShell extends StatefulWidget {
     required this.dependencies,
     this.signOut,
     this.readProfile,
+    this.saveProfile,
+    this.email,
+    this.resetPassword,
     this.ledger,
     this.initialPending,
     this.appearance = ThemeMode.light,
@@ -36,6 +39,9 @@ class AppShell extends StatefulWidget {
   final AppDependencies dependencies;
   final Future<void> Function()? signOut;
   final Future<ProfileDraft> Function()? readProfile;
+  final Future<void> Function(ProfileDraft, ProfileDraft)? saveProfile;
+  final String? email;
+  final Future<void> Function()? resetPassword;
   final LedgerRepository? ledger;
   final LedgerIntent? initialPending;
   final ThemeMode appearance;
@@ -134,10 +140,23 @@ class _AppShellState extends State<AppShell> {
               blockedByOtherOperation: _unconfirmedHome,
               onUnconfirmed: (pending) =>
                   setState(() => _unconfirmedLog = pending),
+              preview: widget.dependencies.hasSampleData,
+              onRecordTransaction: widget.ledger == null
+                  ? null
+                  : () => _select(_Destination.home),
             ),
             SettingsPage(
               active: _selected == _Destination.settings,
               readProfile: widget.readProfile,
+              saveProfile: widget.saveProfile == null
+                  ? null
+                  : (previous, draft) async {
+                      await widget.saveProfile!(previous, draft);
+                      if (mounted) setState(() => _homeRevision++);
+                    },
+              email: widget.email,
+              resetPassword: widget.resetPassword,
+              environment: widget.dependencies.environment,
               clearCache: _invalidate,
               signOut: widget.signOut,
               hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,

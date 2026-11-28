@@ -115,10 +115,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         TrackXSpace.xl,
       ),
       children: [
-        const FinanceHeading(
+        FinanceHeading(
           'Analytics',
           screen: true,
-          description: 'Cash flow by reporting period',
+          description: widget.preview
+              ? 'Visual preview · sample layout'
+              : 'Cash flow by reporting period',
         ),
         const SizedBox(height: TrackXSpace.l),
         Wrap(
@@ -270,6 +272,8 @@ class _CashFlowContent extends StatelessWidget {
           ),
         ),
         const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading('Cash flow'),
+        const SizedBox(height: TrackXSpace.s),
         if (!hasActivity)
           FinanceState(
             icon: Icons.bar_chart,
@@ -279,7 +283,7 @@ class _CashFlowContent extends StatelessWidget {
                 ? null
                 : TextButton(
                     onPressed: onRecordTransaction,
-                    child: const Text('Go to Home'),
+                    child: const Text('Go to Home to record'),
                   ),
           )
         else
@@ -287,8 +291,6 @@ class _CashFlowContent extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const FinanceHeading('Cash flow'),
-                const SizedBox(height: TrackXSpace.s),
                 Wrap(
                   spacing: TrackXSpace.l,
                   children: [
@@ -324,31 +326,31 @@ class _CashFlowContent extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: TrackXSpace.s),
-          FinancePanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const FinanceHeading('Spending by wallet'),
-                const SizedBox(height: TrackXSpace.s),
-                Text(
-                  'Cash  ${formatRupees(report.cashDebitPaise)}',
-                  style: figures,
-                ),
-                Text(
-                  'Digital  ${formatRupees(report.digitalDebitPaise)}',
-                  style: figures,
-                ),
-                if (report.cashDebitPaise != report.digitalDebitPaise)
-                  Text(
-                    report.cashDebitPaise > report.digitalDebitPaise
-                        ? 'More spending came from Cash this period.'
-                        : 'More spending came from Digital this period.',
-                  ),
-              ],
-            ),
-          ),
         ],
+        const SizedBox(height: TrackXSpace.s),
+        FinancePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const FinanceHeading('Spending by wallet'),
+              const SizedBox(height: TrackXSpace.s),
+              Text(
+                'Cash  ${formatRupees(report.cashDebitPaise)}',
+                style: figures,
+              ),
+              Text(
+                'Digital  ${formatRupees(report.digitalDebitPaise)}',
+                style: figures,
+              ),
+              if (report.cashDebitPaise != report.digitalDebitPaise)
+                Text(
+                  report.cashDebitPaise > report.digitalDebitPaise
+                      ? 'More spending came from Cash this period.'
+                      : 'More spending came from Digital this period.',
+                ),
+            ],
+          ),
+        ),
         if (balance case final wallet?) ...[
           const SizedBox(height: TrackXSpace.l),
           _WalletDistribution(balance: wallet),

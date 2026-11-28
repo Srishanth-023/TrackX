@@ -14,11 +14,13 @@ class AuthLanding extends StatefulWidget {
     required this.signIn,
     required this.register,
     required this.resetPassword,
+    this.connectionHelp,
   });
 
   final Future<void> Function(String, String) signIn;
   final Future<void> Function(String, String, ProfileDraft) register;
   final Future<void> Function(String) resetPassword;
+  final String? connectionHelp;
 
   @override
   State<AuthLanding> createState() => _AuthLandingState();
@@ -112,6 +114,10 @@ class _AuthLandingState extends State<AuthLanding> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.connectionHelp case final help?) ...[
+                Text(help),
+                const SizedBox(height: 16),
+              ],
               if (_mode == _AuthMode.register) ...[
                 ProfileFields(
                   username: _username,

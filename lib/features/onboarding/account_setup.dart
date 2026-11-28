@@ -25,5 +25,10 @@ abstract interface class AccountSetupRepository {
   Future<bool> isInitialized(String uid);
   Future<void> initialize(String uid, ProfileDraft draft);
   Future<ProfileDraft> readProfile(String uid);
+  Future<void> updateProfile(
+    String uid,
+    ProfileDraft previous,
+    ProfileDraft draft,
+  );
   HomeViewModel homeFor(String uid);
 }

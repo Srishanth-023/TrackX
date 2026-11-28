@@ -164,6 +164,8 @@ The owner approved a temporary TrackX wordmark until the original logo is availa
 
 On 28 November 2026 the owner approved device-local recovery of an unconfirmed operation and retained existing Android app backup behavior. The recovery record itself is excluded from backup. These decisions extend D05 and preserve the D07 device-only clearing and cloud-ledger semantics.
 
+The owner approved profile edits for username and nickname in Prompt 3. Only the signed-in owner can change these two fields with a server audit timestamp. Email, UID, currency, and other account fields retain their existing protections. The owner retained the Home-only balance visibility control and existing date and time formatting. Haptics and additional formatting preferences are outside this change.
+
 ## 8. Verification and references
 
 See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, and [STANDARDS.md](STANDARDS.md) for implementation gates. [README.md](../README.md) lists the available foundation checks.

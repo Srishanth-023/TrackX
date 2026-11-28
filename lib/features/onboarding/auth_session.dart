@@ -1,7 +1,8 @@
 class AuthSession {
-  const AuthSession(this.uid);
+  const AuthSession(this.uid, {this.email});
 
   final String? uid;
+  final String? email;
 }
 
 abstract interface class AuthSessionRepository {

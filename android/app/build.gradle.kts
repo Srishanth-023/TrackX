@@ -18,8 +18,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID")
+        val selectedId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID")
             .orElse("com.srishanth.trackx").get()
+        applicationId = selectedId
+        manifestPlaceholders["trackxAppLabel"] =
+            if (selectedId == "com.srishanth.trackx.usbtest") "TrackX USB Test" else "TrackX"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

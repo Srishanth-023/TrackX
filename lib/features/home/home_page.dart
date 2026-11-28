@@ -383,7 +383,7 @@ class _HomePageState extends State<HomePage> {
                           return const FinanceState(
                             icon: Icons.receipt_long_outlined,
                             title: 'No recent transactions',
-                            detail: 'Credits and debits will appear here once recorded.',
+                            detail: 'Use Credit to record your first transaction. Saved activity will appear here.',
                           );
                         }
                         return FinancePanel(
@@ -428,6 +428,11 @@ class _HomePageState extends State<HomePage> {
                       Text(
                         'Check the pending edit in Logs.',
                         style: theme.textTheme.bodySmall,
+                      )
+                    else if (canWrite && balance.totalPaise == 0)
+                      Text(
+                        'Add funds with Credit before recording a debit.',
+                        style: theme.textTheme.bodySmall,
                       ),
                     Row(
                       children: [
@@ -444,7 +449,7 @@ class _HomePageState extends State<HomePage> {
                         Expanded(
                           child: _QuickAction(
                             kind: EntryKind.debit,
-                            onPressed: canWrite
+                            onPressed: canWrite && balance.totalPaise > 0
                                 ? () => _open(EntryKind.debit, balance: balance)
                                 : null,
                           ),

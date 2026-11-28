@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../app/app_environment.dart';
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 import '../onboarding/account_setup.dart';
+import '../onboarding/auth_landing.dart';
+import '../onboarding/auth_session.dart';
 import '../onboarding/session_gate.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -10,7 +14,11 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.active,
     this.readProfile,
-    required this.clearCache,
+    this.saveProfile,
+    this.email,
+    this.resetPassword,
+    this.environment,
+    this.clearCache,
     this.signOut,
     required this.hasUnconfirmedOperation,
     this.appearance = ThemeMode.light,
@@ -20,7 +28,11 @@ class SettingsPage extends StatefulWidget {
 
   final bool active;
   final Future<ProfileDraft> Function()? readProfile;
-  final VoidCallback clearCache;
+  final Future<void> Function(ProfileDraft, ProfileDraft)? saveProfile;
+  final String? email;
+  final Future<void> Function()? resetPassword;
+  final AppEnvironment? environment;
+  final VoidCallback? clearCache;
   final Future<void> Function()? signOut;
   final bool hasUnconfirmedOperation;
   final ThemeMode appearance;
@@ -35,6 +47,27 @@ class _SettingsPageState extends State<SettingsPage> {
   final _scroll = ScrollController();
   Future<ProfileDraft>? _profile;
   bool _clearing = false;
+  bool _sendingReset = false;
+  late final Future<({String? version, String? build})> _buildInfo =
+      _readBuildInfo();
+
+  Future<({String? version, String? build})> _readBuildInfo() async {
+    try {
+      final info = await const MethodChannel('trackx/package')
+          .invokeMapMethod<String, String>('version');
+      if (info != null) return (version: info['version'], build: info['build']);
+    } on PlatformException {
+      // Flutter builds also supply their version information at compile time.
+    } on MissingPluginException {
+      // The Android channel is unavailable to host-side widget tests.
+    }
+    const version = String.fromEnvironment('FLUTTER_BUILD_NAME');
+    const build = String.fromEnvironment('FLUTTER_BUILD_NUMBER');
+    return (
+      version: version.isEmpty ? null : version,
+      build: build.isEmpty ? null : build,
+    );
+  }
 
   @override
   void initState() {
@@ -61,8 +94,14 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
-  void _clearCache() {
-    widget.clearCache();
+  Future<void> _clearCache() async {
+    final approved = await _confirm(
+      title: 'Clear Cache?',
+      detail: 'TrackX will refresh temporary in-app views. You will stay signed in and your ledger will be preserved.',
+      action: 'Clear temporary data',
+    );
+    if (approved != true || !mounted) return;
+    widget.clearCache?.call();
     final profile = widget.readProfile?.call();
     setState(() {
       _profile = profile;
@@ -72,34 +111,75 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<bool?> _confirm({
+    required String title,
+    required String detail,
+    required String action,
+  }) => showFinanceSheet<bool>(
+    context: context,
+    builder: (context) => FinanceSheet(
+      title: title,
+      body: Text(detail),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _resetPassword() async {
+    final reset = widget.resetPassword;
+    if (_sendingReset || reset == null) return;
+    setState(() => _sendingReset = true);
+    try {
+      final approved = await _confirm(
+        title: 'Send a password reset email?',
+        detail: widget.email ?? 'Use the email for this TrackX account.',
+        action: 'Send email',
+      );
+      if (approved != true || !mounted) return;
+      await reset();
+      if (!mounted) return;
+      final message = widget.environment == AppEnvironment.emulator
+          ? 'Password reset requested. Look for the link in the Auth emulator output.'
+          : 'If an account exists, look for a password reset email.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Couldn’t request a reset. Check your connection and try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingReset = false);
+    }
+  }
+
   Future<void> _clearData() async {
     final signOut = widget.signOut;
     if (_clearing || widget.hasUnconfirmedOperation || signOut == null) return;
     setState(() => _clearing = true);
     try {
-      final approved = await showFinanceSheet<bool>(
-        context: context,
-        builder: (context) => FinanceSheet(
-          title: 'Clear data on this device?',
-          body: const Text(
-            'TrackX will clear temporary app data and sign out. Your cloud account and transactions will be available the next time you sign in.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Clear and sign out'),
-            ),
-          ],
-        ),
+      final approved = await _confirm(
+        title: 'Clear data on this device?',
+        detail: 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.',
+        action: 'Clear and sign out',
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
         return;
       }
-      widget.clearCache();
+      widget.clearCache?.call();
       await signOut();
     } on Exception {
       if (mounted) {
@@ -114,12 +194,29 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _editProfile(ProfileDraft profile) async {
+    final save = widget.saveProfile;
+    if (save == null) return;
+    final saved = await showFinanceSheet<ProfileDraft>(
+      context: context,
+      protectInput: true,
+      builder: (context) => _ProfileEditor(
+        profile: profile,
+        save: (draft) => save(profile, draft),
+      ),
+    );
+    if (!mounted) return;
+    if (saved != null) {
+      setState(() => _profile = Future.value(saved));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Profile saved.')));
+    } else {
+      setState(() => _profile = widget.readProfile?.call());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    const version = String.fromEnvironment(
-      'FLUTTER_BUILD_NAME',
-      defaultValue: '0.1.0',
-    );
     final canSignOut =
         !_clearing && !widget.hasUnconfirmedOperation && widget.signOut != null;
     return ListView(
@@ -138,11 +235,15 @@ class _SettingsPageState extends State<SettingsPage> {
           title: 'Profile and account',
           children: [
             if (widget.readProfile == null)
-              const ListTile(
-                leading: Icon(Icons.person_outline),
-                title: Text('Guest preview'),
-                subtitle: Text(
-                  'Profile and cloud account controls appear after sign-in.',
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text(
+                  widget.environment == AppEnvironment.preview
+                      ? 'Guest preview'
+                      : 'Account unavailable',
+                ),
+                subtitle: const Text(
+                  'Account controls are available after sign-in and profile loading.',
                 ),
               )
             else
@@ -179,13 +280,32 @@ class _SettingsPageState extends State<SettingsPage> {
                         subtitle: Text(profile.username),
                       ),
                       ListTile(
-                        leading: const Icon(Icons.person_outline),
+                        leading: CircleAvatar(
+                          child: Text(
+                            profile.nickname.characters.firstOrNull
+                                    ?.toUpperCase() ??
+                                '?',
+                          ),
+                        ),
                         title: const Text('Nickname'),
                         subtitle: Text(profile.nickname),
                       ),
+                      if (widget.saveProfile != null)
+                        ListTile(
+                          leading: const Icon(Icons.edit_outlined),
+                          title: const Text('Edit profile'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editProfile(profile),
+                        ),
                     ],
                   );
                 },
+              ),
+            if (widget.email case final email?)
+              ListTile(
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email'),
+                subtitle: Text(email),
               ),
           ],
         ),
@@ -241,42 +361,57 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        _SettingsSection(
-          title: 'Data and storage',
-          children: [
-            ListTile(
-              leading: const Icon(Icons.cached),
-              title: const Text('Clear Cache'),
-              subtitle: const Text('Refresh temporary app data'),
-              enabled: !_clearing,
-              onTap: _clearCache,
-            ),
-            if (widget.signOut != null)
-              ListTile(
-                leading: const Icon(Icons.phonelink_erase),
-                title: const Text('Clear Data'),
-                subtitle: const Text('Clear this device and sign out'),
-                enabled: canSignOut,
-                onTap: canSignOut ? _clearData : null,
-              ),
-            if (widget.hasUnconfirmedOperation)
-              const Padding(
-                padding: EdgeInsets.all(TrackXSpace.l),
-                child: Text(
-                  'Confirm the pending transaction before signing out.',
+        if (widget.clearCache != null || widget.signOut != null)
+          _SettingsSection(
+            title: 'Data and storage',
+            children: [
+              if (widget.clearCache != null)
+                ListTile(
+                  leading: const Icon(Icons.cached),
+                  title: const Text('Clear Cache'),
+                  subtitle: const Text('Refresh temporary app data'),
+                  enabled: !_clearing,
+                  onTap: _clearCache,
                 ),
-              ),
-          ],
-        ),
+              if (widget.signOut != null)
+                ListTile(
+                  leading: const Icon(Icons.phonelink_erase),
+                  title: const Text('Clear Local Data'),
+                  subtitle: const Text('Clear this device and sign out'),
+                  enabled: canSignOut,
+                  onTap: canSignOut ? _clearData : null,
+                ),
+              if (widget.hasUnconfirmedOperation)
+                const Padding(
+                  padding: EdgeInsets.all(TrackXSpace.l),
+                  child: Text(
+                    'Confirm the pending transaction before signing out.',
+                  ),
+                ),
+            ],
+          ),
         _SettingsSection(
           title: 'Security and privacy',
           children: [
             const ListTile(
               leading: Icon(Icons.shield_outlined),
-              title: Text('Account access'),
+              title: Text('Account and ledger'),
               subtitle: Text(
-                'Sign in with your email. To recover access, use Forgot password on the sign-in screen.',
+                'Your email signs you in. Saved transactions are associated with your account. Hide balances on Home when sharing that screen.',
               ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.lock_reset),
+              title: const Text('Reset password'),
+              subtitle: widget.resetPassword == null
+                  ? const Text(
+                      'Available after signing in with an email address.',
+                    )
+                  : null,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: widget.resetPassword == null || _sendingReset
+                  ? null
+                  : _resetPassword,
             ),
             if (widget.signOut != null)
               Padding(
@@ -290,19 +425,138 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
-        const _SettingsSection(
+        _SettingsSection(
           title: 'About TrackX',
           children: [
+            FutureBuilder(
+              future: _buildInfo,
+              builder: (context, snapshot) {
+                final info = snapshot.data;
+                final version = info?.version;
+                final build = info?.build;
+                return ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('TrackX'),
+                  subtitle: Text(
+                    version == null || build == null
+                        ? 'Installed version unavailable'
+                        : 'Version $version · Build $build',
+                  ),
+                );
+              },
+            ),
+            if (widget.environment case final environment?)
+              ListTile(
+                leading: const Icon(Icons.cloud_outlined),
+                title: const Text('Backend'),
+                subtitle: Text(switch (environment) {
+                  AppEnvironment.preview => 'Visual preview · sample data',
+                  AppEnvironment.emulator =>
+                    const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+                        ? 'Local Firebase · USB'
+                        : 'Local Firebase · Android emulator',
+                  AppEnvironment.staging => 'Firebase staging',
+                  AppEnvironment.production => 'Firebase production',
+                }),
+              ),
             ListTile(
-              leading: Icon(Icons.info_outline),
-              title: Text('App version'),
-              subtitle: Text(version),
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('Open-source licenses'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showLicensePage(
+                context: context,
+                applicationName: 'TrackX',
+                applicationIcon: const Text('TrackX'),
+              ),
             ),
           ],
         ),
       ],
     );
   }
+}
+
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.profile, required this.save});
+
+  final ProfileDraft profile;
+  final Future<void> Function(ProfileDraft) save;
+
+  @override
+  State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+
+class _ProfileEditorState extends State<_ProfileEditor> {
+  final _form = GlobalKey<FormState>();
+  late final _username = TextEditingController(text: widget.profile.username);
+  late final _nickname = TextEditingController(text: widget.profile.nickname);
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _nickname.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || _form.currentState?.validate() != true) return;
+    final draft = ProfileDraft(_username.text, _nickname.text);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.save(draft);
+      if (mounted) Navigator.of(context).pop(draft);
+    } on OnboardingFailure catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on Exception {
+      if (mounted) {
+        setState(() {
+          _error = 'Couldn’t save your profile. Check your connection and try again.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: FinanceSheet(
+      title: 'Edit profile',
+      body: Form(
+        key: _form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ProfileFields(
+              username: _username,
+              nickname: _nickname,
+              enabled: !_saving,
+            ),
+            if (_error case final error?) ...[
+              const SizedBox(height: TrackXSpace.s),
+              Semantics(liveRegion: true, child: Text(error)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: Text(_saving ? 'Saving…' : 'Save profile'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _SettingsSection extends StatelessWidget {
@@ -321,7 +575,19 @@ class _SettingsSection extends StatelessWidget {
         const SizedBox(height: TrackXSpace.s),
         FinancePanel(
           padding: EdgeInsets.zero,
-          child: Column(children: children),
+          child: Column(
+            children: [
+              for (final (index, row) in children.indexed) ...[
+                if (index > 0)
+                  const Divider(
+                    height: 1,
+                    indent: TrackXSpace.l,
+                    endIndent: TrackXSpace.l,
+                  ),
+                row,
+              ],
+            ],
+          ),
         ),
       ],
     ),

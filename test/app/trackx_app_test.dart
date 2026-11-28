@@ -4,13 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/trackx_app.dart';
-import 'package:trackx/main.dart' as app;
+import 'package:trackx/data/fake_repositories.dart';
+import 'package:trackx/features/home/home_view_model.dart';
 
 void main() {
-  testWidgets('default launch reaches Home with clearly identified samples', (
+  testWidgets('explicit preview reaches Home with clearly identified samples', (
     tester,
   ) async {
-    app.main();
+    await tester.pumpWidget(
+      TrackXApp(
+        initialize: () async =>
+            AppDependencies.forEnvironment(AppEnvironment.preview),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Sample balances'), findsOneWidget);
@@ -46,7 +52,13 @@ void main() {
           if (++attempts == 1) {
             throw StateError('Internal configuration error');
           }
-          return AppDependencies.forEnvironment(AppEnvironment.emulator);
+          return AppDependencies(
+            home: HomeViewModel(
+              wallet: const FakeWalletRepository(null),
+              profile: const FakeProfileRepository(null),
+            ),
+            hasSampleData: false,
+          );
         },
       ),
     );

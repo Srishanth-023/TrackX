@@ -15,6 +15,8 @@ class LogsPage extends StatefulWidget {
     required this.onUnconfirmed,
     required this.cacheRevision,
     this.initialPending,
+    this.onRecordTransaction,
+    this.preview = false,
     this.blockedByOtherOperation = false,
   });
 
@@ -24,6 +26,8 @@ class LogsPage extends StatefulWidget {
   final ValueChanged<bool> onUnconfirmed;
   final int cacheRevision;
   final LedgerIntent? initialPending;
+  final VoidCallback? onRecordTransaction;
+  final bool preview;
   final bool blockedByOtherOperation;
 
   @override
@@ -241,7 +245,9 @@ class _LogsPageState extends State<LogsPage> {
                   FinanceHeading(
                     'Logs',
                     screen: true,
-                    description: 'Transaction activity',
+                    description: widget.preview
+                        ? 'Visual preview · sample layout'
+                        : 'Transaction activity',
                     action: IconButton(
                       tooltip: 'Refresh transactions',
                       onPressed: () => _load(refresh: true),
@@ -265,6 +271,15 @@ class _LogsPageState extends State<LogsPage> {
                     ),
                   ),
                   const SizedBox(height: TrackXSpace.s),
+                  if (_entries.isNotEmpty && (_loading || _error != null))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: TrackXSpace.s),
+                      child: Text(
+                        _error == null
+                            ? 'Refreshing previously loaded transactions.'
+                            : 'Showing previously loaded transactions. Refresh to check for updates.',
+                      ),
+                    ),
                   Wrap(
                     spacing: TrackXSpace.s,
                     runSpacing: TrackXSpace.xs,
@@ -409,6 +424,15 @@ class _LogsPageState extends State<LogsPage> {
                           : _next != null
                           ? 'Search and wallet/type filters apply to loaded transactions. Load more to continue.'
                           : 'Try changing the search or filters.',
+                      action:
+                          query.isEmpty &&
+                              !hasFilters &&
+                              widget.onRecordTransaction != null
+                          ? TextButton(
+                              onPressed: widget.onRecordTransaction,
+                              child: const Text('Go to Home to record'),
+                            )
+                          : null,
                     ),
                   if (!_loading && _error == null && _next != null)
                     TextButton(

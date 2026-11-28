@@ -40,6 +40,13 @@ class _AccountRepository implements AccountSetupRepository {
       ProfileDraft('user', 'Sam');
 
   @override
+  Future<void> updateProfile(
+    String uid,
+    ProfileDraft previous,
+    ProfileDraft draft,
+  ) async => throw UnimplementedError();
+
+  @override
   HomeViewModel homeFor(String uid) => const HomeViewModel(
     wallet: FakeWalletRepository(null),
     profile: FakeProfileRepository(null),

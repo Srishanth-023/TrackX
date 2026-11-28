@@ -10,9 +10,10 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
   @override
   Stream<AuthSession> watch() => _auth
       .authStateChanges()
-      .map((user) => user?.uid)
-      .distinct()
-      .map(AuthSession.new);
+      .map((user) => AuthSession(user?.uid, email: user?.email))
+      .distinct(
+        (left, right) => left.uid == right.uid && left.email == right.email,
+      );
 
   @override
   Future<String> createAccount(String email, String password) async {

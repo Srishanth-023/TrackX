@@ -33,17 +33,21 @@ void main() {
       expect(find.text('owner'), findsOneWidget);
       await tester.tap(find.text('Clear Cache'));
       await tester.pumpAndSettle();
+      expect(cacheClears, 0);
+      await tester.tap(find.text('Clear temporary data'));
+      await tester.pumpAndSettle();
       expect(cacheClears, 1);
       expect(signOuts, 0);
 
-      await tester.tap(find.text('Clear Data'));
+      await tester.ensureVisible(find.text('Clear Local Data'));
+      await tester.tap(find.text('Clear Local Data'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(cacheClears, 1);
       expect(signOuts, 0);
 
-      await tester.tap(find.text('Clear Data'));
+      await tester.tap(find.text('Clear Local Data'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Clear and sign out'));
       await tester.pumpAndSettle();

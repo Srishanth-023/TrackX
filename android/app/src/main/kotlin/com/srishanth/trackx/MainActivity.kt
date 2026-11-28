@@ -1,5 +1,6 @@
 package com.srishanth.trackx
 
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -9,6 +10,17 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "trackx/package").setMethodCallHandler { call, result ->
+            if (call.method == "version") {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(packageName, 0)
+                @Suppress("DEPRECATION")
+                val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                result.success(mapOf("version" to info.versionName, "build" to build.toString()))
+            } else {
+                result.notImplemented()
+            }
+        }
         val appearance = getSharedPreferences("trackx_appearance", MODE_PRIVATE)
         MethodChannel(messenger, "trackx/appearance").setMethodCallHandler { call, result ->
             when (call.method) {

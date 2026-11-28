@@ -80,9 +80,12 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
 
   @override
   Future<ProfileDraft> readProfile(String uid) async {
-    final profile = (await _profile(
-      uid,
-    ).get(const GetOptions(source: Source.server))).data();
+    return _decodeProfile(
+      (await _profile(uid).get(const GetOptions(source: Source.server))).data(),
+    );
+  }
+
+  ProfileDraft _decodeProfile(Map<String, dynamic>? profile) {
     final username = profile?['username'];
     final nickname = profile?['nickname'];
     if (username is! String || nickname is! String) {
@@ -91,6 +94,37 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
       );
     }
     return ProfileDraft(username, nickname);
+  }
+
+  @override
+  Future<void> updateProfile(
+    String uid,
+    ProfileDraft previous,
+    ProfileDraft draft,
+  ) async {
+    if (ProfileDraft.validateName(draft.username) != null ||
+        ProfileDraft.validateName(draft.nickname) != null) {
+      throw const OnboardingFailure('Check the username and nickname.');
+    }
+    await _firestore.runTransaction((transaction) async {
+      final reference = _profile(uid);
+      final profile = _decodeProfile((await transaction.get(reference)).data());
+      if (profile.username == draft.username &&
+          profile.nickname == draft.nickname) {
+        return;
+      }
+      if (profile.username != previous.username ||
+          profile.nickname != previous.nickname) {
+        throw const OnboardingFailure(
+          'Your profile changed. Refresh Settings before trying again.',
+        );
+      }
+      transaction.update(reference, {
+        'username': draft.username,
+        'nickname': draft.nickname,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
   }
 
   @override

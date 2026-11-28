@@ -46,7 +46,7 @@ class FirebaseBuildOptions {
         !RegExp(r'^[0-9]+$').hasMatch(senderId) ||
         !RegExp('^1:$senderId:android:[0-9a-f]+\$').hasMatch(appId) ||
         apiKey.trim().isEmpty) {
-      throw const FormatException(
+      throw const BuildConfigurationFailure(
         'TrackX requires valid, separate Android Firebase configurations.',
       );
     }

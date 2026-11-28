@@ -12,11 +12,15 @@ class SessionGate extends StatefulWidget {
     required this.repository,
     required this.accounts,
     required this.home,
+    this.signInHelp,
+    this.onDeviceSettings,
   });
 
   final AuthSessionRepository repository;
   final AccountSetupRepository accounts;
-  final Widget Function(String uid, HomeViewModel home) home;
+  final Widget Function(AuthSession session, HomeViewModel home) home;
+  final String? signInHelp;
+  final VoidCallback? onDeviceSettings;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -64,6 +68,7 @@ class _SessionGateState extends State<SessionGate> {
       if (session == null || snapshot.connectionState == ConnectionState.done) {
         return _SessionScreen(
           message: 'TrackX couldn’t check your session.',
+          onDeviceSettings: widget.onDeviceSettings,
           onRetry: () {
             final session = widget.repository.watch();
             setState(() {
@@ -79,6 +84,7 @@ class _SessionGateState extends State<SessionGate> {
           signIn: widget.repository.signIn,
           register: _register,
           resetPassword: widget.repository.sendPasswordReset,
+          connectionHelp: widget.signInHelp,
         );
       }
       if (_creatingAccount) {
@@ -90,7 +96,8 @@ class _SessionGateState extends State<SessionGate> {
         uid: uid,
         accounts: widget.accounts,
         signOut: widget.repository.signOut,
-        home: widget.home,
+        home: (home) => widget.home(session, home),
+        onDeviceSettings: widget.onDeviceSettings,
         initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
       );
     },
@@ -105,13 +112,15 @@ class _AccountGate extends StatefulWidget {
     required this.signOut,
     required this.home,
     this.initialDraft,
+    this.onDeviceSettings,
   });
 
   final String uid;
   final AccountSetupRepository accounts;
   final Future<void> Function() signOut;
-  final Widget Function(String uid, HomeViewModel home) home;
+  final Widget Function(HomeViewModel home) home;
   final ProfileDraft? initialDraft;
+  final VoidCallback? onDeviceSettings;
 
   @override
   State<_AccountGate> createState() => _AccountGateState();
@@ -148,9 +157,10 @@ class _AccountGateState extends State<_AccountGate> {
             });
           },
           signOut: widget.signOut,
+          onDeviceSettings: widget.onDeviceSettings,
         );
       }
-      if (snapshot.data == true) return widget.home(widget.uid, _home);
+      if (snapshot.data == true) return widget.home(_home);
       return _ProfileSetup(
         initialDraft: widget.initialDraft,
         finish: _finish,
@@ -246,11 +256,17 @@ class _ProfileSetupState extends State<_ProfileSetup> {
 }
 
 class _SessionScreen extends StatelessWidget {
-  const _SessionScreen({required this.message, this.onRetry, this.signOut});
+  const _SessionScreen({
+    required this.message,
+    this.onRetry,
+    this.signOut,
+    this.onDeviceSettings,
+  });
 
   final String message;
   final VoidCallback? onRetry;
   final Future<void> Function()? signOut;
+  final VoidCallback? onDeviceSettings;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -274,6 +290,14 @@ class _SessionScreen extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: SignOutButton(signOut: signOut),
+            ),
+          if (onDeviceSettings != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: onDeviceSettings,
+                child: const Text('Device settings'),
+              ),
             ),
         ],
       ),

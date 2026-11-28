@@ -11,7 +11,8 @@ flutter pub get --enforce-lockfile
 | Configuration | APK | Firebase |
 | --- | --- | --- |
 | `preview` | Debug, standard Flutter ABIs | Fictional in-app data |
-| `emulator` | Debug, x86_64 | Local Auth and Firestore emulators |
+| `emulator` | Debug, x86_64 | Local Auth and Firestore via the AVD host alias |
+| `emulator-usb` | Debug, ARM64, separate `com.srishanth.trackx.usbtest` application ID | Local Auth and Firestore via ADB reverse |
 | `staging-unsigned` | Release, ARM64, unsigned | Staging mode with no client options |
 | `production-unsigned` | Release, ARM64, unsigned | Production mode with no client options |
 | `staging`, `production` | Release, ARM64, signed | Explicit client-options file and approved signing environment |

@@ -109,6 +109,13 @@ void main() {
       expect(target, count);
     }
 
+    Future<void> acknowledgeSave() async {
+      final feedback = find.text('Transaction saved.');
+      await waitFor(feedback);
+      ScaffoldMessenger.of(tester.element(feedback)).hideCurrentSnackBar();
+      await tester.pumpAndSettle();
+    }
+
     await fill('Username', 'owner');
     await fill('Nickname', 'Sam');
     await fill('Email', email);
@@ -128,6 +135,32 @@ void main() {
             .data();
     expect(data?['cashPaise'], 0);
     expect(data?['digitalPaise'], 0);
+    expect(
+      find.text('Add funds with Credit before recording a debit.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Debit'))
+          .onPressed,
+      isNull,
+    );
+    expect(find.byTooltip('Edit Cash balance'), findsOneWidget);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
+    await tester.pumpAndSettle();
+    for (final period in ['Overview', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
+      expect(find.widgetWithText(ChoiceChip, period), findsOneWidget);
+    }
+    await waitFor(find.text('Credits  ₹0.00'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.pumpAndSettle();
+    await waitFor(find.text('No ledger entries to show yet.'));
+    expect(find.text('Search loaded transactions'), findsOneWidget);
+    expect(find.text('Filters'), findsOneWidget);
+    await tester.ensureVisible(find.text('Go to Home to record'));
+    await tester.tap(find.text('Go to Home to record'));
+    await tester.pumpAndSettle();
+    await waitFor(find.text('Hi, Sam'));
 
     await auth.signOut();
     await tester.pumpAndSettle();
@@ -162,15 +195,24 @@ void main() {
     await fill('Amount', '125.50');
     await submit('Save');
     await waitFor(find.text('₹125.50'), count: findsNWidgets(2));
+    await acknowledgeSave();
 
     final ledger = FirebaseLedgerRepository(firestore, uid);
+    await submit('Debit');
+    await fill('Amount', '25.50');
+    await submit('Save');
+    await waitFor(find.text('₹100.00'), count: findsNWidgets(2));
+    await acknowledgeSave();
+    final savedDebit = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.kind == EntryKind.debit,
+    );
     final debit = LedgerIntent(
-      operationId: LedgerIntent.newOperationId(),
+      operationId: savedDebit.id,
       kind: EntryKind.debit,
       wallet: WalletKind.cash,
       amountPaise: 2550,
       note: '',
-      occurredAt: DateTime.now(),
+      occurredAt: savedDebit.occurredAt,
     );
     await ledger.commit(debit);
     await ledger.commit(debit);
@@ -183,28 +225,18 @@ void main() {
     expect(wallet?['cashPaise'], 10000);
     expect(wallet?['revision'], 2);
 
-    await Future.wait([
-      ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.adjustment,
-          wallet: WalletKind.cash,
-          amountPaise: 11500,
-          note: '',
-          occurredAt: DateTime.now(),
-        ),
-      ),
-      ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.credit,
-          wallet: WalletKind.cash,
-          amountPaise: 100,
-          note: '',
-          occurredAt: DateTime.now(),
-        ),
-      ),
-    ]);
+    final editCash = find.byTooltip('Edit Cash balance');
+    await tester.ensureVisible(editCash);
+    await tester.tap(editCash);
+    await tester.pumpAndSettle();
+    await fill('New balance', '115');
+    await submit('Save');
+    await waitFor(find.text('₹115.00'), count: findsNWidgets(2));
+    await acknowledgeSave();
+    await submit('Credit');
+    await fill('Amount', '1');
+    await submit('Save');
+    await waitFor(find.text('₹116.00'), count: findsNWidgets(2));
     final after =
         (await profile
                 .collection('wallets')
@@ -212,7 +244,7 @@ void main() {
                 .get(const GetOptions(source: Source.server)))
             .data();
     expect(after?['revision'], 4);
-    expect(after?['cashPaise'], anyOf(11500, 11600));
+    expect(after?['cashPaise'], 11600);
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
     await tester.pumpAndSettle();
@@ -257,13 +289,43 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
     await tester.pumpAndSettle();
     await waitFor(find.text('owner'));
+    expect(find.text(email), findsOneWidget);
+    Future<void> editProfile(String username, String nickname) async {
+      final edit = find.text('Edit profile');
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      await fill('Username', username);
+      await fill('Nickname', nickname);
+      await submit('Save profile');
+      await waitFor(find.text('Profile saved.'));
+    }
+
+    await editProfile('edited-owner', 'Asha');
+    expect((await repository.readProfile(uid)).nickname, 'Asha');
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+    await tester.pumpAndSettle();
+    await waitFor(find.text('Hi, Asha'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.pumpAndSettle();
+    await editProfile('owner', 'Sam');
+    final dark = find.widgetWithText(ChoiceChip, 'Dark');
+    await tester.ensureVisible(dark);
+    await tester.tap(dark);
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(dark)).brightness, Brightness.dark);
+    final light = find.widgetWithText(ChoiceChip, 'Light');
+    await tester.ensureVisible(light);
+    await tester.tap(light);
+    await tester.pumpAndSettle();
     final clearCache = find.text('Clear Cache');
     await tester.ensureVisible(clearCache);
     await tester.tap(clearCache);
     await tester.pumpAndSettle();
+    await submit('Clear temporary data');
     expect(auth.currentUser?.uid, uid);
 
-    final clearData = find.text('Clear Data');
+    final clearData = find.text('Clear Local Data');
     await tester.ensureVisible(clearData);
     await tester.tap(clearData);
     await tester.pumpAndSettle();
@@ -423,6 +485,7 @@ void main() {
     await tester.ensureVisible(find.text('Clear Cache'));
     await tester.tap(find.text('Clear Cache'));
     await tester.pumpAndSettle();
+    await submit('Clear temporary data');
     expect(await store.read(), isNotNull);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
     await tester.pumpAndSettle();

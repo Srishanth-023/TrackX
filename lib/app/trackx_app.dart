@@ -5,7 +5,9 @@ import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
+import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
+import 'app_environment.dart';
 import 'app_shell.dart';
 import 'finance_widgets.dart';
 import 'trackx_theme.dart';
@@ -24,13 +26,19 @@ class _TrackXAppState extends State<TrackXApp> {
   static const _appearanceChannel = MethodChannel('trackx/appearance');
   static final _lightTheme = trackxTheme(Brightness.light);
   static final _darkTheme = trackxTheme(Brightness.dark);
-  ThemeMode _appearance = ThemeMode.light;
+  final _appearance = ValueNotifier(ThemeMode.light);
   bool _appearanceChanged = false;
 
   @override
   void initState() {
     super.initState();
     _restoreAppearance();
+  }
+
+  @override
+  void dispose() {
+    _appearance.dispose();
+    super.dispose();
   }
 
   Future<void> _restoreAppearance() async {
@@ -40,7 +48,7 @@ class _TrackXAppState extends State<TrackXApp> {
           .where((mode) => mode.name == name)
           .firstOrNull;
       if (mounted && !_appearanceChanged && saved != null) {
-        setState(() => _appearance = saved);
+        setState(() => _appearance.value = saved);
       }
     } on PlatformException {
       // Light remains usable if the device cannot read its preference.
@@ -51,7 +59,7 @@ class _TrackXAppState extends State<TrackXApp> {
 
   Future<void> _setAppearance(ThemeMode mode) async {
     _appearanceChanged = true;
-    setState(() => _appearance = mode);
+    setState(() => _appearance.value = mode);
     try {
       await _appearanceChannel.invokeMethod<void>('write', mode.name);
     } on PlatformException {
@@ -69,6 +77,28 @@ class _TrackXAppState extends State<TrackXApp> {
 
   final _messenger = GlobalKey<ScaffoldMessengerState>();
 
+  void _openDeviceSettings(BuildContext context, AppEnvironment? environment) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(),
+          body: SafeArea(
+            child: ValueListenableBuilder(
+              valueListenable: _appearance,
+              builder: (context, mode, child) => SettingsPage(
+                active: true,
+                hasUnconfirmedOperation: false,
+                environment: environment,
+                appearance: mode,
+                onAppearance: _setAppearance,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -76,7 +106,7 @@ class _TrackXAppState extends State<TrackXApp> {
       debugShowCheckedModeBanner: false,
       theme: _lightTheme,
       darkTheme: _darkTheme,
-      themeMode: _appearance,
+      themeMode: _appearance.value,
       scaffoldMessengerKey: _messenger,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: trackxSystemBars(Theme.of(context)),
@@ -95,19 +125,38 @@ class _TrackXAppState extends State<TrackXApp> {
               return SessionGate(
                 repository: onboarding.sessions,
                 accounts: onboarding.accounts,
-                home: (uid, home) => _LedgerRecoveryGate(
-                  key: ValueKey(uid),
-                  ledger: dependencies.ledgerFor?.call(uid),
+                onDeviceSettings: () =>
+                    _openDeviceSettings(context, dependencies.environment),
+                signInHelp: dependencies.environment == AppEnvironment.emulator
+                    ? const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+                          ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
+                          : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.'
+                    : null,
+                home: (session, home) => _LedgerRecoveryGate(
+                  key: ValueKey(session.uid),
+                  ledger: dependencies.ledgerFor?.call(session.uid!),
+                  onDeviceSettings: () =>
+                      _openDeviceSettings(context, dependencies.environment),
                   builder: (ledger, pending) => AppShell(
                     dependencies: AppDependencies(
                       home: home,
                       hasSampleData: false,
+                      environment: dependencies.environment,
                     ),
                     signOut: onboarding.sessions.signOut,
-                    readProfile: () => onboarding.accounts.readProfile(uid),
+                    readProfile: () =>
+                        onboarding.accounts.readProfile(session.uid!),
+                    saveProfile: (previous, draft) => onboarding.accounts
+                        .updateProfile(session.uid!, previous, draft),
+                    email: session.email,
+                    resetPassword: session.email == null
+                        ? null
+                        : () => onboarding.sessions.sendPasswordReset(
+                            session.email!,
+                          ),
                     ledger: ledger,
                     initialPending: pending,
-                    appearance: _appearance,
+                    appearance: _appearance.value,
                     onAppearance: _setAppearance,
                   ),
                 ),
@@ -115,10 +164,12 @@ class _TrackXAppState extends State<TrackXApp> {
             }
             return AppShell(
               dependencies: dependencies,
-              appearance: _appearance,
+              appearance: _appearance.value,
               onAppearance: _setAppearance,
             );
           }
+          final error = snapshot.error;
+          final badBuild = error is BuildConfigurationFailure;
           return Scaffold(
             appBar: AppBar(title: const Text('TrackX')),
             body: SafeArea(
@@ -127,17 +178,27 @@ class _TrackXAppState extends State<TrackXApp> {
                 children: [
                   FinanceState(
                     icon: Icons.cloud_off_outlined,
-                    title: 'TrackX couldn’t start.',
-                    detail: 'Check the app configuration and try again.',
-                    action: FilledButton.tonal(
-                      onPressed: () {
-                        final retry = widget.initialize();
-                        setState(() {
-                          _dependencies = retry;
-                        });
-                      },
-                      child: const Text('Try again'),
-                    ),
+                    title: badBuild
+                        ? 'Build configuration unavailable'
+                        : 'TrackX couldn’t start.',
+                    detail: badBuild
+                        ? '${error.message} Install a correctly configured TrackX build.'
+                        : 'Check your connection and try again.',
+                    action: badBuild
+                        ? null
+                        : FilledButton.tonal(
+                            onPressed: () {
+                              final retry = widget.initialize();
+                              setState(() {
+                                _dependencies = retry;
+                              });
+                            },
+                            child: const Text('Try again'),
+                          ),
+                  ),
+                  TextButton(
+                    onPressed: () => _openDeviceSettings(context, null),
+                    child: const Text('Device settings'),
                   ),
                 ],
               ),
@@ -154,10 +215,12 @@ class _LedgerRecoveryGate extends StatefulWidget {
     super.key,
     required this.ledger,
     required this.builder,
+    required this.onDeviceSettings,
   });
 
   final LedgerRepository? ledger;
   final Widget Function(LedgerRepository?, LedgerIntent?) builder;
+  final VoidCallback onDeviceSettings;
 
   @override
   State<_LedgerRecoveryGate> createState() => _LedgerRecoveryGateState();
@@ -199,6 +262,10 @@ class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
                     });
                   },
                   child: const Text('Try again'),
+                ),
+                TextButton(
+                  onPressed: widget.onDeviceSettings,
+                  child: const Text('Device settings'),
                 ),
               ],
             ),

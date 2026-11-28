@@ -4,9 +4,9 @@ TrackX is a personal Android expense tracker for manually tracking money in INR.
 
 Project documentation is in [docs/](docs/). Read the [repository instructions](docs/AGENTS.md) before contributing.
 
-## Run the local preview
+## Run TrackX locally
 
-Install Flutter 3.47.8 with Dart 3.13.7, Android SDK platform 36, NDK `28.2.13676358`, and JDK 21. Use `flutter doctor -v` to check the Android toolchain. Start an Android virtual device or connect an Android device for the preview.
+Install Flutter 3.47.8 with Dart 3.13.7, Android SDK platform 36, NDK `28.2.13676358`, and JDK 21. Use `flutter doctor -v` to check the Android toolchain. For Android virtual device testing, start an AVD and the local Firebase emulators.
 
 On Windows, keep the pub cache on the same drive as the checkout to avoid Kotlin incremental compilation errors. For example, set `$env:PUB_CACHE = Join-Path (Get-Location) '.pub-cache'` from the repository root in PowerShell before fetching dependencies. If Kotlin still reports a stale incremental cache, run the build or Android integration test from a PowerShell session with these Gradle options:
 
@@ -16,10 +16,10 @@ $env:GRADLE_OPTS += ' -Dorg.gradle.project.kotlin.incremental=false -Dorg.gradle
 
 ```bash
 flutter pub get --enforce-lockfile
-flutter run
+flutter run --dart-define=TRACKX_ENV=emulator
 ```
 
-The preview opens Home with fictional Cash and Digital balances and navigation to Analytics, Logs, and Settings. Use the Firebase emulators to exercise onboarding and the ledger with test accounts. The generated Android launcher remains in use until the original logo is supplied. The local application ID is `com.srishanth.trackx`. Confirm the final ID before Firebase app registration.
+Debug mode defaults to the local Firebase emulator environment. To open a nonfunctional visual preview with clearly labeled fictional balances, run `flutter run --dart-define=TRACKX_ENV=preview`. For a phone, use the isolated USB APK or the USB run command in the [Android testing guide](docs/development/functional-android-testing.md).
 
 ## Run the checks
 
@@ -44,22 +44,7 @@ Start the Firebase Auth and Firestore emulators, then use an Android virtual dev
 
 ### Test a real ledger flow on an Android phone over USB
 
-Run `npm --prefix rules-tests run emulators` from the repository root in one PowerShell window. In a second window, connect and authorize your Android phone, then run from the repository root. Replace `YOUR_DEVICE_ID` with the ID shown by `flutter devices`.
-
-```powershell
-$device = 'YOUR_DEVICE_ID'
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-& $adb -s $device reverse tcp:9099 tcp:9099
-& $adb -s $device reverse tcp:8180 tcp:8180
-flutter run -d $device --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_EMULATOR_USB=true
-```
-
-Use a disposable account. Cash and Digital start at zero, and Credit and Debit write to the local emulators. Keep the emulators running while you test. Remove the two port mappings when finished.
-
-```powershell
-& $adb -s $device reverse --remove tcp:9099
-& $adb -s $device reverse --remove tcp:8180
-```
+Follow the [USB installation and backend steps](docs/development/functional-android-testing.md). The ARM64 **TrackX USB Test** APK uses a separate app ID and talks to the local Firebase emulators over ADB reverse. Register with a disposable email and test data.
 
 ### Archive a preview APK
 

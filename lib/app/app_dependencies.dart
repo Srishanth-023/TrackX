@@ -11,6 +11,7 @@ class AppDependencies {
     required this.hasSampleData,
     this.onboarding,
     this.ledgerFor,
+    this.environment,
   });
 
   factory AppDependencies.forEnvironment(
@@ -20,6 +21,11 @@ class AppDependencies {
     LedgerRepository Function(String uid)? ledgerFor,
   }) {
     final showSamples = environment == AppEnvironment.preview;
+    if (!showSamples && (onboarding == null || ledgerFor == null)) {
+      throw const BuildConfigurationFailure(
+        'This build is missing its account or ledger configuration.',
+      );
+    }
     return AppDependencies(
       home: HomeViewModel(
         wallet: FakeWalletRepository(
@@ -32,6 +38,7 @@ class AppDependencies {
       hasSampleData: showSamples,
       onboarding: onboarding,
       ledgerFor: ledgerFor,
+      environment: environment,
     );
   }
 
@@ -40,4 +47,5 @@ class AppDependencies {
   final ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
   onboarding;
   final LedgerRepository Function(String uid)? ledgerFor;
+  final AppEnvironment? environment;
 }

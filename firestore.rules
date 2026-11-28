@@ -134,6 +134,12 @@ service cloud.firestore {
       allow get: if isOwner(uid);
       allow create: if isOwner(uid) && newProfile(request.resource.data) &&
         !exists(walletPath(uid)) && openingWallet(getAfter(walletPath(uid)).data);
+      allow update: if isOwner(uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'nickname', 'updatedAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'nickname']) &&
+        validProfileName(request.resource.data.username) &&
+        validProfileName(request.resource.data.nickname) &&
+        request.resource.data.updatedAt == request.time;
 
       match /wallets/current {
         allow get: if isOwner(uid);

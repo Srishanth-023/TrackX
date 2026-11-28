@@ -14,7 +14,7 @@ void main() {
     );
     expect(
       () => AppEnvironment.fromBuild(value: 'production', isDebug: true),
-      throwsStateError,
+      throwsA(isA<BuildConfigurationFailure>()),
     );
   });
 
@@ -25,7 +25,7 @@ void main() {
     ]) {
       expect(
         () => AppEnvironment.fromBuild(value: environment.name, isDebug: false),
-        throwsStateError,
+        throwsA(isA<BuildConfigurationFailure>()),
       );
     }
   });
@@ -37,7 +37,7 @@ void main() {
     );
     expect(
       () => AppEnvironment.fromBuild(value: 'production', isDebug: false),
-      throwsStateError,
+      throwsA(isA<BuildConfigurationFailure>()),
     );
     expect(
       AppEnvironment.fromBuild(
@@ -71,22 +71,22 @@ void main() {
         () =>
             config('trackx-stage-fixture')
                 .options(otherProjectId: 'trackx-stage-fixture'),
-        throwsFormatException,
+        throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
         () => config('demo-trackx').options(otherProjectId: ''),
-        throwsFormatException,
+        throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
         () => config(
           'trackx-stage-fixture',
           appId: '1:456:android:abc',
         ).options(otherProjectId: ''),
-        throwsFormatException,
+        throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
         () => FirebaseBuildOptions.cloud(AppEnvironment.staging),
-        throwsFormatException,
+        throwsA(isA<BuildConfigurationFailure>()),
       );
     },
   );
