@@ -113,7 +113,7 @@ assets/                 # logo, licensed fonts
 
 View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
 
-Debug builds default to the functional `demo-trackx` emulator environment for email sign-in and account setup. The visual preview requires explicit `TRACKX_ENV=preview`; it labels samples and omits financial writes. A physical Android USB build selects device loopback and needs ADB reverse. New accounts create the profile and zero wallet together in a Firestore transaction. The Flutter splash animates a temporary wordmark while initialization runs and honors reduced motion. Staging and production use separate compile-time Firebase Android client options. Release startup validates those options and initializes Android Play Integrity. All preview financial data comes from in-memory fixtures.
+Debug builds default to the functional `demo-trackx` emulator environment for email sign-in and account setup. The visual preview requires explicit `TRACKX_ENV=preview`; it labels samples and omits financial writes. A physical Android USB build selects device loopback and needs ADB reverse. New accounts create the profile and zero wallet together in a Firestore transaction. The owner-supplied logo appears in the Android launcher and splash and in the shared Flutter wordmark. Flutter starts a one-second logo reveal after the first frame and the Android 12+ system splash handoff. Initialization and session restoration proceed concurrently. The reveal runs once per launch and skips itself when reduced motion is enabled. Staging and production use separate compile-time Firebase Android client options. Release startup validates those options and initializes Android Play Integrity. All preview financial data comes from in-memory fixtures.
 
 ## 5. Firestore model (proposed schema v1)
 
@@ -160,7 +160,7 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
 
-The owner approved a temporary TrackX wordmark until the original logo is available. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
+The owner supplied the TrackX logo in PNG and SVG. The source files are stored together under assets/branding/. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
 
 On 28 November 2026 the owner approved device-local recovery of an unconfirmed operation and retained existing Android app backup behavior. The recovery record itself is excluded from backup. These decisions extend D05 and preserve the D07 device-only clearing and cloud-ledger semantics.
 

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
+import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
 import '../features/settings/settings_page.dart';
@@ -13,9 +14,14 @@ import 'finance_widgets.dart';
 import 'trackx_theme.dart';
 
 class TrackXApp extends StatefulWidget {
-  const TrackXApp({super.key, required this.initialize});
+  const TrackXApp({
+    super.key,
+    required this.initialize,
+    this.waitForLaunchHandoff,
+  });
 
   final Future<AppDependencies> Function() initialize;
+  final Future<void> Function()? waitForLaunchHandoff;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
@@ -110,7 +116,10 @@ class _TrackXAppState extends State<TrackXApp> {
       scaffoldMessengerKey: _messenger,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: trackxSystemBars(Theme.of(context)),
-        child: child!,
+        child: TrackXLaunch(
+          waitForHandoff: widget.waitForLaunchHandoff,
+          child: child!,
+        ),
       ),
       home: FutureBuilder<AppDependencies>(
         future: _dependencies,

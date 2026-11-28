@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
 import 'account_setup.dart';
 import 'auth_session.dart';
 import 'auth_widgets.dart';
-import 'startup_progress.dart';
 
 enum _AuthMode { signIn, register, reset }
 

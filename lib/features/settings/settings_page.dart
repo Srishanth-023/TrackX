@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_environment.dart';
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../onboarding/account_setup.dart';
@@ -451,7 +452,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 final version = info?.version;
                 final build = info?.build;
                 return ListTile(
-                  leading: const Icon(Icons.info_outline),
+                  leading: const TrackXLogo(size: 32),
                   title: const Text('TrackX'),
                   subtitle: Text(
                     version == null || build == null
@@ -482,7 +483,7 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => showLicensePage(
                 context: context,
                 applicationName: 'TrackX',
-                applicationIcon: const Text('TrackX'),
+                applicationIcon: const TrackXLogo(size: 48),
               ),
             ),
           ],

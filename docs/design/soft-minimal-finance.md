@@ -13,7 +13,7 @@
 | --- | --- |
 | Shared components | `FinanceAmount`, `FinanceHeading`, `FinancePanel`, `FinanceState`, `FinanceSkeleton`, `FinanceIcon`, `TransactionRow` and `FinanceSheet` in `lib/app/finance_widgets.dart` |
 | Theme and navigation | `trackx_theme.dart`, `trackx_app.dart` and `app_shell.dart` centralize typography, themes, system bars, tab state and low-motion behavior |
-| Startup and authentication | `startup_progress.dart` and `auth_landing.dart` share the temporary wordmark and provide guided forms, keyboard submission and password visibility |
+| Startup and authentication | `startup_progress.dart` and `auth_landing.dart` share the branded TrackX wordmark and provide guided forms, keyboard submission and password visibility |
 | Home and transaction entry | `home_page.dart` and `ledger_dialog.dart` provide the balance card, adaptive wallets, recent transactions, persistent actions and keyboard-aware sheets |
 | Analytics | `analytics_page.dart` provides reporting controls, empty states, grouped bars, selected-value highlighting, text alternatives and current wallet distribution |
 | Logs | `logs_page.dart` provides grouped rows, search, wallet and type filters, bounded date queries, pagination and transaction detail sheets |
@@ -40,9 +40,13 @@ The remaining Settings and build options can be addressed in the dedicated promp
 
 Home, Analytics, Logs and Settings share one tonal header surface, semibold Inter titles and a consistent action style. The panels scroll with their pages so that large text and the keyboard leave space for transactions and settings. The tab transition uses a short opacity change and respects Android reduced motion. The existing safe area and system-bar styling remain in use.
 
-- Home uses the India reporting clock for its greeting and date. The avatar opens the account area in Settings. The existing balance visibility control sits in the header and still masks Home amounts.
+- Home uses the India reporting clock for its greeting and date. Branding, date, and the Settings avatar share the compact top row. The greeting uses the full width, and the visibility control sits beside Total available on the balance card.
 - Analytics groups the selected India-time date range with the reporting periods. The calendar jumps to an anchor date in the selected period. The arrows and refresh keep their existing behavior.
 - Logs groups search, filters and refresh. Active type, wallet and date filters are individually removable. Search still applies to loaded transactions.
 - Settings shows the nickname, profile initials, username and signed-in email using the existing profile result. The edit action uses the existing profile editor.
 
 The headers do not add Firebase listeners or profile reads. The [USB testing guide](../development/functional-android-testing.md) describes how to install the archived ARM64 test APK and connect it to local Firebase.
+
+## Branding assets
+
+The supplied PNG and SVG live in [assets/branding](../../assets/branding/). The transparent Flutter mark and Android icon exports use the central symbol from the SVG. The PNG and SVG originals remain intact. `TrackXWordmark` uses the mark with Inter lettering on authentication, startup and Home. The mark also appears in Settings and the Android launcher and splash. After the native splash, Flutter expands the mark, draws two arcs, and reveals the TrackX wordmark before fading into the ready screen. Reduced motion skips the reveal.

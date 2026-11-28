@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -26,7 +28,28 @@ void main() {
       ], await rootBundle.loadString('assets/fonts/${font.value}-OFL.txt'));
     }
   });
-  runApp(TrackXApp(initialize: _initialize));
+  runApp(
+    TrackXApp(
+      initialize: _initialize,
+      waitForLaunchHandoff: _waitForLaunchHandoff,
+    ),
+  );
+}
+
+Future<void> _waitForLaunchHandoff() async {
+  await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    await const MethodChannel('trackx/launch')
+        .invokeMethod<void>('awaitSplashExit')
+        .timeout(const Duration(milliseconds: 500));
+  } on TimeoutException {
+    // Android only reports an exit when it displayed a system splash.
+  } on PlatformException {
+    // Flutter can finish startup if the native handoff is unavailable.
+  } on MissingPluginException {
+    // Hosts without the Android channel can use the first rasterized frame.
+  }
 }
 
 Future<AppDependencies> _initialize() async {

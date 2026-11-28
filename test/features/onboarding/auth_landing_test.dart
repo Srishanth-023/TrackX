@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/app/trackx_brand.dart';
 import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/features/onboarding/auth_landing.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
@@ -29,6 +30,7 @@ void main() {
       ),
     );
     expect(find.text('TrackX'), findsOneWidget);
+    expect(find.byType(TrackXLogo), findsOneWidget);
     expect(find.text('Welcome back.'), findsOneWidget);
     expect(
       find.text('Sign in to take control of your finances.'),

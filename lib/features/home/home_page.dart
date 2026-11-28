@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
@@ -189,23 +190,12 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     TrackXHeader(
                       active: widget.active,
-                      eyebrow: 'TrackX',
+                      eyebrow: const TrackXWordmark(compact: true),
                       title: nickname == null
                           ? 'Your money'
                           : '$greeting, $nickname',
                       subtitle: reportingDateLabel(now),
                       actions: [
-                        if (balance != null)
-                          TrackXHeaderAction(
-                            icon: _showBalance
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                            tooltip: _showBalance
-                                ? 'Hide balances'
-                                : 'Show balances',
-                            onPressed: () =>
-                                setState(() => _showBalance = !_showBalance),
-                          ),
                         if (widget.onProfile != null)
                           TrackXAvatar(
                             name: nickname,
@@ -250,7 +240,12 @@ class _HomePageState extends State<HomePage> {
                         title: 'No wallet balances are available yet.',
                       )
                     else if (balance != null) ...[
-                      _HeroBalance(balance: balance, visible: _showBalance),
+                      _HeroBalance(
+                        balance: balance,
+                        visible: _showBalance,
+                        onVisibilityChanged: () =>
+                            setState(() => _showBalance = !_showBalance),
+                      ),
                       const SizedBox(height: TrackXSpace.l),
                       const FinanceHeading('Wallets'),
                       const SizedBox(height: TrackXSpace.s),
@@ -507,10 +502,15 @@ class _QuickAction extends StatelessWidget {
 }
 
 class _HeroBalance extends StatelessWidget {
-  const _HeroBalance({required this.balance, required this.visible});
+  const _HeroBalance({
+    required this.balance,
+    required this.visible,
+    required this.onVisibilityChanged,
+  });
 
   final WalletBalance balance;
   final bool visible;
+  final VoidCallback onVisibilityChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -532,13 +532,33 @@ class _HeroBalance extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Total available',
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: TrackXColors.heroMuted,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Total available',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: TrackXColors.heroMuted,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: visible ? 'Hide balances' : 'Show balances',
+                  onPressed: onVisibilityChanged,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(TrackXSpace.tap),
+                    foregroundColor: TrackXColors.onHero,
+                    backgroundColor: TrackXColors.onHero.withValues(alpha: .14),
+                  ),
+                  icon: Icon(
+                    visible
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: TrackXSpace.s),
             TweenAnimationBuilder<double>(
               key: ValueKey((total, visible)),
               tween: Tween(begin: animate ? .68 : 1, end: 1),

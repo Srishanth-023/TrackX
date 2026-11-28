@@ -1,19 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
-
-class TrackXWordmark extends StatelessWidget {
-  const TrackXWordmark({super.key});
-
-  @override
-  Widget build(BuildContext context) => Text(
-    'TrackX',
-    style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-      color: Theme.of(context).colorScheme.primary,
-      fontWeight: FontWeight.w800,
-    ),
-  );
-}
 
 class StartupProgress extends StatelessWidget {
   const StartupProgress({super.key, required this.message});

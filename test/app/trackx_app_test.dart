@@ -1,13 +1,77 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/trackx_app.dart';
+import 'package:trackx/app/trackx_brand.dart';
+import 'package:trackx/app/trackx_header.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 
 void main() {
+  testWidgets(
+    'launch reveal starts after the handoff with fast initialization',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        var initializations = 0;
+        final handoff = Completer<void>();
+        await tester.pumpWidget(
+          TrackXApp(
+            waitForLaunchHandoff: () => handoff.future,
+            initialize: () async {
+              initializations++;
+              return AppDependencies.forEnvironment(AppEnvironment.preview);
+            },
+          ),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.bySemanticsLabel('Launching TrackX'), findsOneWidget);
+        expect(find.text('Sample balances').hitTestable(), findsNothing);
+
+        handoff.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 550));
+        expect(find.bySemanticsLabel('Launching TrackX'), findsOneWidget);
+        expect(find.text('Sample balances').hitTestable(), findsNothing);
+        expect(initializations, 1);
+
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('Launching TrackX'), findsNothing);
+        expect(find.text('Sample balances').hitTestable(), findsOneWidget);
+        expect(initializations, 1);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets('reduced motion skips the launch reveal', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pumpWidget(
+        TrackXApp(
+          initialize: () async =>
+              AppDependencies.forEnvironment(AppEnvironment.preview),
+        ),
+      );
+      await tester.pump();
+      expect(find.bySemanticsLabel('Launching TrackX'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Sample balances').hitTestable(), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('tab headers expose the reporting and filter controls', (
     tester,
   ) async {
@@ -19,6 +83,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('TrackX'), findsOneWidget);
+    expect(find.byType(TrackXLogo), findsOneWidget);
     expect(find.textContaining(', Sam'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
@@ -198,7 +263,16 @@ void main() {
       await tester.pumpAndSettle();
       final amount = find.text('₹3,625.50');
       expect(amount, findsOneWidget);
-      await tester.tap(find.byTooltip('Hide balances'));
+      final hide = find.byTooltip('Hide balances');
+      expect(
+        find.descendant(of: find.byType(TrackXHeader), matching: hide),
+        findsNothing,
+      );
+      expect(
+        tester.getCenter(hide).dy,
+        closeTo(tester.getCenter(find.text('Total available')).dy, 1),
+      );
+      await tester.tap(hide);
       await tester.pumpAndSettle();
       expect(amount, findsNothing);
       expect(find.text('₹1,250.00'), findsNothing);

@@ -1,15 +1,38 @@
 package com.srishanth.trackx
 
 import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
+    private var splashExited = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+    private var launchHandoff: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                splash.remove()
+                splashExited = true
+                launchHandoff?.success(null)
+                launchHandoff = null
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "trackx/launch").setMethodCallHandler { call, result ->
+            when {
+                call.method != "awaitSplashExit" -> result.notImplemented()
+                splashExited -> result.success(null)
+                else -> launchHandoff = result
+            }
+        }
         MethodChannel(messenger, "trackx/package").setMethodCallHandler { call, result ->
             if (call.method == "version") {
                 @Suppress("DEPRECATION")

@@ -16,7 +16,7 @@ class TrackXHeader extends StatelessWidget {
 
   final String title;
   final String subtitle;
-  final String? eyebrow;
+  final Widget? eyebrow;
   final IconData? icon;
   final List<Widget> actions;
   final Widget? child;
@@ -30,31 +30,16 @@ class TrackXHeader extends StatelessWidget {
       colors.primary.withValues(alpha: .055),
       colors.surface,
     );
-    final heading = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (eyebrow case final label?) ...[
-          Text(
-            label,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: colors.primary,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: TrackXSpace.xs),
-        ],
-        Semantics(
-          header: true,
-          child: Text(title, style: theme.textTheme.headlineMedium),
-        ),
-        const SizedBox(height: TrackXSpace.xs),
-        Text(
-          subtitle,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-      ],
+    final heading = Semantics(
+      header: true,
+      child: Text(title, style: theme.textTheme.headlineMedium),
+    );
+    final supporting = Text(
+      subtitle,
+      textAlign: eyebrow == null ? TextAlign.start : TextAlign.end,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: colors.onSurfaceVariant,
+      ),
     );
     final trailing = Wrap(spacing: TrackXSpace.s, children: actions);
     final radius = BorderRadius.circular(20);
@@ -100,26 +85,60 @@ class TrackXHeader extends StatelessWidget {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (icon case final glyph?) ...[
-                              _HeaderGlyph(icon: glyph),
-                              const SizedBox(width: TrackXSpace.s),
+                        if (eyebrow case final brand?) ...[
+                          Row(
+                            children: [
+                              Expanded(child: brand),
+                              if (!stackActions) ...[
+                                const SizedBox(width: TrackXSpace.s),
+                                Expanded(child: supporting),
+                              ],
+                              if (actions.isNotEmpty) ...[
+                                const SizedBox(width: TrackXSpace.s),
+                                trailing,
+                              ],
                             ],
-                            Expanded(child: heading),
-                            if (actions.isNotEmpty && !stackActions) ...[
-                              const SizedBox(width: TrackXSpace.s),
-                              trailing,
-                            ],
-                          ],
-                        ),
-                        if (actions.isNotEmpty && stackActions) ...[
-                          const SizedBox(height: TrackXSpace.s),
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: trailing,
                           ),
+                          const SizedBox(height: TrackXSpace.s),
+                          heading,
+                          if (stackActions) ...[
+                            const SizedBox(height: TrackXSpace.xs),
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: supporting,
+                            ),
+                          ],
+                        ] else ...[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (icon case final glyph?) ...[
+                                _HeaderGlyph(icon: glyph),
+                                const SizedBox(width: TrackXSpace.s),
+                              ],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    heading,
+                                    const SizedBox(height: TrackXSpace.xs),
+                                    supporting,
+                                  ],
+                                ),
+                              ),
+                              if (actions.isNotEmpty && !stackActions) ...[
+                                const SizedBox(width: TrackXSpace.s),
+                                trailing,
+                              ],
+                            ],
+                          ),
+                          if (actions.isNotEmpty && stackActions) ...[
+                            const SizedBox(height: TrackXSpace.s),
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: trailing,
+                            ),
+                          ],
                         ],
                         if (child case final content?) ...[
                           const SizedBox(height: TrackXSpace.m),
