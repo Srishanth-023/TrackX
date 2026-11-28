@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
 import '../ledger/ledger.dart';
@@ -242,32 +243,79 @@ class _LogsPageState extends State<LogsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  FinanceHeading(
-                    'Logs',
-                    screen: true,
-                    description: widget.preview
-                        ? 'Visual preview · sample layout'
-                        : 'Transaction activity',
-                    action: IconButton(
-                      tooltip: 'Refresh transactions',
-                      onPressed: () => _load(refresh: true),
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  ),
-                  const SizedBox(height: TrackXSpace.l),
-                  TextField(
-                    controller: _search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      labelText: 'Search loaded transactions',
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'Clear search',
-                              icon: const Icon(Icons.close),
-                              onPressed: () => setState(_search.clear),
+                  TrackXHeader(
+                    active: widget.active,
+                    title: 'Logs',
+                    subtitle: 'Every transaction, in one place.',
+                    icon: Icons.receipt_long_outlined,
+                    actions: [
+                      TrackXHeaderAction(
+                        tooltip: 'Refresh transactions',
+                        onPressed: () => _load(refresh: true),
+                        icon: Icons.refresh,
+                      ),
+                    ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (widget.preview) ...[
+                          const Text('Visual preview · sample layout'),
+                          const SizedBox(height: TrackXSpace.s),
+                        ],
+                        TextField(
+                          controller: _search,
+                          onChanged: (_) => setState(() {}),
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            labelText: 'Search loaded transactions',
+                            prefixIcon: const Icon(Icons.search_outlined),
+                            suffixIcon: query.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Clear search',
+                                    icon: const Icon(Icons.close),
+                                    onPressed: () => setState(_search.clear),
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: TrackXSpace.s),
+                        Wrap(
+                          spacing: TrackXSpace.s,
+                          runSpacing: TrackXSpace.xs,
+                          children: [
+                            FilterChip(
+                              label: const Text('Filters'),
+                              avatar: const Icon(Icons.tune, size: 17),
+                              selected: _filterOpen || hasFilters,
+                              onSelected: (_) =>
+                                  setState(() => _filterOpen = !_filterOpen),
                             ),
+                            if (_kind case final kind?)
+                              InputChip(
+                                label: Text('Type · ${kind.label}'),
+                                deleteButtonTooltipMessage:
+                                    'Remove transaction type filter',
+                                onDeleted: () => setState(() => _kind = null),
+                              ),
+                            if (_wallet case final wallet?)
+                              InputChip(
+                                label: Text('Wallet · ${wallet.label}'),
+                                deleteButtonTooltipMessage:
+                                    'Remove wallet filter',
+                                onDeleted: () => setState(() => _wallet = null),
+                              ),
+                            if (_range case final range?)
+                              InputChip(
+                                label: Text(
+                                  '${range.start.day}/${range.start.month} – ${range.end.day}/${range.end.month}',
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove date range filter',
+                                onDeleted: () => _setRange(null),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: TrackXSpace.s),
@@ -280,26 +328,6 @@ class _LogsPageState extends State<LogsPage> {
                             : 'Showing previously loaded transactions. Refresh to check for updates.',
                       ),
                     ),
-                  Wrap(
-                    spacing: TrackXSpace.s,
-                    runSpacing: TrackXSpace.xs,
-                    children: [
-                      FilterChip(
-                        label: const Text('Filters'),
-                        avatar: const Icon(Icons.tune, size: 17),
-                        selected: _filterOpen || hasFilters,
-                        onSelected: (_) =>
-                            setState(() => _filterOpen = !_filterOpen),
-                      ),
-                      if (_range != null)
-                        InputChip(
-                          label: Text(
-                            '${_range!.start.day}/${_range!.start.month} – ${_range!.end.day}/${_range!.end.month}',
-                          ),
-                          onDeleted: () => _setRange(null),
-                        ),
-                    ],
-                  ),
                   if (_filterOpen) ...[
                     const SizedBox(height: TrackXSpace.s),
                     FinancePanel(

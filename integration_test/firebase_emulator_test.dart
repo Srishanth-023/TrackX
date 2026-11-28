@@ -162,7 +162,7 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Create account');
-    await waitFor(find.text('Hi, Sam'));
+    await waitFor(find.textContaining(', Sam'));
     await capture('home-empty');
 
     final uid = auth.currentUser!.uid;
@@ -204,7 +204,7 @@ void main() {
     await tester.ensureVisible(find.text('Go to Home to record'));
     await tester.tap(find.text('Go to Home to record'));
     await tester.pumpAndSettle();
-    await waitFor(find.text('Hi, Sam'));
+    await waitFor(find.textContaining(', Sam'));
 
     await auth.signOut();
     await tester.pumpAndSettle();
@@ -233,7 +233,7 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
-    await waitFor(find.text('Hi, Sam'));
+    await waitFor(find.textContaining(', Sam'));
     expect(auth.currentUser?.uid, uid);
 
     await submit('Credit');
@@ -384,7 +384,7 @@ void main() {
     expect((await repository.readProfile(uid)).nickname, 'Asha');
     await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
     await tester.pumpAndSettle();
-    await waitFor(find.text('Hi, Asha'));
+    await waitFor(find.textContaining(', Asha'));
     await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
     await tester.pumpAndSettle();
     await editProfile('owner', 'Sam');
@@ -413,7 +413,7 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
-    await waitFor(find.text('Hi, Sam'));
+    await waitFor(find.textContaining(', Sam'));
     expect(auth.currentUser?.uid, uid);
     final retained = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.id == smallCredit.id,

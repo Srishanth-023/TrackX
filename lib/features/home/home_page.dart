@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
 import '../analytics/cash_flow.dart';
@@ -158,6 +159,12 @@ class _HomePageState extends State<HomePage> {
             snapshot.connectionState == ConnectionState.done &&
             balance != null;
         final nickname = home?.nickname;
+        final now = reportingTime(DateTime.now());
+        final greeting = switch (now.hour) {
+          < 12 => 'Good morning',
+          < 17 => 'Good afternoon',
+          _ => 'Good evening',
+        };
         final pending = _unconfirmed;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -180,41 +187,33 @@ class _HomePageState extends State<HomePage> {
                     TrackXSpace.l,
                   ),
                   children: [
-                    FinanceHeading(
-                      nickname == null ? 'Your money' : 'Hi, $nickname',
-                      screen: true,
-                      description: reportingDateLabel(DateTime.now()),
-                      action: widget.onProfile == null
-                          ? null
-                          : IconButton(
-                              tooltip: 'Profile and settings',
-                              onPressed: widget.onProfile,
-                              style: IconButton.styleFrom(
-                                backgroundColor:
-                                    theme.colorScheme.primaryContainer,
-                              ),
-                              icon: nickname == null || nickname.trim().isEmpty
-                                  ? Icon(
-                                      Icons.person_outline,
-                                      color:
-                                          theme.colorScheme.onPrimaryContainer,
-                                    )
-                                  : Text(
-                                      nickname
-                                          .trim()
-                                          .characters
-                                          .first
-                                          .toUpperCase(),
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onPrimaryContainer,
-                                          ),
-                                    ),
-                            ),
+                    TrackXHeader(
+                      active: widget.active,
+                      eyebrow: 'TrackX',
+                      title: nickname == null
+                          ? 'Your money'
+                          : '$greeting, $nickname',
+                      subtitle: reportingDateLabel(now),
+                      actions: [
+                        if (balance != null)
+                          TrackXHeaderAction(
+                            icon: _showBalance
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            tooltip: _showBalance
+                                ? 'Hide balances'
+                                : 'Show balances',
+                            onPressed: () =>
+                                setState(() => _showBalance = !_showBalance),
+                          ),
+                        if (widget.onProfile != null)
+                          TrackXAvatar(
+                            name: nickname,
+                            onPressed: widget.onProfile,
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: TrackXSpace.gutter),
+                    const SizedBox(height: TrackXSpace.m),
                     if (balance != null &&
                         snapshot.connectionState ==
                             ConnectionState.waiting) ...[
@@ -251,12 +250,7 @@ class _HomePageState extends State<HomePage> {
                         title: 'No wallet balances are available yet.',
                       )
                     else if (balance != null) ...[
-                      _HeroBalance(
-                        balance: balance,
-                        visible: _showBalance,
-                        onToggle: () =>
-                            setState(() => _showBalance = !_showBalance),
-                      ),
+                      _HeroBalance(balance: balance, visible: _showBalance),
                       const SizedBox(height: TrackXSpace.l),
                       const FinanceHeading('Wallets'),
                       const SizedBox(height: TrackXSpace.s),
@@ -513,15 +507,10 @@ class _QuickAction extends StatelessWidget {
 }
 
 class _HeroBalance extends StatelessWidget {
-  const _HeroBalance({
-    required this.balance,
-    required this.visible,
-    required this.onToggle,
-  });
+  const _HeroBalance({required this.balance, required this.visible});
 
   final WalletBalance balance;
   final bool visible;
-  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -543,29 +532,13 @@ class _HeroBalance extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Total available',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: TrackXColors.heroMuted,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: visible ? 'Hide balances' : 'Show balances',
-                  color: TrackXColors.onHero,
-                  onPressed: onToggle,
-                  icon: Icon(
-                    visible
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    size: 20,
-                  ),
-                ),
-              ],
+            Text(
+              'Total available',
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: TrackXColors.heroMuted,
+              ),
             ),
+            const SizedBox(height: TrackXSpace.s),
             TweenAnimationBuilder<double>(
               key: ValueKey((total, visible)),
               tween: Tween(begin: animate ? .68 : 1, end: 1),

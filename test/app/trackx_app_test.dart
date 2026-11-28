@@ -8,6 +8,41 @@ import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 
 void main() {
+  testWidgets('tab headers expose the reporting and filter controls', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      TrackXApp(
+        initialize: () async =>
+            AppDependencies.forEnvironment(AppEnvironment.preview),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('TrackX'), findsOneWidget);
+    expect(find.textContaining(', Sam'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
+    await tester.pumpAndSettle();
+    expect(find.text('Understand your money better.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Choose report date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jump to report date'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.pumpAndSettle();
+    expect(find.text('Every transaction, in one place.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilterChip, 'Filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, 'Debit'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Type · Debit'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove transaction type filter'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Type · Debit'), findsNothing);
+  });
+
   testWidgets('explicit preview reaches Home with clearly identified samples', (
     tester,
   ) async {

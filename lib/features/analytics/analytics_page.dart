@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
 import '../../core/format_rupees.dart';
@@ -98,6 +99,27 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     });
   }
 
+  Future<void> _chooseReportDate() async {
+    final current = reportingTime(_anchor);
+    final now = reportingTime(DateTime.now());
+    final today = DateTime(now.year, now.month, now.day);
+    final selected = DateTime(current.year, current.month, current.day);
+    final date = await showDatePicker(
+      context: context,
+      helpText: 'Jump to report date',
+      initialDate: selected.isAfter(today) ? today : selected,
+      firstDate: DateTime(current.year < 1900 ? current.year : 1900),
+      lastDate: today,
+    );
+    if (!mounted || date == null) return;
+    if (date.year == current.year &&
+        date.month == current.month &&
+        date.day == current.day) {
+      return;
+    }
+    _change(_period, reportingDate(date.year, date.month, date.day));
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.active && _result == null) return const SizedBox.shrink();
@@ -115,63 +137,73 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         TrackXSpace.xl,
       ),
       children: [
-        FinanceHeading(
-          'Analytics',
-          screen: true,
-          description: widget.preview
-              ? 'Visual preview · sample layout'
-              : 'Cash flow by reporting period',
-        ),
-        const SizedBox(height: TrackXSpace.l),
-        Wrap(
-          spacing: TrackXSpace.s,
-          runSpacing: TrackXSpace.xs,
-          children: [
-            for (final period in ReportPeriod.values)
-              ChoiceChip(
-                label: Text(
-                  period == ReportPeriod.general ? 'Overview' : period.label,
-                ),
-                selected: period == _period,
-                showCheckmark: false,
-                onSelected: (selected) {
-                  if (selected) _change(period, _anchor);
-                },
-              ),
+        TrackXHeader(
+          active: widget.active,
+          title: 'Analytics',
+          subtitle: 'Understand your money better.',
+          icon: Icons.bar_chart_outlined,
+          actions: [
+            TrackXHeaderAction(
+              icon: Icons.calendar_today_outlined,
+              tooltip: 'Choose report date',
+              onPressed: _chooseReportDate,
+            ),
+            TrackXHeaderAction(
+              icon: Icons.refresh,
+              tooltip: 'Refresh report',
+              onPressed: () => _change(_period, _anchor),
+            ),
           ],
-        ),
-        const SizedBox(height: TrackXSpace.s),
-        FinancePanel(
-          padding: const EdgeInsets.all(TrackXSpace.xs),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              IconButton(
-                tooltip: 'Previous period',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () =>
-                    _change(_period, shiftReport(_period, _anchor, -1)),
+              if (widget.preview) const Text('Visual preview · sample layout'),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Previous period',
+                    icon: const Icon(Icons.chevron_left),
+                    onPressed: () =>
+                        _change(_period, shiftReport(_period, _anchor, -1)),
+                  ),
+                  Expanded(
+                    child: Text(
+                      '${start == end ? start : '$start – $end'}\nAsia/Kolkata',
+                      style: Theme.of(context).textTheme.labelLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Next period',
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: () =>
+                        _change(_period, shiftReport(_period, _anchor, 1)),
+                  ),
+                ],
               ),
-              Expanded(
-                child: Text(
-                  '${start == end ? start : '$start – $end'}\nAsia/Kolkata',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Next period',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () =>
-                    _change(_period, shiftReport(_period, _anchor, 1)),
-              ),
-              IconButton(
-                tooltip: 'Refresh report',
-                icon: const Icon(Icons.refresh),
-                onPressed: () => _change(_period, _anchor),
+              Wrap(
+                spacing: TrackXSpace.s,
+                runSpacing: TrackXSpace.xs,
+                children: [
+                  for (final period in ReportPeriod.values)
+                    ChoiceChip(
+                      label: Text(
+                        period == ReportPeriod.general
+                            ? 'Overview'
+                            : period.label,
+                      ),
+                      selected: period == _period,
+                      showCheckmark: false,
+                      onSelected: (selected) {
+                        if (selected) _change(period, _anchor);
+                      },
+                    ),
+                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: TrackXSpace.l),
+        const SizedBox(height: TrackXSpace.m),
         FutureBuilder<({CashFlowReport report, WalletBalance? balance})>(
           future: _result,
           builder: (context, snapshot) {

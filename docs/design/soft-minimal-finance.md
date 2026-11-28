@@ -35,3 +35,14 @@ Home fetches at most four recent transactions. The current-month snapshot appear
 Preview identifies its sample balances and explains why transaction entry is unavailable. Emulator mode exercises sign-in, opens real zero balances for new test accounts and records transactions against the local demo project. A USB test build can use that mode while cloud setup is on hold. The release build still excludes emulator routing, and Firestore Rules, schema, financial calculations and atomic writes are unchanged.
 
 The remaining Settings and build options can be addressed in the dedicated prompt. A production-ready sign-off still requires the signed-device and backend checks in the [release readiness report](../audit/RELEASE_READINESS.md).
+
+## Page headers
+
+Home, Analytics, Logs and Settings share one tonal header surface, semibold Inter titles and a consistent action style. The panels scroll with their pages so that large text and the keyboard leave space for transactions and settings. The tab transition uses a short opacity change and respects Android reduced motion. The existing safe area and system-bar styling remain in use.
+
+- Home uses the India reporting clock for its greeting and date. The avatar opens the account area in Settings. The existing balance visibility control sits in the header and still masks Home amounts.
+- Analytics groups the selected India-time date range with the reporting periods. The calendar jumps to an anchor date in the selected period. The arrows and refresh keep their existing behavior.
+- Logs groups search, filters and refresh. Active type, wallet and date filters are individually removable. Search still applies to loaded transactions.
+- Settings shows the nickname, profile initials, username and signed-in email using the existing profile result. The edit action uses the existing profile editor.
+
+The headers do not add Firebase listeners or profile reads. The [USB testing guide](../development/functional-android-testing.md) describes how to install the archived ARM64 test APK and connect it to local Firebase.

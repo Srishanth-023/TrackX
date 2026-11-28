@@ -119,9 +119,22 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           await select('Logs');
-          final note = find.text(_longNote).hitTestable();
+          final note = find.text(_longNote);
+          await tester.scrollUntilVisible(
+            note,
+            100,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey<String>('logs')),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Scrollable &&
+                    widget.axisDirection == AxisDirection.down,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
           expect(note, findsOneWidget);
-          await tester.tap(note);
+          await tester.tap(note.hitTestable());
           await tester.pumpAndSettle();
           final sheet = find.byType(BottomSheet);
           expect(

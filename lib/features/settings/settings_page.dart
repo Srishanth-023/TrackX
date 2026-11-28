@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_environment.dart';
 import '../../app/finance_widgets.dart';
+import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
@@ -218,6 +219,61 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Widget _profileSummary(BuildContext context, ProfileDraft? profile) {
+    final theme = Theme.of(context);
+    final email = widget.email;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TrackXAvatar(name: profile?.nickname),
+            const SizedBox(width: TrackXSpace.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    profile?.nickname ??
+                        (widget.environment == AppEnvironment.preview
+                            ? 'Guest preview'
+                            : 'Account unavailable'),
+                    style: theme.textTheme.titleLarge,
+                  ),
+                  if (email != null) ...[
+                    const SizedBox(height: TrackXSpace.xs),
+                    Text(email, style: theme.textTheme.bodyMedium),
+                  ],
+                  if (profile != null) ...[
+                    const SizedBox(height: TrackXSpace.xs),
+                    Text(
+                      profile.username,
+                      semanticsLabel: 'Username: ${profile.username}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ] else if (email == null) ...[
+                    const SizedBox(height: TrackXSpace.xs),
+                    const Text('Sign in to view your profile.'),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (profile != null && widget.saveProfile != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit profile'),
+              onPressed: () => _editProfile(profile),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final canSignOut =
@@ -232,86 +288,43 @@ class _SettingsPageState extends State<SettingsPage> {
         TrackXSpace.xl,
       ),
       children: [
-        const FinanceHeading('Settings', screen: true),
-        const SizedBox(height: TrackXSpace.l),
-        _SettingsSection(
-          title: 'Profile and account',
-          children: [
-            if (widget.readProfile == null)
-              ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: Text(
-                  widget.environment == AppEnvironment.preview
-                      ? 'Guest preview'
-                      : 'Account unavailable',
-                ),
-                subtitle: const Text(
-                  'Account controls are available after sign-in and profile loading.',
-                ),
-              )
-            else
-              FutureBuilder<ProfileDraft>(
-                future: _profile,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const Padding(
-                      padding: EdgeInsets.all(TrackXSpace.m),
-                      child: FinanceSkeleton(label: 'Loading profile'),
-                    );
-                  }
-                  final profile = snapshot.data;
-                  if (profile == null) {
-                    return ListTile(
-                      title: const Text('Profile unavailable'),
-                      trailing: IconButton(
-                        tooltip: 'Retry profile',
-                        icon: const Icon(Icons.refresh),
-                        onPressed: () {
-                          final profile = widget.readProfile?.call();
-                          setState(() {
-                            _profile = profile;
-                          });
-                        },
-                      ),
-                    );
-                  }
-                  return Column(
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.badge_outlined),
-                        title: const Text('Username'),
-                        subtitle: Text(profile.username),
-                      ),
-                      ListTile(
-                        leading: CircleAvatar(
-                          child: Text(
-                            profile.nickname.characters.firstOrNull
-                                    ?.toUpperCase() ??
-                                '?',
-                          ),
+        TrackXHeader(
+          active: widget.active,
+          title: 'Settings',
+          subtitle: 'Make TrackX yours.',
+          icon: Icons.settings_outlined,
+          child: widget.readProfile == null
+              ? _profileSummary(context, null)
+              : FutureBuilder<ProfileDraft>(
+                  future: _profile,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const FinanceSkeleton(label: 'Loading profile');
+                    }
+                    if (snapshot.data case final profile?) {
+                      return _profileSummary(context, profile);
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget.email case final email?) Text(email),
+                        const Text('Profile unavailable'),
+                        TextButton.icon(
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Retry profile'),
+                          onPressed: () {
+                            final profile = widget.readProfile?.call();
+                            setState(() {
+                              _profile = profile;
+                            });
+                          },
                         ),
-                        title: const Text('Nickname'),
-                        subtitle: Text(profile.nickname),
-                      ),
-                      if (widget.saveProfile != null)
-                        ListTile(
-                          leading: const Icon(Icons.edit_outlined),
-                          title: const Text('Edit profile'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _editProfile(profile),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            if (widget.email case final email?)
-              ListTile(
-                leading: const Icon(Icons.email_outlined),
-                title: const Text('Email'),
-                subtitle: Text(email),
-              ),
-          ],
+                      ],
+                    );
+                  },
+                ),
         ),
+        const SizedBox(height: TrackXSpace.l),
         if (widget.onAppearance != null)
           _SettingsSection(
             title: 'Personalization',
