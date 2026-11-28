@@ -60,14 +60,14 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
   }
 
   OnboardingFailure _failure(String code) => OnboardingFailure(switch (code) {
-    'network-request-failed' => 'Check your connection and try again.',
+    'network-request-failed' => 'No internet connection. Please try again.',
     'too-many-requests' => 'Too many attempts. Please try again later.',
     'invalid-email' => 'Enter a valid email address.',
-    'weak-password' => 'Choose a stronger password.',
+    'weak-password' => 'Use at least 6 characters.',
     'email-already-in-use' => 'Try signing in or resetting your password.',
     'invalid-credential' ||
     'wrong-password' ||
-    'user-not-found' => 'Check your email and password and try again.',
-    _ => 'TrackX couldn’t complete the request. Try again.',
+    'user-not-found' => 'Unable to sign in with these credentials.',
+    _ => 'Unable to connect to the authentication service.',
   });
 }

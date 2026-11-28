@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
-import '../../app/finance_widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../../app/trackx_theme.dart';
 import 'account_setup.dart';
-import 'startup_progress.dart';
 import 'auth_session.dart';
+import 'auth_widgets.dart';
+import 'startup_progress.dart';
 
 enum _AuthMode { signIn, register, reset }
 
@@ -32,39 +35,85 @@ class _AuthLandingState extends State<AuthLanding> {
   final _password = TextEditingController();
   final _username = TextEditingController();
   final _nickname = TextEditingController();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _usernameFocus = FocusNode();
+  final _nicknameFocus = FocusNode();
+
   _AuthMode _mode = _AuthMode.signIn;
   bool _busy = false;
   bool _showPassword = false;
+  bool _submittedOnce = false;
+  bool _resetSent = false;
+  int _resetCooldown = 0;
+  Timer? _cooldownTimer;
   String? _status;
+  bool _statusIsSuccess = false;
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _email.dispose();
     _password.dispose();
     _username.dispose();
     _nickname.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    _usernameFocus.dispose();
+    _nicknameFocus.dispose();
     super.dispose();
   }
 
   void _show(_AuthMode mode) {
     _password.clear();
+    _cooldownTimer?.cancel();
     setState(() {
       _mode = mode;
       _showPassword = false;
+      _submittedOnce = false;
+      _resetSent = false;
+      _resetCooldown = 0;
       _status = null;
+      _statusIsSuccess = false;
+    });
+  }
+
+  void _startResetCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _resetCooldown = 30);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resetCooldown <= 1) {
+        timer.cancel();
+        setState(() => _resetCooldown = 0);
+      } else {
+        setState(() => _resetCooldown -= 1);
+      }
     });
   }
 
   Future<void> _submit() async {
-    if (_busy || _form.currentState?.validate() != true) return;
+    if (_busy) return;
+    if (!_submittedOnce) {
+      setState(() => _submittedOnce = true);
+    }
+    if (_form.currentState?.validate() != true) return;
+    if (_mode == _AuthMode.reset && _resetCooldown > 0) return;
+
     FocusScope.of(context).unfocus();
+    HapticFeedback.lightImpact();
     final email = _email.text.trim();
     final password = _password.text;
     setState(() {
       _busy = true;
       _status = null;
+      _statusIsSuccess = false;
     });
     String? status;
+    var isSuccess = false;
     try {
       switch (_mode) {
         case _AuthMode.signIn:
@@ -77,143 +126,203 @@ class _AuthLandingState extends State<AuthLanding> {
           );
         case _AuthMode.reset:
           await widget.resetPassword(email);
-          status = 'If an account exists, look for a password reset email.';
+          status = 'If an account exists for that email, a password reset link has been sent.';
+          isSuccess = true;
       }
     } on OnboardingFailure catch (failure) {
       status = failure.message;
     } on Exception {
-      status = 'TrackX couldn’t complete the request. Try again.';
+      status = 'Unable to connect to the authentication service.';
     } finally {
       if (mounted) {
         setState(() {
           _busy = false;
           _status = status;
+          _statusIsSuccess = isSuccess;
+          if (isSuccess && _mode == _AuthMode.reset) {
+            _resetSent = true;
+          }
         });
+        if (isSuccess && _mode == _AuthMode.reset) {
+          _startResetCooldown();
+        }
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final title = switch (_mode) {
-      _AuthMode.signIn => 'Sign in',
-      _AuthMode.register => 'Create account',
-      _AuthMode.reset => 'Reset password',
+    final theme = Theme.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final (title, description) = switch (_mode) {
+      _AuthMode.signIn => (
+        'Welcome back.',
+        'Sign in to take control of your finances.',
+      ),
+      _AuthMode.register => (
+        'Create your account.',
+        'Start managing your money with TrackX.',
+      ),
+      _AuthMode.reset => (
+        'Reset password',
+        'Enter the email address you use for TrackX.',
+      ),
     };
-    return OnboardingScaffold(
-      title: title,
-      description: switch (_mode) {
-        _AuthMode.signIn => 'Sign in to see your balances and activity.',
-        _AuthMode.register =>
-          'Set up your profile and start with two empty wallets.',
-        _AuthMode.reset => 'Enter the email address you use for TrackX.',
+    final (buttonLabel, loadingLabel) = switch (_mode) {
+      _AuthMode.signIn => ('Sign in', 'Signing in…'),
+      _AuthMode.register => ('Create account', 'Creating account…'),
+      _AuthMode.reset => (
+        _resetSent
+            ? (_resetCooldown > 0
+                  ? 'Resend in ${_resetCooldown}s'
+                  : 'Resend reset link')
+            : 'Reset password',
+        'Sending link…',
+      ),
+    };
+
+    return PopScope(
+      canPop: _mode == _AuthMode.signIn,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) _show(_AuthMode.signIn);
       },
-      child: AutofillGroup(
-        child: Form(
-          key: _form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.connectionHelp case final help?) ...[
-                Text(help),
-                const SizedBox(height: 16),
-              ],
-              if (_mode == _AuthMode.register) ...[
-                ProfileFields(
-                  username: _username,
-                  nickname: _nickname,
+      child: OnboardingScaffold(
+        title: title,
+        description: description,
+        child: AutofillGroup(
+          child: Form(
+            key: _form,
+            autovalidateMode: _submittedOnce
+                ? AutovalidateMode.onUserInteraction
+                : AutovalidateMode.disabled,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.connectionHelp case final help?) ...[
+                  AuthStatusBanner(kind: AuthBannerKind.info, message: help),
+                  const SizedBox(height: TrackXSpace.l),
+                ],
+                if (_mode == _AuthMode.register) ...[
+                  ProfileFields(
+                    username: _username,
+                    nickname: _nickname,
+                    usernameFocus: _usernameFocus,
+                    nicknameFocus: _nicknameFocus,
+                    nextFocus: _emailFocus,
+                    enabled: !_busy,
+                  ),
+                  const SizedBox(height: TrackXSpace.l),
+                ],
+                AuthField(
+                  controller: _email,
+                  focusNode: _emailFocus,
+                  nextFocusNode: _mode == _AuthMode.reset
+                      ? null
+                      : _passwordFocus,
                   enabled: !_busy,
+                  label: 'Email',
+                  prefixIcon: Icons.mail_outline_rounded,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: _mode == _AuthMode.reset
+                      ? TextInputAction.done
+                      : TextInputAction.next,
+                  autofillHints: const [AutofillHints.email],
+                  helperText: _mode == _AuthMode.register
+                      ? 'Use an email you can access to recover your account.'
+                      : null,
+                  onFieldSubmitted: _mode == _AuthMode.reset ? _submit : null,
+                  validator: validateAuthEmail,
                 ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Use an email you can access to recover your account.',
-                ),
-                const SizedBox(height: 16),
-              ],
-              TextFormField(
-                controller: _email,
-                enabled: !_busy,
-                autocorrect: false,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: _mode == _AuthMode.reset
-                    ? TextInputAction.done
-                    : TextInputAction.next,
-                onFieldSubmitted: _mode == _AuthMode.reset
-                    ? (_) => _submit()
-                    : null,
-                autofillHints: const [AutofillHints.email],
-                decoration: const InputDecoration(labelText: 'Email'),
-                validator: (value) => (value?.trim().contains('@') ?? false)
-                    ? null
-                    : 'Enter a valid email address.',
-              ),
-              if (_mode != _AuthMode.reset) ...[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _password,
-                  enabled: !_busy,
-                  obscureText: !_showPassword,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  autofillHints: [
-                    _mode == _AuthMode.register
-                        ? AutofillHints.newPassword
-                        : AutofillHints.password,
-                  ],
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    suffixIcon: IconButton(
-                      tooltip: _showPassword
-                          ? 'Hide password'
-                          : 'Show password',
-                      icon: Icon(
-                        _showPassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                      ),
-                      onPressed: _busy
-                          ? null
-                          : () =>
-                                setState(() => _showPassword = !_showPassword),
+                if (_mode != _AuthMode.reset) ...[
+                  const SizedBox(height: TrackXSpace.l),
+                  AuthPasswordField(
+                    controller: _password,
+                    focusNode: _passwordFocus,
+                    enabled: !_busy,
+                    visible: _showPassword,
+                    isNewPassword: _mode == _AuthMode.register,
+                    helperText: _mode == _AuthMode.register
+                        ? 'At least 6 characters.'
+                        : null,
+                    onToggleVisibility: () =>
+                        setState(() => _showPassword = !_showPassword),
+                    onSubmitted: _submit,
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Enter your password.';
+                      }
+                      if (_mode == _AuthMode.register && value.length < 6) {
+                        return 'Use at least 6 characters.';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+                if (_mode == _AuthMode.signIn)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton(
+                      onPressed: _busy ? null : () => _show(_AuthMode.reset),
+                      child: const Text('Forgot password?'),
                     ),
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Enter your password.';
-                    }
-                    if (_mode == _AuthMode.register && value.length < 6) {
-                      return 'Use at least 6 characters.';
-                    }
-                    return null;
-                  },
+                AnimatedSize(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: _status == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: TrackXSpace.m),
+                          child: AuthStatusBanner(
+                            kind: _statusIsSuccess
+                                ? AuthBannerKind.success
+                                : AuthBannerKind.error,
+                            message: _status!,
+                          ),
+                        ),
                 ),
+                const SizedBox(height: TrackXSpace.xl),
+                AuthPrimaryButton(
+                  label: buttonLabel,
+                  loadingLabel: loadingLabel,
+                  busy: _busy,
+                  onPressed: _mode == _AuthMode.reset && _resetCooldown > 0
+                      ? null
+                      : _submit,
+                ),
+                const SizedBox(height: TrackXSpace.l),
+                if (_mode == _AuthMode.signIn)
+                  Center(
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Don’t have an account?',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _show(_AuthMode.register),
+                          child: const Text('Create account'),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Center(
+                    child: TextButton(
+                      onPressed: _busy ? null : () => _show(_AuthMode.signIn),
+                      child: const Text('Back to sign in'),
+                    ),
+                  ),
               ],
-              if (_status case final status?) ...[
-                const SizedBox(height: 12),
-                Semantics(liveRegion: true, child: Text(status)),
-              ],
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: _busy ? null : _submit,
-                child: Text(_busy ? 'Please wait…' : title),
-              ),
-              if (_mode == _AuthMode.signIn) ...[
-                TextButton(
-                  onPressed: _busy ? null : () => _show(_AuthMode.register),
-                  child: const Text('Create account'),
-                ),
-                TextButton(
-                  onPressed: _busy ? null : () => _show(_AuthMode.reset),
-                  child: const Text('Forgot password?'),
-                ),
-              ] else
-                TextButton(
-                  onPressed: _busy ? null : () => _show(_AuthMode.signIn),
-                  child: const Text('Back to sign in'),
-                ),
-            ],
+            ),
           ),
         ),
       ),
@@ -234,36 +343,60 @@ class OnboardingScaffold extends StatelessWidget {
   final String? description;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          TrackXSpace.gutter,
-          TrackXSpace.xxl,
-          TrackXSpace.gutter,
-          TrackXSpace.xl,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TrackXWordmark(),
-                ),
-                const SizedBox(height: TrackXSpace.xl),
-                FinanceHeading(title, screen: true, description: description),
-                const SizedBox(height: TrackXSpace.l),
-                FinancePanel(child: child),
-              ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(
+            TrackXSpace.xl,
+            TrackXSpace.xxl,
+            TrackXSpace.xl,
+            TrackXSpace.xl,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TrackXWordmark(),
+                  ),
+                  const SizedBox(height: TrackXSpace.xxl),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontSize: 29,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.6,
+                      ),
+                    ),
+                  ),
+                  if (description != null) ...[
+                    const SizedBox(height: TrackXSpace.s),
+                    Text(
+                      description!,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        fontSize: 15,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: TrackXSpace.xl),
+                  child,
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class ProfileFields extends StatelessWidget {
@@ -272,28 +405,43 @@ class ProfileFields extends StatelessWidget {
     required this.username,
     required this.nickname,
     required this.enabled,
+    this.usernameFocus,
+    this.nicknameFocus,
+    this.nextFocus,
   });
 
   final TextEditingController username;
   final TextEditingController nickname;
   final bool enabled;
+  final FocusNode? usernameFocus;
+  final FocusNode? nicknameFocus;
+  final FocusNode? nextFocus;
 
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      TextFormField(
+      AuthField(
         controller: username,
+        focusNode: usernameFocus,
+        nextFocusNode: nicknameFocus,
         enabled: enabled,
+        label: 'Username',
+        prefixIcon: Icons.person_outline_rounded,
         textInputAction: TextInputAction.next,
-        decoration: const InputDecoration(labelText: 'Username'),
         validator: ProfileDraft.validateName,
       ),
-      const SizedBox(height: 12),
-      TextFormField(
+      const SizedBox(height: TrackXSpace.l),
+      AuthField(
         controller: nickname,
+        focusNode: nicknameFocus,
+        nextFocusNode: nextFocus,
         enabled: enabled,
-        textInputAction: TextInputAction.next,
-        decoration: const InputDecoration(labelText: 'Nickname'),
+        label: 'Nickname',
+        prefixIcon: Icons.badge_outlined,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: nextFocus == null
+            ? TextInputAction.done
+            : TextInputAction.next,
         validator: ProfileDraft.validateName,
       ),
     ],

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../app/trackx_theme.dart';
 import '../home/home_view_model.dart';
 import 'account_setup.dart';
 import 'auth_landing.dart';
 import 'auth_session.dart';
+import 'auth_widgets.dart';
 import 'startup_progress.dart';
 
 class SessionGate extends StatefulWidget {
@@ -229,6 +231,7 @@ class _ProfileSetupState extends State<_ProfileSetup> {
   @override
   Widget build(BuildContext context) => OnboardingScaffold(
     title: 'Finish setting up your profile',
+    description: 'Set your names to initialize your Cash and Digital wallets.',
     child: Form(
       key: _form,
       child: Column(
@@ -240,14 +243,17 @@ class _ProfileSetupState extends State<_ProfileSetup> {
             enabled: !_busy,
           ),
           if (_error case final error?) ...[
-            const SizedBox(height: 12),
-            Semantics(liveRegion: true, child: Text(error)),
+            const SizedBox(height: TrackXSpace.m),
+            AuthStatusBanner(kind: AuthBannerKind.error, message: error),
           ],
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: _busy ? null : _save,
-            child: Text(_busy ? 'Saving…' : 'Save profile'),
+          const SizedBox(height: TrackXSpace.xl),
+          AuthPrimaryButton(
+            label: 'Save profile',
+            loadingLabel: 'Saving…',
+            busy: _busy,
+            onPressed: _save,
           ),
+          const SizedBox(height: TrackXSpace.s),
           SignOutButton(signOut: _busy ? null : widget.signOut),
         ],
       ),
@@ -269,38 +275,34 @@ class _SessionScreen extends StatelessWidget {
   final VoidCallback? onDeviceSettings;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('TrackX')),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text(message),
-          if (onRetry != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FilledButton.tonal(
-                onPressed: onRetry,
-                child: const Text('Try again'),
-              ),
-            ),
-          ],
-          if (signOut != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: SignOutButton(signOut: signOut),
-            ),
-          if (onDeviceSettings != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton(
-                onPressed: onDeviceSettings,
-                child: const Text('Device settings'),
-              ),
-            ),
+  Widget build(BuildContext context) => OnboardingScaffold(
+    title: 'Session unavailable',
+    description: 'We could not verify your account status.',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AuthStatusBanner(kind: AuthBannerKind.error, message: message),
+        if (onRetry != null) ...[
+          const SizedBox(height: TrackXSpace.l),
+          FilledButton.tonal(
+            onPressed: onRetry,
+            child: const Text('Try again'),
+          ),
         ],
-      ),
+        if (signOut != null) ...[
+          const SizedBox(height: TrackXSpace.s),
+          Center(child: SignOutButton(signOut: signOut)),
+        ],
+        if (onDeviceSettings != null) ...[
+          const SizedBox(height: TrackXSpace.xs),
+          Center(
+            child: TextButton(
+              onPressed: onDeviceSettings,
+              child: const Text('Device settings'),
+            ),
+          ),
+        ],
+      ],
     ),
   );
 }
