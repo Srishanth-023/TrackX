@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../../core/reporting_time.dart';
 import '../ledger/ledger.dart';
 
@@ -168,17 +170,22 @@ CashFlowReport summarize(
 Future<CashFlowReport> loadCashFlow(
   LedgerRepository repository,
   ReportPeriod period,
-  DateTime anchor,
-) async {
+  DateTime anchor, {
+  bool Function()? isCurrent,
+}) async {
   final window = reportWindow(period, anchor);
   final entries = <String, LedgerEntry>{};
   var scanned = 0;
   LedgerCursor? next;
   do {
+    if (isCurrent?.call() == false) {
+      throw const LedgerFailure('Report selection changed.');
+    }
     final page = await repository.fetchPage(
       start: window.start,
       end: window.end,
       after: next,
+      limit: min(100, 5001 - scanned),
     );
     scanned += page.entries.length;
     for (final entry in page.entries) {

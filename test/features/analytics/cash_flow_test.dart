@@ -21,6 +21,20 @@ LedgerEntry entry(
 );
 
 void main() {
+  test('abandoned reports stop requesting older pages', () async {
+    final repository = _PageRepository();
+    await expectLater(
+      loadCashFlow(
+        repository,
+        ReportPeriod.general,
+        DateTime.utc(2026, 11, 27),
+        isCurrent: () => repository.reads == 0,
+      ),
+      throwsA(isA<LedgerFailure>()),
+    );
+    expect(repository.reads, 1);
+  });
+
   test('daily reports follow India midnight and use half-open boundaries', () {
     final window = reportWindow(ReportPeriod.daily, DateTime.utc(2026, 11, 27));
     expect(window.start.toUtc(), DateTime.utc(2026, 11, 26, 18, 30));
@@ -63,4 +77,25 @@ void main() {
     expect(year.end, reportingDate(2025, 1, 1));
     expect(summarize(ReportPeriod.yearly, year, []).buckets, hasLength(12));
   });
+}
+
+class _PageRepository implements LedgerRepository {
+  int reads = 0;
+
+  @override
+  Future<void> commit(LedgerIntent intent) async => throw UnimplementedError();
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) async {
+    reads++;
+    return LedgerPage(
+      const [],
+      LedgerCursor(DateTime.utc(2026, 11, 26), 'fixture'),
+    );
+  }
 }

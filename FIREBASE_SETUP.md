@@ -15,32 +15,12 @@ The emulators run without a Firebase account. Use the separately approved dev an
 
 ## 2. Console and Flutter setup
 
-1. Once cloud setup is authorized, create the approved dev project on Spark. TrackX's in-app charts use Firestore data.
-2. Under Build → Firestore Database, create the database in the approved location, in production/locked mode (not open test mode).
-3. Under Authentication → Sign-in method, enable Email/Password. Review the password reset email template before release. Username and nickname are Firestore profile fields.
-4. From the Flutter app root, configure the approved Android app using the owner's application ID. Add Firebase packages when their features are implemented.
+1. Once cloud setup is authorized, create the approved Firebase project on Spark.
+2. Under Build → Firestore Database, create the database in Mumbai with locked access as the starting point.
+3. Under Authentication → Sign-in method, enable Email/Password and review the password reset email template. Username and nickname are Firestore profile fields.
+4. Register the approved Android application ID and signing certificate. Use the corresponding public Android client options as build inputs for the selected staging or production environment. Keep service-account keys, signing secrets, and debug App Check tokens in approved secure storage.
 
-```bash
-dart pub global activate flutterfire_cli
-flutterfire configure --project=<DEV_PROJECT_ID> --platforms=android
-```
-
-Select approved platforms in the interactive wizard. Repeat with explicit production project only when release configuration is approved; keep environment-specific generated options separate and use a compile-time environment mapping. Verify package IDs, signing certificates and application IDs for each environment. Generated client Firebase options and platform config are identifiers, not Admin credentials; treat them per repository policy but never rely on hiding them for authorization. Do not bundle service-account keys, API secrets, debug App Check tokens, or privileged tokens in Flutter.
-
-Initialize before constructing repositories (minimal example; integrate emulator/App Check before first service access):
-
-```dart
-import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/widgets.dart';
-import 'firebase_options.dart';
-
-Future<void> initializeFirebase() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-}
-```
+The [Android release runbook](RELEASE.md) lists the exact client and signing inputs. TrackX initializes Play Integrity before creating the cloud Auth and Firestore repositories.
 
 The app listens to `FirebaseAuth.instance.authStateChanges()` and uses the authenticated UID for Firestore paths. Existing users restore the same account after sign-in. A profile lookup error leads to a retry, while an account with no profile and wallet enters setup. Password reset shows the same confirmation for known and unknown email addresses.
 
@@ -92,6 +72,8 @@ Extend the suite as each phase enables the relevant behavior:
 - Test cache vs server read, connection interruption, commit response loss, retries, deletion protection, pagination, account separation after sign-out.
 
 ## 5. App Check and IAM
+
+The Android cloud entry point initializes Play Integrity before creating the Auth and Firestore repositories. Build options, staged attestation checks, and rollout approvals are documented in the [Android release runbook](RELEASE.md).
 
 Register approved platform apps in Firebase App Check. For Android use Play Integrity with correct signing/distribution configuration; for iOS use approved App Attest/DeviceCheck strategy. Initialize Flutter App Check before using protected services, following the installed package API. Development debug provider/token only in dev and CI secret store; never enable in production builds. Monitor valid/invalid request metrics before enabling enforcement for Firestore and supported services. Test release-signed builds on real devices before enforcement. App Check supplements Firebase Auth and Rules; it does not prove a user is allowed to access a document.
 

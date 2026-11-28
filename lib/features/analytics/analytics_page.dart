@@ -31,6 +31,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   ReportPeriod _period = ReportPeriod.general;
   DateTime _anchor = DateTime.now();
   Future<({CashFlowReport report, WalletBalance? balance})>? _result;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -54,7 +55,15 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   Future<({CashFlowReport report, WalletBalance? balance})> _load() async {
     final period = _period;
     final anchor = _anchor;
-    final report = await loadCashFlow(widget.ledger, period, anchor);
+    final generation = ++_generation;
+    bool isCurrent() => mounted && widget.active && generation == _generation;
+    final report = await loadCashFlow(
+      widget.ledger,
+      period,
+      anchor,
+      isCurrent: isCurrent,
+    );
+    if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
     final balance = period == ReportPeriod.general
         ? await widget.home.wallet.readBalance()
         : null;

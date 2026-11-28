@@ -4,6 +4,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+fun signingValue(name: String): String = providers.environmentVariable(name).orNull
+    ?: error("Missing Android signing setting $name")
+
 android {
     namespace = "com.srishanth.trackx"
     compileSdk = flutter.compileSdkVersion
@@ -15,13 +18,23 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.srishanth.trackx"
+        applicationId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID")
+            .orElse("com.srishanth.trackx").get()
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    if (providers.environmentVariable("TRACKX_SIGN_RELEASE").orNull == "true") {
+        val releaseSigning = signingConfigs.create("trackxRelease") {
+            storeFile = file(signingValue("TRACKX_KEYSTORE_FILE"))
+            storePassword = signingValue("TRACKX_KEYSTORE_PASSWORD")
+            keyAlias = signingValue("TRACKX_KEY_ALIAS")
+            keyPassword = signingValue("TRACKX_KEY_PASSWORD")
+        }
+        buildTypes.getByName("release").signingConfig = releaseSigning
+    }
 }
 
 kotlin {

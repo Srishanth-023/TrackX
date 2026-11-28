@@ -13,7 +13,7 @@ class AppDependencies {
     this.ledgerFor,
   });
 
-  factory AppDependencies.local(
+  factory AppDependencies.forEnvironment(
     AppEnvironment environment, {
     ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
     onboarding,

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_environment.dart';
+import 'package:trackx/app/firebase_build_options.dart';
 
 void main() {
   test('debug builds accept explicit local environments', () {
@@ -13,16 +14,80 @@ void main() {
     );
     expect(
       () => AppEnvironment.fromBuild(value: 'production', isDebug: true),
-      throwsArgumentError,
+      throwsStateError,
     );
   });
 
   test('non-debug builds cannot start local environments', () {
-    for (final environment in AppEnvironment.values) {
+    for (final environment in [
+      AppEnvironment.preview,
+      AppEnvironment.emulator,
+    ]) {
       expect(
         () => AppEnvironment.fromBuild(value: environment.name, isDebug: false),
         throwsStateError,
       );
     }
   });
+
+  test('production requires release mode and staging is available for profile builds', () {
+    expect(
+      AppEnvironment.fromBuild(value: 'staging', isDebug: false),
+      AppEnvironment.staging,
+    );
+    expect(
+      () => AppEnvironment.fromBuild(value: 'production', isDebug: false),
+      throwsStateError,
+    );
+    expect(
+      AppEnvironment.fromBuild(
+        value: 'production',
+        isDebug: false,
+        isRelease: true,
+      ),
+      AppEnvironment.production,
+    );
+  });
+
+  test(
+    'cloud builds validate project separation and Android client identifiers',
+    () {
+      FirebaseBuildOptions config(
+        String project, {
+        String appId = '1:123:android:abc',
+      }) => FirebaseBuildOptions(
+        projectId: project,
+        appId: appId,
+        apiKey: 'fixture-public-client-key',
+        senderId: '123',
+      );
+      expect(
+        config('trackx-stage-fixture')
+            .options(otherProjectId: 'trackx-prod-fixture')
+            .projectId,
+        'trackx-stage-fixture',
+      );
+      expect(
+        () =>
+            config('trackx-stage-fixture')
+                .options(otherProjectId: 'trackx-stage-fixture'),
+        throwsFormatException,
+      );
+      expect(
+        () => config('demo-trackx').options(otherProjectId: ''),
+        throwsFormatException,
+      );
+      expect(
+        () => config(
+          'trackx-stage-fixture',
+          appId: '1:456:android:abc',
+        ).options(otherProjectId: ''),
+        throwsFormatException,
+      );
+      expect(
+        () => FirebaseBuildOptions.cloud(AppEnvironment.staging),
+        throwsFormatException,
+      );
+    },
+  );
 }

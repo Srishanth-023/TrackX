@@ -1,6 +1,6 @@
 # TrackX — Application Architecture
 
-**Status** Phases 01–06 have passed local verification. Phase 07 prepares the Android release candidate. Cloud Firestore is confirmed.
+**Status** Phases 01–06 and the Phase 07 local release candidate have passed local verification. Signed staging validation and production signoff remain pending. Cloud Firestore is confirmed.
 
 ## 1. Product scope
 
@@ -103,7 +103,6 @@ lib/
     logs/
     settings/
   data/                 # Firebase adapters and shared repositories
-  firebase_options.dart # environment-specific generated configuration
 assets/                 # logo, licensed fonts
  test/                  # mirrors lib/
  integration_test/
@@ -114,7 +113,7 @@ assets/                 # logo, licensed fonts
 
 View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
 
-Phase 01 uses constructor injection, Flutter's Material 3 `NavigationBar`, and read-only fake profile and wallet repositories. Debug builds open the navigation preview with sample data by default. Phase 02 restores existing credentials and supports email sign-in and account setup in `TRACKX_ENV=emulator` using the local `demo-trackx` project. New accounts create the profile and zero wallet together in a Firestore transaction. The Flutter splash animates a temporary wordmark while initialization runs and honors reduced motion. Release startup requires an approved cloud configuration. All preview financial data comes from in-memory fixtures.
+Debug builds open the navigation preview with sample data by default. `TRACKX_ENV=emulator` uses `demo-trackx` to exercise email sign-in and account setup. New accounts create the profile and zero wallet together in a Firestore transaction. The Flutter splash animates a temporary wordmark while initialization runs and honors reduced motion. Staging and production use separate compile-time Firebase Android client options. Release startup validates those options and initializes Android Play Integrity. All preview financial data comes from in-memory fixtures.
 
 ## 5. Firestore model (proposed schema v1)
 

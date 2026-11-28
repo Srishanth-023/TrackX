@@ -45,7 +45,7 @@ void main() {
           if (++attempts == 1) {
             throw StateError('Internal configuration error');
           }
-          return AppDependencies.local(AppEnvironment.emulator);
+          return AppDependencies.forEnvironment(AppEnvironment.emulator);
         },
       ),
     );
@@ -70,7 +70,8 @@ void main() {
 
     await tester.pumpWidget(
       TrackXApp(
-        initialize: () async => AppDependencies.local(AppEnvironment.preview),
+        initialize: () async =>
+            AppDependencies.forEnvironment(AppEnvironment.preview),
       ),
     );
     await tester.pumpAndSettle();
