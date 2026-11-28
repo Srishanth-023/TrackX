@@ -308,8 +308,13 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, 'Monthly'));
     await tester.pumpAndSettle();
     await waitFor(find.textContaining('Credits  ₹126.50'));
-    await tester.ensureVisible(find.text('Amounts by interval'));
-    await tester.tap(find.text('Amounts by interval'));
+    final amountsByInterval = find.text('Amounts by interval');
+    await Scrollable.ensureVisible(
+      tester.element(amountsByInterval),
+      alignment: .25,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(amountsByInterval);
     await tester.pumpAndSettle();
     expect(find.textContaining('Credit ₹126.50'), findsWidgets);
 

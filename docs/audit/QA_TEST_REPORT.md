@@ -1,5 +1,23 @@
 # TrackX QA test report
 
+## Prompt 4 final regression
+
+Windows PowerShell 5.1, Flutter 3.47.8, Dart 3.13.7, Android SDK/Build Tools 36, JDK 21, Node 24.18.0 and a Pixel_10 x86_64 AVD on API 37. All financial test data was synthetic and the Firebase test target was loopback `demo-trackx`.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Formatter and static analysis | Passed | `dart format --output=none --set-exit-if-changed lib test integration_test` (45 files, 0 changed) and `flutter analyze --no-pub` (0 issues). |
+| Flutter regression | Passed | `flutter test --no-pub --concurrency=2 --reporter compact` · 56 passed. |
+| Firestore Rules | Passed | `firebase emulators:exec --only auth,firestore --project demo-trackx` and `npm --prefix rules-tests test` · 14 passed. |
+| Android integration | Passed | `flutter test --no-pub --no-uninstall integration_test/firebase_emulator_test.dart -d emulator-5568 --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_AUDIT_KEEP_RECOVERY=true --dart-define=TRACKX_AUDIT_SCREENSHOTS=true`. Uses a separate disposable test app ID (`com.srishanth.trackx.finalpass`). |
+| Empty, filtered, loaded, slow/failure states | Passed | Confirmed zero wallet, Ledger/Analytics empty screens, Logs search without matches, injected startup failure, and confirmed-balance retry. Delayed fixture reads were tested as widget states. |
+| No accidental or duplicate finance write | Passed | Home blocked blank submission. Existing and expanded tests checked exact paise, insufficient funds, atomic receipts, replay, stale edits, wallet reconciliation, ordering, bounded paging and India time windows. |
+| Device settings | Passed | Profile name updates, actual email, appearance, version channel, password reset, sign-out and clear actions. The widget test checks the license entry. |
+| Offline and process restart | Passed | Real emulator network toggle, server-confirmed reconciliation and pending idempotency. Force-stopped `com.srishanth.trackx.finalpass` with 1 encrypted pending record, reinstalled debug APK, relaunched, tapped `Check transaction status` and `Retry`; Digital settled at 350 paise (₹3.50), Cash ₹117.00 + Digital ₹3.50 reconciled to Total ₹120.50, and pending files dropped to 0. |
+| Signed staging, physical live expiry and hosted CI | Blocked | Local emulator testing cannot stand in for external release gates. See the [release decision](RELEASE_READINESS.md). |
+
+The [product audit](UI_UX_AUDIT.md) records the remedied defects. The [accessibility report](ACCESSIBILITY_REPORT.md) records the width and text scale matrix. Historical results below remain for comparison.
+
 ## Environment and historical comparison
 
 Windows PowerShell 5.1, pinned Flutter 3.47.8 and Dart 3.13.7, Node 24.18.0, Java 21, Android SDK 36 build tools, and a disposable Pixel_10 x86_64 AVD on Android API 37. Firebase emulators use the isolated `demo-trackx` project and local Auth/Firestore endpoints. Test accounts, notes, and balances are synthetic. No production Firebase was accessed.

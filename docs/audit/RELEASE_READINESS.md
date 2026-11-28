@@ -1,34 +1,36 @@
 # TrackX Android release readiness
 
-**NOT READY FOR RELEASE**
+**READY FOR LOCAL RELEASE CANDIDATE VERIFICATION ONLY.**
 
-Version `0.1.0+1`. Branch `phase/07-hardening-release`, checkout base `db6e698`. Review the [local runbook](../RELEASE.md), the [build workflow](../../releases/README.md), and the [latest archive manifest](../../releases/latest/manifest.json) together.
+Version `0.1.0+1`. Branch `audit/final-quality-gate`. Build source `2c81a1a` (plus integration test scroll-alignment fix in `integration_test/firebase_emulator_test.dart` and final audit documentation). The [QA report](QA_TEST_REPORT.md) summarizes current run evidence. The [runbook](../RELEASE.md) and [archive guide](../../releases/README.md) govern distribution and rollback.
 
 | Gate | Status | Evidence or blocker |
 | --- | --- | --- |
-| Emulator data isolation | Passed locally | Only `demo-trackx` and documented loopback/demo endpoints were used. |
-| Android application ID and SDK | Inspected locally | `com.srishanth.trackx`, version `0.1.0`, code `1`, Android minimum API 24, compile and target API 36. The archive records actual Flutter runtime architectures. |
-| APK optimization and 16 KiB alignment | Passed locally | Release build produced R8 mapping and resource reports and tree-shook the Material Icons font. Both unsigned release APKs passed `zipalign -c -P 16 -v 4` and inspection of the 64-bit ELF load segments. A signed AAB and a 16 KiB physical-device run remain outside this audit. [Android page size guidance](https://developer.android.com/guide/practices/page-sizes) |
-| Approved cloud targets | Blocked | Mumbai and Spark are approved. Exact Firebase staging/production project IDs, configurations, and app registrations are not present as approved release inputs. |
-| Production signing | Blocked | No authorized signing configuration or certificate evidence was available for this audit. Unsigned release APKs serve compilation and artifact inspection. |
-| Hosted CI | Not executed | Workflow and local equivalents were reviewed. The current working tree has no hosted run. |
-| Physical-device signed staging | Blocked | Needs the approved staging project, signed app, device validation and accessibility review. |
-| Play Integrity | Blocked | Code selects the Play Integrity provider. A real signed app and project configuration are required to verify attestation, enforce App Check and confirm no production debug tokens. |
-| Google Play account deletion | Blocked for Google Play | TrackX offers account creation. A separate in-app request path and external web resource are needed, with a verified process for deleting the account and associated data. Device-only clearing preserves the ledger as approved. Approve the deletion process and Spark-compatible operations separately. [Google Play account deletion policy](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en-EN) |
-| Store publication and owner approval | Blocked | Privacy disclosure, support contact, final release review, rollout and rollback authorization pending. |
-| iOS | Not applicable | Product target is Android only. |
+| Local quality regression | Passed | See [UI and usability](UI_UX_AUDIT.md), [accessibility](ACCESSIBILITY_REPORT.md), [QA](QA_TEST_REPORT.md), [performance](PERFORMANCE_REPORT.md) and [security](SECURITY_AUDIT.md). |
+| Android artifact checks | Passed | Actual package, version, build number, Flutter ABI, size, signature category, font assets, checksums and Firebase environment checked. |
+| Release isolation | Passed | Both unsigned ARM64 builds checked for debug network XML, local endpoints, seed fixtures and 16 KiB ZIP alignment. Original historical findings remain in the archive. |
+| Approved cloud targets | Blocked | Mumbai and Spark already approved. Separate staging and production Firebase project IDs, app registrations and authorized build inputs are still required. |
+| Android production signing | Blocked | Requires approved signing configuration. Unsigned APKs serve local compiler and package verification. |
+| Hosted CI | Not Executed | Local checks were run from the audit branch. No hosted run was created. |
+| Physical signed staging | Blocked | Requires the authorized staging target and a release-signed physical-device run. |
+| Play Integrity | Blocked | The app selects Play Integrity. Project enrollment and real signed attestation remain unverified. |
+| Store publication and owner signoff | Blocked | Owner signoff, account-deletion paths where required, privacy disclosures, support arrangements and rollout authorization are open. [Google Play account deletion policy](https://support.google.com/googleplay/android-developer/answer/13327111) |
+| iOS | Not Applicable | The approved product target is Android only. |
 
-APK archive binaries remain local and hashes are recorded in [version metadata](../../releases/archive/v0.1.0%2B1/metadata.json). Prior verified outputs remain available. Signed APKs, AAB publishing, and Firebase deployment are gated.
+## Versioned builds
 
-| Audit rebuild | APK under `releases/archive/v0.1.0+1/android/` | Artifact checks |
-| --- | --- | --- |
-| Universal preview | `debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-bad535c3c3f0.apk` | Version, ABI, debug certificate and SHA-256 verified. |
-| x86_64 emulator | `emulator/trackx-v0.1.0+1-x86_64-emulator-f7238fb8fa04.apk` | Version, ABI, debug certificate, emulator network configuration and SHA-256 verified. Used for the ADB restart check. |
-| ARM64 staging | `unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-f646ee1b4256.apk` | Unsigned. Manifest, AOT marker, archive and 16 KiB checks passed. |
-| ARM64 production | `unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-2f99942acb7e.apk` | Unsigned. Manifest, AOT marker, archive and 16 KiB checks passed. |
+All paths below are relative to `releases/archive/v0.1.0+1/`. The [manifest](../../releases/latest/manifest.json) and [catalog](../../releases/archive/v0.1.0+1/metadata.json) contain full SHA-256 values, signing certificates where applicable, build UTC timestamps, exact bytes and provenance. APK files are local and ignored by Git.
 
-`./scripts/trackx-build.ps1 -Action Verify` verified all 12 historical and audit APKs and the latest pointers. The historical staging APK flagged for emulator markers remains archived as evidence outside the latest manifest.
+| Configuration | Application ID | ABIs | Signing | Size (bytes) | Archive path & SHA-256 prefix |
+| --- | --- | --- | --- | ---: | --- |
+| `emulator-usb` | `com.srishanth.trackx.usbtest` | `arm64-v8a` | `debug-signed` | 87,928,124 | `android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d6c4dcf610b7.apk` (`d6c4dcf610b7`) |
+| `emulator` | `com.srishanth.trackx` | `x86_64` | `debug-signed` | 73,928,981 | `android/emulator/trackx-v0.1.0+1-x86_64-emulator-9277b2f6bba3.apk` (`9277b2f6bba3`) |
+| `preview` | `com.srishanth.trackx` | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `debug-signed` | 186,075,071 | `android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-6cd36cdb289d.apk` (`6cd36cdb289d`) |
+| `staging-unsigned` | `com.srishanth.trackx` | `arm64-v8a` | `unsigned` | 21,762,739 | `android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-73b5fdf35d93.apk` (`73b5fdf35d93`) |
+| `production-unsigned` | `com.srishanth.trackx` | `arm64-v8a` | `unsigned` | 21,762,739 | `android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-4d7ead23115d.apk` (`4d7ead23115d`) |
 
-## Rollback
+The managed command is `./scripts/trackx-build.ps1 -Action Build -Configuration <configuration>`. The final check `./scripts/trackx-build.ps1 -Action Verify` validated 18 archived APKs and latest pointers. The archive retains prior hashes and versions, including previously flagged historical builds.
 
-Pause distribution and capture the exact signed artifact, Rules, indexes, and version before any rollout. Ship a compatible reviewed replacement with an approved greater build number if the distribution channel requires it. Review v1 wallet, ledger, and receipt compatibility before applying any Rules rollback. Keep cloud data in place. The pending record exists only on the Android device. An older app cannot read it, so resolve pending requests before an app rollback where possible. Managed Firestore backup and point-in-time recovery are outside the allowed Spark scope.
+## Git and rollout
+
+The branch stayed local. The pre-existing edit to `docs/FS.md` remains outside the audit commits. Versions, billing, cloud deployment, signing keys and remote branch operations stayed outside the work performed. Resolve pending transactions before rolling back to a build that cannot read device recovery records. See the [Android runbook](../RELEASE.md).

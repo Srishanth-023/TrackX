@@ -1,5 +1,9 @@
 # TrackX final production audit
 
+The [Prompt 4 release decision](RELEASE_READINESS.md), [UI and usability audit](UI_UX_AUDIT.md) and [accessibility report](ACCESSIBILITY_REPORT.md) contain the current results. The Phase 07 baseline below is retained as historical evidence.
+
+## Historical Phase 07 baseline
+
 Audit date 28 November 2026. The audit started from `phase/07-hardening-release` at `db6e698` with repository organization changes already in the working tree. Android and Firebase were exercised only through isolated local emulators. The current version is `0.1.0+1`.
 
 **NOT READY FOR RELEASE.** Approved cloud targets, release signing, hosted CI, signed physical-device staging, Play Integrity enforcement, and final owner signoff remain open. Google Play distribution also requires an approved account-deletion process. See [release readiness](RELEASE_READINESS.md).

@@ -2,6 +2,23 @@
 
 Audit date 28 November 2026. Scope includes the Flutter app, Android package, Firestore client and Rules, and local build and test tooling. OWASP MASVS is the review baseline. This is a repository and local emulator assessment. Device attestation and the production deployment were outside the tested environment. [OWASP MASVS](https://mas.owasp.org/MASVS/02-Frontispiece/)
 
+## Prompt 4 final quality gate
+
+| Gate | Status | Current evidence |
+| --- | --- | --- |
+| Owner isolation and atomic writes | Passed | The local 14-test Rules suite covered account isolation, allowed profile edits, wallet/entry/receipt integrity, immutability, contention and bounded queries. The Android flow reconciled both wallets with signed movements and rejected stale revisions and insufficient funds. |
+| Tracked app/config secret patterns | Passed | A filename-only scan for private key blocks and service-account JSON markers found no matches in app, Android, workflow, or Firebase configuration paths. This was a scoped pattern scan. |
+| Firebase use and cost controls | Passed | Local services bind to loopback. The source uses Auth, Firestore and App Check. The app performs bounded one-shot reads and account gates use one Auth subscription. No production, paid services or billing changes were exercised. |
+| Release network and seed isolation | Passed | Unsigned APK manifest, resources and Dart snapshot checks distinguish debug network XML and local Firebase markers. Synthetic seeding is a separate integration-test executable. |
+| Dependency lookup | Passed | OSV batch query covered 49 held Pub versions and returned zero matches. npm audit reproduced 14 moderate package entries in the pinned emulator/test graph, with zero high or critical entries. The pinned tooling graph remains unchanged pending a compatible upgrade. [OSV batch API](https://google.github.io/osv.dev/post-v1-querybatch/) |
+| Zero known emulator-tooling advisories | Failed | npm audit exited with findings. The 14 moderate package entries remain confined to the pinned local and CI test graph found in this audit. A compatible upgrade was not validated. |
+| Native Maven advisory inventory | Not Executed | No comprehensive native dependency advisory scan was run. |
+| Play Integrity enforcement and cloud debug tokens | Blocked | Release Dart selects Play Integrity. Signed physical staging, project registration and cloud enforcement evidence require approved inputs. |
+| Android backup transfer | Not Executed | The previously approved default backup policy and the excluded recovery store were retained. OEM migration behavior remains unverified. |
+| Real authentication token expiry | Not Executed | The Android test covers invalid credentials, sign-out, restoration, connection loss and safe replay. A live expired token was not induced. |
+
+No P0 security or financial defect was established by this local inspection. Historical findings and individual dependency advisory details follow.
+
 ## Controls and evidence
 
 | Control | Evidence | Status |

@@ -2,36 +2,36 @@
     "schemaVersion":  1,
     "configurations":  {
                            "preview":  {
-                                           "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-bad535c3c3f0.apk",
-                                           "sha256":  "bad535c3c3f0ef51e92af76bfb76f858cec7501deb577a8e1f2e16ce2ace057e",
+                                           "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-6cd36cdb289d.apk",
+                                           "sha256":  "6cd36cdb289d76bc54bed61a44e408fea1c1ddbb942d8666c538266e8bacc341",
                                            "signing":  "debug-signed",
                                            "verification":  "artifact-checks-passed",
                                            "productionReady":  false
                                        },
                            "emulator":  {
-                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-f7238fb8fa04.apk",
-                                            "sha256":  "f7238fb8fa0451dd33667e799094050b8859efd8f34bb882fc4c88a6e074e8cb",
+                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-9277b2f6bba3.apk",
+                                            "sha256":  "9277b2f6bba3141a51c3e3d36428eb53cb002c9f6b361210b6955204d8454734",
                                             "signing":  "debug-signed",
                                             "verification":  "artifact-checks-passed",
                                             "productionReady":  false
                                         },
                            "production-unsigned":  {
-                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-2f99942acb7e.apk",
-                                                       "sha256":  "2f99942acb7ec8a2f7c8043fbb8cc6700dd38121c8b2208c0e0e8039c02a5459",
+                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-4d7ead23115d.apk",
+                                                       "sha256":  "4d7ead23115dca689c2e7f4aeb410ab095c954025d882501f617163c196da03c",
                                                        "signing":  "unsigned",
                                                        "verification":  "artifact-checks-passed",
                                                        "productionReady":  false
                                                    },
                            "staging-unsigned":  {
-                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-f646ee1b4256.apk",
-                                                    "sha256":  "f646ee1b425606d5c212204085a1c8324f4ec96b03ea88531ed87c8ca8362129",
+                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-73b5fdf35d93.apk",
+                                                    "sha256":  "73b5fdf35d93e94b15117ba0271292ca9b4c83e7639d347e693163ff665e353b",
                                                     "signing":  "unsigned",
                                                     "verification":  "artifact-checks-passed",
                                                     "productionReady":  false
                                                 },
                            "emulator-usb":  {
-                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d9344d2ab4db.apk",
-                                                "sha256":  "d9344d2ab4dbb3afbf2d8ef48fc95df8b7b63997d7d494fd0ebf54d187a258a2",
+                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d6c4dcf610b7.apk",
+                                                "sha256":  "d6c4dcf610b79c5b4cbb7c9e9a2b5c31c165c9ad7fc587ca0435f87871bb042e",
                                                 "signing":  "debug-signed",
                                                 "verification":  "artifact-checks-passed",
                                                 "productionReady":  false
