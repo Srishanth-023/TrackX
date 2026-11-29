@@ -1,6 +1,3 @@
-import 'dart:math';
-
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
@@ -11,6 +8,7 @@ import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
+import 'analytics_charts.dart';
 import 'cash_flow.dart';
 
 class AnalyticsPage extends StatefulWidget {
@@ -78,9 +76,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         isCurrent: isCurrent,
       );
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
-      final balance = period == ReportPeriod.general && !widget.preview
-          ? await widget.home.wallet.readBalance()
-          : null;
+      final balance = await widget.home.wallet.readBalance();
+      if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
       if (period == ReportPeriod.monthly &&
           report.window.contains(DateTime.now())) {
         widget.onMonthlySnapshot?.call(report);
@@ -345,7 +342,10 @@ class _CashFlowContent extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: TrackXSpace.s),
-                _FlowChart(buckets: report.buckets, label: _bucketLabel),
+                CreditDebitBarChart(
+                  buckets: report.buckets,
+                  label: _bucketLabel,
+                ),
               ],
             ),
           ),
@@ -368,281 +368,35 @@ class _CashFlowContent extends StatelessWidget {
             ],
           ),
         ],
+        const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading('Balance trend'),
         const SizedBox(height: TrackXSpace.s),
-        FinancePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const FinanceHeading('Spending by wallet'),
-              const SizedBox(height: TrackXSpace.s),
-              Text(
-                'Cash  ${formatRupees(report.cashDebitPaise)}',
-                style: figures,
-              ),
-              Text(
-                'Digital  ${formatRupees(report.digitalDebitPaise)}',
-                style: figures,
-              ),
-              if (report.cashDebitPaise != report.digitalDebitPaise)
-                Text(
-                  report.cashDebitPaise > report.digitalDebitPaise
-                      ? 'More spending came from Cash this period.'
-                      : 'More spending came from Digital this period.',
-                ),
-            ],
-          ),
+        BalanceTrendCard(
+          report: report,
+          balance: balance,
+          label: _bucketLabel,
+          now: DateTime.now(),
+          onRecordTransaction: onRecordTransaction,
         ),
-        if (balance case final wallet?) ...[
-          const SizedBox(height: TrackXSpace.l),
-          _WalletDistribution(balance: wallet),
-        ],
+        const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading(
+          'Cash vs Digital',
+          description: 'Current wallet distribution',
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        CashDigitalDonutCard(
+          balance: balance,
+          onRecordTransaction: onRecordTransaction,
+        ),
+        const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading('Spending by payment method'),
+        const SizedBox(height: TrackXSpace.s),
+        SpendingByMethodCard(
+          cashDebitPaise: report.cashDebitPaise,
+          digitalDebitPaise: report.digitalDebitPaise,
+          onRecordTransaction: onRecordTransaction,
+        ),
       ],
-    );
-  }
-}
-
-class _WalletDistribution extends StatelessWidget {
-  const _WalletDistribution({required this.balance});
-
-  final WalletBalance balance;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
-    final (cash, digital) = (balance.cashPaise, balance.digitalPaise);
-    final positive = cash > 0 && digital > 0;
-    final cashShare = positive ? (100 * cash / balance.totalPaise).round() : 0;
-    return FinancePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const FinanceHeading(
-            'Wallet distribution',
-            description: 'Current balance',
-          ),
-          if (positive)
-            SizedBox(
-              height: 144,
-              child: PieChart(
-                PieChartData(
-                  centerSpaceRadius: 38,
-                  sectionsSpace: 3,
-                  sections: [
-                    PieChartSectionData(
-                      value: cash.toDouble(),
-                      color: colors.primary,
-                      radius: 21,
-                      showTitle: false,
-                    ),
-                    PieChartSectionData(
-                      value: digital.toDouble(),
-                      color: colors.outline,
-                      radius: 21,
-                      showTitle: false,
-                    ),
-                  ],
-                ),
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-              ),
-            ),
-          const SizedBox(height: TrackXSpace.s),
-          Text(
-            'Cash  ${formatRupees(cash)}${positive ? ' · $cashShare%' : ''}',
-            style: figures,
-          ),
-          Text(
-            'Digital  ${formatRupees(digital)}${positive ? ' · ${100 - cashShare}%' : ''}',
-            style: figures,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FlowChart extends StatefulWidget {
-  const _FlowChart({required this.buckets, required this.label});
-
-  final List<CashFlowBucket> buckets;
-  final String Function(DateTime) label;
-
-  @override
-  State<_FlowChart> createState() => _FlowChartState();
-}
-
-class _FlowChartState extends State<_FlowChart> {
-  final _scroll = ScrollController(keepScrollOffset: false);
-  int? _highlighted;
-  double? _viewport;
-
-  @override
-  void didUpdateWidget(covariant _FlowChart oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.buckets != widget.buckets) {
-      _viewport = null;
-      _highlighted = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _showLatestActivity(double viewport, double width) {
-    if (_viewport == viewport) return;
-    _viewport = viewport;
-    final buckets = widget.buckets;
-    final active = buckets.lastIndexWhere(
-      (bucket) => bucket.creditPaise > 0 || bucket.debitPaise > 0,
-    );
-    if (active < 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !_scroll.hasClients ||
-          widget.buckets != buckets ||
-          _viewport != viewport) {
-        return;
-      }
-      final focus = (active + .5) * width / buckets.length;
-      final limit = _scroll.position.maxScrollExtent;
-      _scroll.jumpTo((focus - viewport * .75).clamp(0.0, limit).toDouble());
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final buckets = widget.buckets;
-    final palette = TrackXColors.of(context);
-    final highest = buckets.fold(
-      0,
-      (highest, bucket) =>
-          max(highest, max(bucket.creditPaise, bucket.debitPaise)),
-    );
-    return Semantics(
-      label: 'Cash flow chart. Credit and debit amounts are available by interval below.',
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = max(constraints.maxWidth, buckets.length * 32.0);
-          _showLatestActivity(constraints.maxWidth, width);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (width > constraints.maxWidth)
-                Text(
-                  'Scroll to explore all intervals',
-                  style: theme.textTheme.bodySmall,
-                ),
-              SingleChildScrollView(
-                controller: _scroll,
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(
-                  width: width,
-                  height: 220,
-                  child: BarChart(
-                    BarChartData(
-                      minY: 0,
-                      maxY: highest / 100 * 1.12,
-                      borderData: FlBorderData(show: false),
-                      gridData: const FlGridData(drawVerticalLine: false),
-                      titlesData: FlTitlesData(
-                        topTitles: const AxisTitles(),
-                        leftTitles: const AxisTitles(),
-                        rightTitles: const AxisTitles(),
-                        bottomTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            getTitlesWidget: (value, meta) {
-                              final index = value.toInt();
-                              if (index < 0 ||
-                                  index >= buckets.length ||
-                                  index % 2 != 0) {
-                                return const SizedBox.shrink();
-                              }
-                              return Text(
-                                widget.label(buckets[index].start),
-                                style: Theme.of(context).textTheme.labelSmall,
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      barTouchData: BarTouchData(
-                        touchCallback: (event, response) {
-                          final next = event.isInterestedForInteractions
-                              ? response?.spot?.touchedBarGroupIndex
-                              : null;
-                          if (next != _highlighted) {
-                            setState(() => _highlighted = next);
-                          }
-                        },
-                        touchTooltipData: BarTouchTooltipData(
-                          fitInsideHorizontally: true,
-                          fitInsideVertically: true,
-                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                            final bucket = buckets[group.x];
-                            final amount = rodIndex == 0
-                                ? bucket.creditPaise
-                                : bucket.debitPaise;
-                            final direction = rodIndex == 0
-                                ? 'Credit'
-                                : 'Debit';
-                            return BarTooltipItem(
-                              '$direction ${formatRupees(amount)}',
-                              TrackXTypography.chartTooltip(
-                                theme.textTheme,
-                                colors.onSurface,
-                              ),
-                            );
-                          },
-                          getTooltipColor: (group) =>
-                              colors.surfaceContainerHigh,
-                        ),
-                      ),
-                      barGroups: [
-                        for (var index = 0; index < buckets.length; index++)
-                          BarChartGroupData(
-                            x: index,
-                            barRods: [
-                              BarChartRodData(
-                                toY: buckets[index].creditPaise / 100,
-                                color:
-                                    _highlighted == null ||
-                                        _highlighted == index
-                                    ? palette.credit
-                                    : palette.credit.withValues(alpha: .38),
-                                width: 7,
-                              ),
-                              BarChartRodData(
-                                toY: buckets[index].debitPaise / 100,
-                                color:
-                                    _highlighted == null ||
-                                        _highlighted == index
-                                    ? palette.debit
-                                    : palette.debit.withValues(alpha: .38),
-                                width: 7,
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
     );
   }
 }

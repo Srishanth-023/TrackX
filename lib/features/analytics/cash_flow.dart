@@ -78,11 +78,24 @@ DateTime shiftReport(ReportPeriod period, DateTime anchor, int step) {
 }
 
 class CashFlowBucket {
-  const CashFlowBucket(this.start, this.creditPaise, this.debitPaise);
+  const CashFlowBucket(
+    this.start,
+    this.creditPaise,
+    this.debitPaise, [
+    this.netDeltaPaise = 0,
+  ]);
 
   final DateTime start;
   final int creditPaise;
   final int debitPaise;
+  final int netDeltaPaise;
+}
+
+class BalancePoint {
+  const BalancePoint(this.timestamp, this.totalPaise);
+
+  final DateTime timestamp;
+  final int totalPaise;
 }
 
 class CashFlowReport {
@@ -131,6 +144,7 @@ CashFlowReport summarize(
 
   final credit = List<int>.filled(buckets.length, 0);
   final debit = List<int>.filled(buckets.length, 0);
+  final netDelta = List<int>.filled(buckets.length, 0);
   var cashDebit = 0;
   var digitalDebit = 0;
   var adjustments = 0;
@@ -138,6 +152,14 @@ CashFlowReport summarize(
 
   for (final entry in entries) {
     if (!window.contains(entry.occurredAt)) continue;
+    final bucket = buckets.lastIndexWhere(
+      (boundary) => !entry.occurredAt.isBefore(boundary),
+    );
+    if (bucket >= 0) {
+      netDelta[bucket] +=
+          entry.contributionTo(WalletKind.cash) +
+          entry.contributionTo(WalletKind.digital);
+    }
     if (entry.kind == EntryKind.transfer) {
       transfers++;
       continue;
@@ -146,9 +168,6 @@ CashFlowReport summarize(
       adjustments++;
       continue;
     }
-    final bucket = buckets.lastIndexWhere(
-      (boundary) => !entry.occurredAt.isBefore(boundary),
-    );
     if (entry.kind == EntryKind.credit) {
       credit[bucket] += entry.amountPaise;
     } else {
@@ -165,7 +184,12 @@ CashFlowReport summarize(
     window: window,
     buckets: List.unmodifiable([
       for (var index = 0; index < buckets.length; index++)
-        CashFlowBucket(buckets[index], credit[index], debit[index]),
+        CashFlowBucket(
+          buckets[index],
+          credit[index],
+          debit[index],
+          netDelta[index],
+        ),
     ]),
     creditPaise: credit.fold(0, (sum, amount) => sum + amount),
     cashDebitPaise: cashDebit,
@@ -207,4 +231,37 @@ Future<CashFlowReport> loadCashFlow(
     next = page.next;
   } while (next != null);
   return summarize(period, window, entries.values);
+}
+
+/// Reconstructs exact end-of-bucket total balances for the active period by
+/// walking backward from the authoritative [currentTotalPaise]. Returns an empty
+/// list when [now] lies outside [report.window] so historical balances are not
+/// fabricated without an anchor.
+List<BalancePoint> balanceTrend(
+  CashFlowReport report, {
+  required int? currentTotalPaise,
+  required DateTime now,
+}) {
+  if (currentTotalPaise == null ||
+      !report.window.contains(now) ||
+      report.buckets.isEmpty) {
+    return const [];
+  }
+  final lastIndex = report.buckets.lastIndexWhere(
+    (bucket) => !bucket.start.isAfter(now),
+  );
+  if (lastIndex < 0) return const [];
+
+  var running = currentTotalPaise;
+  for (var index = report.buckets.length - 1; index > lastIndex; index--) {
+    running -= report.buckets[index].netDeltaPaise;
+  }
+
+  final points = List<BalancePoint?>.filled(lastIndex + 1, null);
+  for (var index = lastIndex; index >= 0; index--) {
+    final bucket = report.buckets[index];
+    points[index] = BalancePoint(bucket.start, running);
+    running -= bucket.netDeltaPaise;
+  }
+  return List.unmodifiable(points.cast<BalancePoint>());
 }

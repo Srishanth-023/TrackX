@@ -1,0 +1,696 @@
+import 'dart:math';
+
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_theme.dart';
+import '../../app/trackx_typography.dart';
+import '../../core/format_rupees.dart';
+import '../home/home_view_model.dart';
+import 'cash_flow.dart';
+
+class CreditDebitBarChart extends StatefulWidget {
+  const CreditDebitBarChart({
+    super.key,
+    required this.buckets,
+    required this.label,
+  });
+
+  final List<CashFlowBucket> buckets;
+  final String Function(DateTime) label;
+
+  @override
+  State<CreditDebitBarChart> createState() => _CreditDebitBarChartState();
+}
+
+class _CreditDebitBarChartState extends State<CreditDebitBarChart> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  int? _highlighted;
+  double? _viewport;
+
+  @override
+  void didUpdateWidget(covariant CreditDebitBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.buckets != widget.buckets) {
+      _viewport = null;
+      _highlighted = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _showLatestActivity(double viewport, double width) {
+    if (_viewport == viewport) return;
+    _viewport = viewport;
+    final buckets = widget.buckets;
+    final active = buckets.lastIndexWhere(
+      (bucket) => bucket.creditPaise > 0 || bucket.debitPaise > 0,
+    );
+    if (active < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          widget.buckets != buckets ||
+          _viewport != viewport) {
+        return;
+      }
+      final focus = (active + .5) * width / buckets.length;
+      final limit = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo((focus - viewport * .75).clamp(0.0, limit).toDouble());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final buckets = widget.buckets;
+    final palette = TrackXColors.of(context);
+    final highest = buckets.fold(
+      0,
+      (highest, bucket) =>
+          max(highest, max(bucket.creditPaise, bucket.debitPaise)),
+    );
+    return Semantics(
+      label: 'Cash flow chart. Credit and debit amounts are available by interval below.',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = max(constraints.maxWidth, buckets.length * 32.0);
+          _showLatestActivity(constraints.maxWidth, width);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (width > constraints.maxWidth)
+                Text(
+                  'Scroll to explore all intervals',
+                  style: theme.textTheme.bodySmall,
+                ),
+              SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: width,
+                  height: 220,
+                  child: BarChart(
+                    BarChartData(
+                      minY: 0,
+                      maxY: max(1.0, highest / 100 * 1.12),
+                      borderData: FlBorderData(show: false),
+                      gridData: const FlGridData(drawVerticalLine: false),
+                      titlesData: FlTitlesData(
+                        topTitles: const AxisTitles(),
+                        leftTitles: const AxisTitles(),
+                        rightTitles: const AxisTitles(),
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            getTitlesWidget: (value, meta) {
+                              final index = value.toInt();
+                              if (index < 0 ||
+                                  index >= buckets.length ||
+                                  index % 2 != 0) {
+                                return const SizedBox.shrink();
+                              }
+                              return Text(
+                                widget.label(buckets[index].start),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      barTouchData: BarTouchData(
+                        touchCallback: (event, response) {
+                          final next = event.isInterestedForInteractions
+                              ? response?.spot?.touchedBarGroupIndex
+                              : null;
+                          if (next != _highlighted) {
+                            setState(() => _highlighted = next);
+                          }
+                        },
+                        touchTooltipData: BarTouchTooltipData(
+                          fitInsideHorizontally: true,
+                          fitInsideVertically: true,
+                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                            final bucket = buckets[group.x];
+                            final amount = rodIndex == 0
+                                ? bucket.creditPaise
+                                : bucket.debitPaise;
+                            final direction = rodIndex == 0
+                                ? 'Credit'
+                                : 'Debit';
+                            return BarTooltipItem(
+                              '$direction ${formatRupees(amount)}',
+                              TrackXTypography.chartTooltip(
+                                theme.textTheme,
+                                colors.onSurface,
+                              ),
+                            );
+                          },
+                          getTooltipColor: (group) =>
+                              colors.surfaceContainerHigh,
+                        ),
+                      ),
+                      barGroups: [
+                        for (var index = 0; index < buckets.length; index++)
+                          BarChartGroupData(
+                            x: index,
+                            barRods: [
+                              BarChartRodData(
+                                toY: buckets[index].creditPaise / 100,
+                                color:
+                                    _highlighted == null ||
+                                        _highlighted == index
+                                    ? palette.credit
+                                    : palette.credit.withValues(alpha: .38),
+                                width: 7,
+                              ),
+                              BarChartRodData(
+                                toY: buckets[index].debitPaise / 100,
+                                color:
+                                    _highlighted == null ||
+                                        _highlighted == index
+                                    ? palette.debit
+                                    : palette.debit.withValues(alpha: .38),
+                                width: 7,
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class BalanceTrendCard extends StatelessWidget {
+  const BalanceTrendCard({
+    super.key,
+    required this.report,
+    required this.balance,
+    required this.label,
+    required this.now,
+    this.onRecordTransaction,
+  });
+
+  final CashFlowReport report;
+  final WalletBalance? balance;
+  final String Function(DateTime) label;
+  final DateTime now;
+  final VoidCallback? onRecordTransaction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final figures = TrackXTypography.financial(theme.textTheme.bodySmall!);
+    final points = balanceTrend(
+      report,
+      currentTotalPaise: balance?.totalPaise,
+      now: now,
+    );
+
+    if (points.isEmpty) {
+      return FinanceState(
+        icon: Icons.show_chart_rounded,
+        title: 'Balance trend unavailable for this period.',
+        detail: 'Historical balance trend is shown for the active reporting period.',
+      );
+    }
+
+    final hasNonZero = points.any((point) => point.totalPaise != 0);
+    if (!hasNonZero) {
+      return FinanceState(
+        icon: Icons.show_chart_rounded,
+        title: 'No balance history yet.',
+        detail:
+            'Balance trend populates automatically when you record activity.',
+        action: onRecordTransaction == null
+            ? null
+            : TextButton(
+                onPressed: onRecordTransaction,
+                child: const Text('Go to Home to record'),
+              ),
+      );
+    }
+
+    final minPaise = points.map((p) => p.totalPaise).reduce(min);
+    final maxPaise = points.map((p) => p.totalPaise).reduce(max);
+    final span = maxPaise - minPaise;
+    final pad = max(100, (span * 0.15).round());
+    final minY = max(0, minPaise - pad) / 100;
+    final maxY = (maxPaise + pad) / 100;
+    final lineColor = theme.brightness == Brightness.dark
+        ? colors.primary
+        : TrackXColors.hero;
+    final step = max(1, (points.length / 5).ceil());
+
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: TrackXSpace.l,
+            runSpacing: TrackXSpace.xs,
+            children: [
+              Text(
+                'Start ${formatRupees(points.first.totalPaise)}',
+                style: figures,
+              ),
+              Text(
+                'Latest ${formatRupees(points.last.totalPaise)}',
+                style: figures.copyWith(color: lineColor),
+              ),
+            ],
+          ),
+          const SizedBox(height: TrackXSpace.m),
+          Semantics(
+            label:
+                'Balance trend chart from ${formatRupees(points.first.totalPaise)} to ${formatRupees(points.last.totalPaise)}.',
+            child: SizedBox(
+              height: 180,
+              child: LineChart(
+                LineChartData(
+                  minX: 0,
+                  maxX: max(1, points.length - 1).toDouble(),
+                  minY: minY,
+                  maxY: maxY <= minY ? minY + 10 : maxY,
+                  borderData: FlBorderData(show: false),
+                  gridData: const FlGridData(drawVerticalLine: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(),
+                    leftTitles: const AxisTitles(),
+                    rightTitles: const AxisTitles(),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        interval: 1,
+                        getTitlesWidget: (value, meta) {
+                          final index = value.toInt();
+                          if (index < 0 ||
+                              index >= points.length ||
+                              (index % step != 0 &&
+                                  index != points.length - 1)) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              label(points[index].timestamp),
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  lineTouchData: LineTouchData(
+                    touchTooltipData: LineTouchTooltipData(
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      getTooltipColor: (_) => colors.surfaceContainerHigh,
+                      getTooltipItems: (spots) => [
+                        for (final spot in spots)
+                          LineTooltipItem(
+                            '${label(points[spot.x.toInt()].timestamp)} · ${formatRupees(points[spot.x.toInt()].totalPaise)}',
+                            TrackXTypography.chartTooltip(
+                              theme.textTheme,
+                              colors.onSurface,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  lineBarsData: [
+                    LineChartBarData(
+                      spots: [
+                        for (var index = 0; index < points.length; index++)
+                          FlSpot(
+                            index.toDouble(),
+                            points[index].totalPaise / 100,
+                          ),
+                      ],
+                      isCurved: points.length > 2,
+                      preventCurveOverShooting: true,
+                      color: lineColor,
+                      barWidth: 2.5,
+                      isStrokeCapRound: true,
+                      dotData: FlDotData(show: points.length <= 2),
+                      belowBarData: BarAreaData(
+                        show: true,
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            lineColor.withValues(alpha: 0.16),
+                            lineColor.withValues(alpha: 0.01),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CashDigitalDonutCard extends StatefulWidget {
+  const CashDigitalDonutCard({
+    super.key,
+    required this.balance,
+    this.onRecordTransaction,
+  });
+
+  final WalletBalance? balance;
+  final VoidCallback? onRecordTransaction;
+
+  @override
+  State<CashDigitalDonutCard> createState() => _CashDigitalDonutCardState();
+}
+
+class _CashDigitalDonutCardState extends State<CashDigitalDonutCard> {
+  int? _touched;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
+    final wallet = widget.balance;
+
+    if (wallet == null) {
+      return const FinanceState(
+        icon: Icons.pie_chart_outline_rounded,
+        title: 'Wallet balances unavailable.',
+        detail: 'Check your connection and refresh to see Cash vs Digital.',
+      );
+    }
+
+    final cash = wallet.cashPaise;
+    final digital = wallet.digitalPaise;
+    final total = wallet.totalPaise;
+
+    if (cash == 0 && digital == 0) {
+      return FinanceState(
+        icon: Icons.pie_chart_outline_rounded,
+        title: 'No wallet balances yet.',
+        detail: 'Add funds to Cash or Digital to see your wallet distribution.',
+        action: widget.onRecordTransaction == null
+            ? null
+            : TextButton(
+                onPressed: widget.onRecordTransaction,
+                child: const Text('Go to Home to record'),
+              ),
+      );
+    }
+
+    final validProportions = cash >= 0 && digital >= 0 && total > 0;
+    final cashShare = validProportions ? (100 * cash / total).round() : 0;
+    final digitalShare = validProportions ? 100 - cashShare : 0;
+    final dark = theme.brightness == Brightness.dark;
+    final cashColor = dark ? colors.primary : TrackXColors.hero;
+    final digitalColor = dark
+        ? const Color(0xFF6B63B5)
+        : const Color(0xFFA59EF2);
+
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (validProportions) ...[
+            SizedBox(
+              height: 172,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  PieChart(
+                    PieChartData(
+                      centerSpaceRadius: 46,
+                      sectionsSpace: cash > 0 && digital > 0 ? 3 : 0,
+                      pieTouchData: PieTouchData(
+                        touchCallback: (event, response) {
+                          final next = event.isInterestedForInteractions
+                              ? response?.touchedSection?.touchedSectionIndex
+                              : null;
+                          if (next != _touched) setState(() => _touched = next);
+                        },
+                      ),
+                      sections: [
+                        if (cash > 0)
+                          PieChartSectionData(
+                            value: cash.toDouble(),
+                            color: cashColor,
+                            radius: _touched == 0 ? 28 : 23,
+                            showTitle: false,
+                          ),
+                        if (digital > 0)
+                          PieChartSectionData(
+                            value: digital.toDouble(),
+                            color: digitalColor,
+                            radius: _touched == (cash > 0 ? 1 : 0) ? 28 : 23,
+                            showTitle: false,
+                          ),
+                      ],
+                    ),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Total', style: theme.textTheme.labelSmall),
+                      Text(
+                        formatRupees(total),
+                        style: TrackXTypography.financial(
+                          theme.textTheme.titleSmall!,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: TrackXSpace.m),
+          ],
+          _LegendRow(
+            color: cashColor,
+            label: 'Cash',
+            value:
+                '${formatRupees(cash)}${validProportions ? ' · $cashShare%' : ''}',
+            style: figures,
+          ),
+          const SizedBox(height: TrackXSpace.xs),
+          _LegendRow(
+            color: digitalColor,
+            label: 'Digital',
+            value:
+                '${formatRupees(digital)}${validProportions ? ' · $digitalShare%' : ''}',
+            style: figures,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SpendingByMethodCard extends StatelessWidget {
+  const SpendingByMethodCard({
+    super.key,
+    required this.cashDebitPaise,
+    required this.digitalDebitPaise,
+    this.onRecordTransaction,
+  });
+
+  final int cashDebitPaise;
+  final int digitalDebitPaise;
+  final VoidCallback? onRecordTransaction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final total = cashDebitPaise + digitalDebitPaise;
+
+    if (total <= 0) {
+      return FinanceState(
+        icon: Icons.payments_outlined,
+        title: 'No spending in this period.',
+        detail: 'Debits from Cash or Digital appear here. Transfers and adjustments are excluded.',
+        action: onRecordTransaction == null
+            ? null
+            : TextButton(
+                onPressed: onRecordTransaction,
+                child: const Text('Go to Home to record'),
+              ),
+      );
+    }
+
+    final cashPercent = (100 * cashDebitPaise / total).round();
+    final digitalPercent = 100 - cashPercent;
+    final dark = theme.brightness == Brightness.dark;
+    final cashColor = dark ? colors.primary : TrackXColors.hero;
+    final digitalColor = dark
+        ? const Color(0xFF6B63B5)
+        : const Color(0xFFA59EF2);
+
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _MethodBar(
+            label: 'Cash',
+            amountPaise: cashDebitPaise,
+            percent: cashPercent,
+            fraction: cashDebitPaise / total,
+            color: cashColor,
+          ),
+          const SizedBox(height: TrackXSpace.m),
+          _MethodBar(
+            label: 'Digital',
+            amountPaise: digitalDebitPaise,
+            percent: digitalPercent,
+            fraction: digitalDebitPaise / total,
+            color: digitalColor,
+          ),
+          if (cashDebitPaise != digitalDebitPaise) ...[
+            const SizedBox(height: TrackXSpace.m),
+            Text(
+              cashDebitPaise > digitalDebitPaise
+                  ? 'More spending came from Cash this period.'
+                  : 'More spending came from Digital this period.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MethodBar extends StatelessWidget {
+  const _MethodBar({
+    required this.label,
+    required this.amountPaise,
+    required this.percent,
+    required this.fraction,
+    required this.color,
+  });
+
+  final String label;
+  final int amountPaise;
+  final int percent;
+  final double fraction;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      label: '$label spending ${formatRupees(amountPaise)}, $percent percent',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: TrackXSpace.s,
+              runSpacing: TrackXSpace.xs,
+              children: [
+                Text(label, style: theme.textTheme.titleSmall),
+                Text(
+                  '${formatRupees(amountPaise)} · $percent%',
+                  style: figures,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: TrackXSpace.xs),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              height: 10,
+              width: double.infinity,
+              color: colors.surfaceContainer,
+              alignment: AlignmentDirectional.centerStart,
+              child: AnimatedFractionallySizedBox(
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                widthFactor: fraction.clamp(0.0, 1.0),
+                child: Container(color: color),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendRow extends StatelessWidget {
+  const _LegendRow({
+    required this.color,
+    required this.label,
+    required this.value,
+    required this.style,
+  });
+
+  final Color color;
+  final String label;
+  final String value;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: TrackXSpace.s,
+      runSpacing: TrackXSpace.xs,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: TrackXSpace.s),
+            Text(label, style: style),
+          ],
+        ),
+        Text(value, style: style),
+      ],
+    ),
+  );
+}

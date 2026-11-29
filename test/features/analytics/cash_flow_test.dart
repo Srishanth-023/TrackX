@@ -153,6 +153,67 @@ void main() {
       }
     },
   );
+
+  test(
+    'balanceTrend reconstructs exact balances and omits unanchored periods',
+    () {
+      final anchor = reportingDate(2026, 11, 29, 14);
+      final window = reportWindow(ReportPeriod.daily, anchor);
+      final report = summarize(ReportPeriod.daily, window, [
+        entry(
+          'c1',
+          EntryKind.credit,
+          WalletKind.cash,
+          5000,
+          reportingDate(2026, 11, 29, 9),
+        ),
+        entry(
+          't1',
+          EntryKind.transfer,
+          WalletKind.cash,
+          2000,
+          reportingDate(2026, 11, 29, 10),
+        ),
+        entry(
+          'd1',
+          EntryKind.debit,
+          WalletKind.digital,
+          1200,
+          reportingDate(2026, 11, 29, 11),
+        ),
+        entry(
+          'a1',
+          EntryKind.adjustment,
+          WalletKind.cash,
+          300,
+          reportingDate(2026, 11, 29, 12),
+        ),
+      ]);
+      // Total at 14:00 is 10000 paise; opening before 09:00 was 10000 - 5000 + 1200 - 300 = 5900.
+      final points = balanceTrend(
+        report,
+        currentTotalPaise: 10000,
+        now: anchor,
+      );
+      expect(points, hasLength(15));
+      expect(points[8].totalPaise, 5900);
+      expect(points[9].totalPaise, 10900);
+      expect(points[10].totalPaise, 10900); // transfer leaves total unchanged
+      expect(points[11].totalPaise, 9700);
+      expect(points[12].totalPaise, 10000);
+      expect(points.last.totalPaise, 10000);
+
+      // Past period without an anchor must not fabricate historical balances.
+      expect(
+        balanceTrend(
+          report,
+          currentTotalPaise: 10000,
+          now: anchor.add(const Duration(days: 2)),
+        ),
+        isEmpty,
+      );
+    },
+  );
 }
 
 class _SyntheticPages extends _PageRepository {
