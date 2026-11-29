@@ -37,8 +37,8 @@
                                                 "productionReady":  false
                                             },
                            "mock":  {
-                                        "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-79fa3d75ba10.apk",
-                                        "sha256":  "79fa3d75ba108dc324dd5d618caab20ccf9a39c4d7e9e3ee4d21a9859d17d017",
+                                        "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-9ca5db7b40a1.apk",
+                                        "sha256":  "9ca5db7b40a1fabf336295a56fff9bd4de5c15be27624b39e217efccc7183bbf",
                                         "signing":  "debug-signed",
                                         "verification":  "artifact-checks-passed",
                                         "productionReady":  false

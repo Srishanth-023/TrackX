@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -6,6 +8,20 @@ plugins {
 
 fun signingValue(name: String): String = providers.environmentVariable(name).orNull
     ?: error("Missing Android signing setting $name")
+
+fun decodeDartDefines(raw: String?): Map<String, String> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return raw.split(",").mapNotNull { entry ->
+        val decoded = try {
+            String(Base64.getDecoder().decode(entry.trim()), Charsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            return@mapNotNull null
+        }
+        val equals = decoded.indexOf('=')
+        if (equals <= 0) return@mapNotNull null
+        decoded.substring(0, equals) to decoded.substring(equals + 1)
+    }.toMap()
+}
 
 android {
     namespace = "com.srishanth.trackx"
@@ -23,8 +39,17 @@ android {
     }
 
     defaultConfig {
-        val selectedId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID")
-            .orElse("com.srishanth.trackx").get()
+        val dartDefines = decodeDartDefines(project.findProperty("dart-defines")?.toString())
+        val envId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID").orNull
+            ?.takeIf { it.isNotBlank() }
+        val dartId = dartDefines["TRACKX_ANDROID_APPLICATION_ID"]?.takeIf { it.isNotBlank() }
+        val dartEnv = dartDefines["TRACKX_ENV"]?.trim()?.lowercase()
+        val usbEmulator = dartDefines["TRACKX_EMULATOR_USB"] == "true"
+        val selectedId = envId ?: dartId ?: when {
+            dartEnv == "mock" || dartEnv == "preview" -> "com.srishanth.trackx.mock"
+            usbEmulator -> "com.srishanth.trackx.usbtest"
+            else -> "com.srishanth.trackx"
+        }
         applicationId = selectedId
         manifestPlaceholders["trackxAppLabel"] = when (selectedId) {
             "com.srishanth.trackx.usbtest" -> "TrackX USB Test"
