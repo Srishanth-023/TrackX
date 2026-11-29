@@ -40,6 +40,9 @@ class LogsPage extends StatefulWidget {
 
 class _LogsPageState extends State<LogsPage> {
   List<LedgerEntry> _entries = const [];
+  List<LedgerEntry> _visible = const [];
+  List<String> _dayLabels = const [];
+  final Map<String, String> _searchIndex = {};
   LedgerCursor? _next;
   late LedgerIntent? _unconfirmed = widget.initialPending;
   final _search = TextEditingController();
@@ -51,6 +54,36 @@ class _LogsPageState extends State<LogsPage> {
   bool _loaded = false;
   String? _error;
   int _request = 0;
+
+  void _rebuildVisible({bool entriesChanged = false}) {
+    if (entriesChanged) {
+      _searchIndex.clear();
+      for (final entry in _entries) {
+        _searchIndex[entry.id] =
+            '${entry.note} ${entry.kind.label} ${entry.walletLabel}'
+                .toLowerCase();
+      }
+    }
+    final query = _search.text.trim().toLowerCase();
+    final filtered = <LedgerEntry>[];
+    final labels = <String>[];
+    for (final entry in _entries) {
+      if (_kind != null && entry.kind != _kind) continue;
+      if (_wallet != null &&
+          entry.wallet != _wallet &&
+          entry.destination != _wallet) {
+        continue;
+      }
+      if (query.isNotEmpty &&
+          !(_searchIndex[entry.id]?.contains(query) ?? false)) {
+        continue;
+      }
+      filtered.add(entry);
+      labels.add(reportingDateLabel(entry.occurredAt));
+    }
+    _visible = List<LedgerEntry>.unmodifiable(filtered);
+    _dayLabels = List<String>.unmodifiable(labels);
+  }
 
   @override
   void initState() {
@@ -71,6 +104,9 @@ class _LogsPageState extends State<LogsPage> {
         oldWidget.ledger != widget.ledger) {
       _request++;
       _entries = const [];
+      _visible = const [];
+      _dayLabels = const [];
+      _searchIndex.clear();
       _next = null;
       _loaded = false;
       _loading = false;
@@ -111,6 +147,7 @@ class _LogsPageState extends State<LogsPage> {
           known.putIfAbsent(entry.id, () => entry);
         }
         _entries = known.values.toList(growable: false);
+        _rebuildVisible(entriesChanged: true);
         _next = page.next;
         _loaded = true;
         _loading = false;
@@ -128,6 +165,9 @@ class _LogsPageState extends State<LogsPage> {
     setState(() {
       _range = value;
       _entries = const [];
+      _visible = const [];
+      _dayLabels = const [];
+      _searchIndex.clear();
       _next = null;
       _loaded = false;
     });
@@ -218,20 +258,8 @@ class _LogsPageState extends State<LogsPage> {
   @override
   Widget build(BuildContext context) {
     if (!widget.active && !_loaded) return const SizedBox.shrink();
-    final query = _search.text.trim().toLowerCase();
-    final visible = _entries
-        .where(
-          (entry) =>
-              (_kind == null || entry.kind == _kind) &&
-              (_wallet == null ||
-                  entry.wallet == _wallet ||
-                  entry.destination == _wallet) &&
-              (query.isEmpty ||
-                  '${entry.note} ${entry.kind.label} ${entry.walletLabel}'
-                      .toLowerCase()
-                      .contains(query)),
-        )
-        .toList(growable: false);
+    final query = _search.text.trim();
+    final visible = _visible;
     final hasFilters = _kind != null || _wallet != null || _range != null;
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
@@ -271,7 +299,7 @@ class _LogsPageState extends State<LogsPage> {
                         ],
                         TextField(
                           controller: _search,
-                          onChanged: (_) => setState(() {}),
+                          onChanged: (_) => setState(_rebuildVisible),
                           textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             labelText: 'Search loaded transactions',
@@ -281,7 +309,10 @@ class _LogsPageState extends State<LogsPage> {
                                 : IconButton(
                                     tooltip: 'Clear search',
                                     icon: const Icon(Icons.close),
-                                    onPressed: () => setState(_search.clear),
+                                    onPressed: () => setState(() {
+                                      _search.clear();
+                                      _rebuildVisible();
+                                    }),
                                   ),
                           ),
                         ),
@@ -302,14 +333,20 @@ class _LogsPageState extends State<LogsPage> {
                                 label: Text('Type · ${kind.label}'),
                                 deleteButtonTooltipMessage:
                                     'Remove transaction type filter',
-                                onDeleted: () => setState(() => _kind = null),
+                                onDeleted: () => setState(() {
+                                  _kind = null;
+                                  _rebuildVisible();
+                                }),
                               ),
                             if (_wallet case final wallet?)
                               InputChip(
                                 label: Text('Wallet · ${wallet.label}'),
                                 deleteButtonTooltipMessage:
                                     'Remove wallet filter',
-                                onDeleted: () => setState(() => _wallet = null),
+                                onDeleted: () => setState(() {
+                                  _wallet = null;
+                                  _rebuildVisible();
+                                }),
                               ),
                             if (_range case final range?)
                               InputChip(
@@ -353,9 +390,10 @@ class _LogsPageState extends State<LogsPage> {
                                     _ => kind.label,
                                   }),
                                   selected: _kind == kind,
-                                  onSelected: (value) => setState(
-                                    () => _kind = value ? kind : null,
-                                  ),
+                                  onSelected: (value) => setState(() {
+                                    _kind = value ? kind : null;
+                                    _rebuildVisible();
+                                  }),
                                 ),
                             ],
                           ),
@@ -367,9 +405,10 @@ class _LogsPageState extends State<LogsPage> {
                                 FilterChip(
                                   label: Text(wallet.label),
                                   selected: _wallet == wallet,
-                                  onSelected: (value) => setState(
-                                    () => _wallet = value ? wallet : null,
-                                  ),
+                                  onSelected: (value) => setState(() {
+                                    _wallet = value ? wallet : null;
+                                    _rebuildVisible();
+                                  }),
                                 ),
                             ],
                           ),
@@ -397,31 +436,31 @@ class _LogsPageState extends State<LogsPage> {
               itemCount: visible.length,
               itemBuilder: (context, index) {
                 final entry = visible[index];
-                final day = reportingDateLabel(entry.occurredAt);
-                final newDay =
-                    index == 0 ||
-                    day != reportingDateLabel(visible[index - 1].occurredAt);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (newDay)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: TrackXSpace.m,
-                          bottom: TrackXSpace.s,
+                final day = _dayLabels[index];
+                final newDay = index == 0 || day != _dayLabels[index - 1];
+                return RepaintBoundary(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (newDay)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: TrackXSpace.m,
+                            bottom: TrackXSpace.s,
+                          ),
+                          child: FinanceHeading(day),
                         ),
-                        child: FinanceHeading(day),
+                      FinancePanel(
+                        padding: EdgeInsets.zero,
+                        child: TransactionRow(
+                          key: ValueKey(entry.id),
+                          entry: entry,
+                          onTap: () => _details(entry),
+                        ),
                       ),
-                    FinancePanel(
-                      padding: EdgeInsets.zero,
-                      child: TransactionRow(
-                        key: ValueKey(entry.id),
-                        entry: entry,
-                        onTap: () => _details(entry),
-                      ),
-                    ),
-                    const SizedBox(height: TrackXSpace.xs),
-                  ],
+                      const SizedBox(height: TrackXSpace.xs),
+                    ],
+                  ),
                 );
               },
             ),

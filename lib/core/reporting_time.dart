@@ -1,12 +1,19 @@
-import 'package:timezone/data/latest.dart' as database;
 import 'package:timezone/timezone.dart' as tz;
 
-final reportingZone = _loadReportingZone();
-
-tz.Location _loadReportingZone() {
-  database.initializeTimeZones();
-  return tz.getLocation('Asia/Kolkata');
-}
+// Asia/Kolkata has maintained a fixed UTC+05:30 offset since 1945, so a single
+// static location avoids synchronously parsing the global tzdb on startup.
+final reportingZone = tz.Location(
+  'Asia/Kolkata',
+  [tz.minTime],
+  const [0],
+  const [
+    tz.TimeZone(
+      Duration(hours: 5, minutes: 30),
+      isDst: false,
+      abbreviation: 'IST',
+    ),
+  ],
+);
 
 tz.TZDateTime reportingTime(DateTime instant) =>
     tz.TZDateTime.from(instant, reportingZone);

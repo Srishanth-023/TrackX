@@ -36,9 +36,14 @@ class AnalyticsPage extends StatefulWidget {
 }
 
 class _AnalyticsPageState extends State<AnalyticsPage> {
+  static const _maxCachedReports = 12;
+
   ReportPeriod _period = ReportPeriod.general;
   DateTime _anchor = DateTime.now();
   Future<({CashFlowReport report, WalletBalance? balance})>? _result;
+  final Map<String, CashFlowReport> _reportCache = {};
+  WalletBalance? _cachedBalance;
+  bool _balanceLoaded = false;
   int _generation = 0;
   bool _loading = false;
 
@@ -55,6 +60,9 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         oldWidget.ledger != widget.ledger) {
       _generation++;
       _result = null;
+      _reportCache.clear();
+      _cachedBalance = null;
+      _balanceLoaded = false;
     } else if (!widget.active && _loading) {
       _generation++;
       _result = null;
@@ -62,22 +70,47 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     if (widget.active && _result == null) _result = _load();
   }
 
-  Future<({CashFlowReport report, WalletBalance? balance})> _load() async {
+  String _cacheKey(ReportPeriod period, DateWindow window) =>
+      '${period.name}:${window.start.millisecondsSinceEpoch}:${window.end.millisecondsSinceEpoch}';
+
+  void _storeCachedReport(String key, CashFlowReport report) {
+    _reportCache.remove(key);
+    _reportCache[key] = report;
+    if (_reportCache.length > _maxCachedReports) {
+      _reportCache.remove(_reportCache.keys.first);
+    }
+  }
+
+  Future<({CashFlowReport report, WalletBalance? balance})> _load({
+    bool forceRefresh = false,
+  }) async {
     final period = _period;
     final anchor = _anchor;
+    final window = reportWindow(period, anchor);
+    final key = _cacheKey(period, window);
+    if (!forceRefresh && _balanceLoaded && _reportCache.containsKey(key)) {
+      return (report: _reportCache[key]!, balance: _cachedBalance);
+    }
     final generation = ++_generation;
     bool isCurrent() => mounted && widget.active && generation == _generation;
     _loading = true;
     try {
-      final report = await loadCashFlow(
-        widget.ledger,
-        period,
-        anchor,
-        isCurrent: isCurrent,
-      );
+      final report = (!forceRefresh && _reportCache.containsKey(key))
+          ? _reportCache[key]!
+          : await loadCashFlow(
+              widget.ledger,
+              period,
+              anchor,
+              isCurrent: isCurrent,
+            );
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
-      final balance = await widget.home.wallet.readBalance();
+      _storeCachedReport(key, report);
+      final balance = (!forceRefresh && _balanceLoaded)
+          ? _cachedBalance
+          : await widget.home.wallet.readBalance();
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
+      _cachedBalance = balance;
+      _balanceLoaded = true;
       if (period == ReportPeriod.monthly &&
           report.window.contains(DateTime.now())) {
         widget.onMonthlySnapshot?.call(report);
@@ -88,11 +121,15 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     }
   }
 
-  void _change(ReportPeriod period, DateTime anchor) {
+  void _change(
+    ReportPeriod period,
+    DateTime anchor, {
+    bool forceRefresh = false,
+  }) {
     setState(() {
       _period = period;
       _anchor = anchor;
-      _result = _load();
+      _result = _load(forceRefresh: forceRefresh);
     });
   }
 
@@ -148,7 +185,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             TrackXHeaderAction(
               icon: Icons.refresh,
               tooltip: 'Refresh report',
-              onPressed: () => _change(_period, _anchor),
+              onPressed: () => _change(_period, _anchor, forceRefresh: true),
             ),
           ],
           child: Column(

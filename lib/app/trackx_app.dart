@@ -55,7 +55,7 @@ class _TrackXAppState extends State<TrackXApp> {
           .where((mode) => mode.name == name)
           .firstOrNull;
       if (mounted && !_appearanceChanged && saved != null) {
-        setState(() => _appearance.value = saved);
+        _appearance.value = saved;
       }
     } on PlatformException {
       // Light remains usable if the device cannot read its preference.
@@ -66,7 +66,7 @@ class _TrackXAppState extends State<TrackXApp> {
 
   Future<void> _setAppearance(ThemeMode mode) async {
     _appearanceChanged = true;
-    setState(() => _appearance.value = mode);
+    _appearance.value = mode;
     try {
       await _appearanceChannel.invokeMethod<void>('write', mode.name);
     } on PlatformException {
@@ -108,121 +108,124 @@ class _TrackXAppState extends State<TrackXApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'TrackX',
-      debugShowCheckedModeBanner: false,
-      theme: _lightTheme,
-      darkTheme: _darkTheme,
-      themeMode: _appearance.value,
-      scaffoldMessengerKey: _messenger,
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: trackxSystemBars(Theme.of(context)),
-        child: TrackXLaunch(
-          waitForHandoff: widget.waitForLaunchHandoff,
-          child: child!,
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: _appearance,
+      builder: (context, appearance, _) => MaterialApp(
+        title: 'TrackX',
+        debugShowCheckedModeBanner: false,
+        theme: _lightTheme,
+        darkTheme: _darkTheme,
+        themeMode: appearance,
+        scaffoldMessengerKey: _messenger,
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: trackxSystemBars(Theme.of(context)),
+          child: TrackXLaunch(
+            waitForHandoff: widget.waitForLaunchHandoff,
+            child: child!,
+          ),
         ),
-      ),
-      home: FutureBuilder<AppDependencies>(
-        future: _dependencies,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const StartupProgress(message: 'Starting TrackX');
-          }
-          final dependencies = snapshot.data;
-          if (dependencies != null) {
-            final onboarding = dependencies.onboarding;
-            if (onboarding != null) {
-              return SessionGate(
-                repository: onboarding.sessions,
-                accounts: onboarding.accounts,
-                onDeviceSettings: () =>
-                    _openDeviceSettings(context, dependencies.environment),
-                resetMockPassword: dependencies.resetMockPassword,
-                signInHelp: switch (dependencies.environment) {
-                  AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
-                  AppEnvironment.emulator =>
-                    const bool.fromEnvironment('TRACKX_EMULATOR_USB')
-                        ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
-                        : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
-                  _ => null,
-                },
-                home: (session, home) => _LedgerRecoveryGate(
-                  key: ValueKey(session.uid),
-                  ledger: dependencies.ledgerFor?.call(session.uid!),
+        home: FutureBuilder<AppDependencies>(
+          future: _dependencies,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const StartupProgress(message: 'Starting TrackX');
+            }
+            final dependencies = snapshot.data;
+            if (dependencies != null) {
+              final onboarding = dependencies.onboarding;
+              if (onboarding != null) {
+                return SessionGate(
+                  repository: onboarding.sessions,
+                  accounts: onboarding.accounts,
                   onDeviceSettings: () =>
                       _openDeviceSettings(context, dependencies.environment),
-                  builder: (ledger, pending) => AppShell(
-                    dependencies: AppDependencies(
-                      home: home,
-                      hasSampleData: false,
-                      environment: dependencies.environment,
+                  resetMockPassword: dependencies.resetMockPassword,
+                  signInHelp: switch (dependencies.environment) {
+                    AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
+                    AppEnvironment.emulator =>
+                      const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+                          ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
+                          : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
+                    _ => null,
+                  },
+                  home: (session, home) => _LedgerRecoveryGate(
+                    key: ValueKey(session.uid),
+                    ledger: dependencies.ledgerFor?.call(session.uid!),
+                    onDeviceSettings: () =>
+                        _openDeviceSettings(context, dependencies.environment),
+                    builder: (ledger, pending) => AppShell(
+                      dependencies: AppDependencies(
+                        home: home,
+                        hasSampleData: false,
+                        environment: dependencies.environment,
+                      ),
+                      signOut: onboarding.sessions.signOut,
+                      readProfile: () =>
+                          onboarding.accounts.readProfile(session.uid!),
+                      saveProfile: (previous, draft) => onboarding.accounts
+                          .updateProfile(session.uid!, previous, draft),
+                      email: session.email,
+                      resetPassword:
+                          session.email == null ||
+                              dependencies.environment == AppEnvironment.mock
+                          ? null
+                          : () => onboarding.sessions.sendPasswordReset(
+                              session.email!,
+                            ),
+                      ledger: ledger,
+                      initialPending: pending,
+                      appearance: appearance,
+                      onAppearance: _setAppearance,
                     ),
-                    signOut: onboarding.sessions.signOut,
-                    readProfile: () =>
-                        onboarding.accounts.readProfile(session.uid!),
-                    saveProfile: (previous, draft) => onboarding.accounts
-                        .updateProfile(session.uid!, previous, draft),
-                    email: session.email,
-                    resetPassword:
-                        session.email == null ||
-                            dependencies.environment == AppEnvironment.mock
-                        ? null
-                        : () => onboarding.sessions.sendPasswordReset(
-                            session.email!,
-                          ),
-                    ledger: ledger,
-                    initialPending: pending,
-                    appearance: _appearance.value,
-                    onAppearance: _setAppearance,
                   ),
-                ),
+                );
+              }
+              return AppShell(
+                dependencies: dependencies,
+                appearance: appearance,
+                onAppearance: _setAppearance,
               );
             }
-            return AppShell(
-              dependencies: dependencies,
-              appearance: _appearance.value,
-              onAppearance: _setAppearance,
-            );
-          }
-          final error = snapshot.error;
-          final badBuild = error is BuildConfigurationFailure;
-          return Scaffold(
-            appBar: AppBar(title: const Text('TrackX')),
-            body: SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  FinanceState(
-                    icon: Icons.cloud_off_outlined,
-                    title: badBuild
-                        ? 'Build configuration unavailable'
-                        : 'TrackX couldn’t start.',
-                    detail: badBuild
-                        ? '${error.message} Install a correctly configured TrackX build.'
-                        : error is OnboardingFailure
-                        ? error.message
-                        : 'Check your connection and try again.',
-                    action: badBuild
-                        ? null
-                        : FilledButton.tonal(
-                            onPressed: () {
-                              final retry = widget.initialize();
-                              setState(() {
-                                _dependencies = retry;
-                              });
-                            },
-                            child: const Text('Try again'),
-                          ),
-                  ),
-                  TextButton(
-                    onPressed: () => _openDeviceSettings(context, null),
-                    child: const Text('Device settings'),
-                  ),
-                ],
+            final error = snapshot.error;
+            final badBuild = error is BuildConfigurationFailure;
+            return Scaffold(
+              appBar: AppBar(title: const Text('TrackX')),
+              body: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    FinanceState(
+                      icon: Icons.cloud_off_outlined,
+                      title: badBuild
+                          ? 'Build configuration unavailable'
+                          : 'TrackX couldn’t start.',
+                      detail: badBuild
+                          ? '${error.message} Install a correctly configured TrackX build.'
+                          : error is OnboardingFailure
+                          ? error.message
+                          : 'Check your connection and try again.',
+                      action: badBuild
+                          ? null
+                          : FilledButton.tonal(
+                              onPressed: () {
+                                final retry = widget.initialize();
+                                setState(() {
+                                  _dependencies = retry;
+                                });
+                              },
+                              child: const Text('Try again'),
+                            ),
+                    ),
+                    TextButton(
+                      onPressed: () => _openDeviceSettings(context, null),
+                      child: const Text('Device settings'),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

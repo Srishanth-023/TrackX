@@ -241,11 +241,13 @@ class _HomePageState extends State<HomePage> {
                         title: 'No wallet balances are available yet.',
                       )
                     else if (balance != null) ...[
-                      _HeroBalance(
-                        balance: balance,
-                        visible: _showBalance,
-                        onVisibilityChanged: () =>
-                            setState(() => _showBalance = !_showBalance),
+                      RepaintBoundary(
+                        child: _HeroBalance(
+                          balance: balance,
+                          visible: _showBalance,
+                          onVisibilityChanged: () =>
+                              setState(() => _showBalance = !_showBalance),
+                        ),
                       ),
                       const SizedBox(height: TrackXSpace.l),
                       const FinanceHeading('Wallets'),

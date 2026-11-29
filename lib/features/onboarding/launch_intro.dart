@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -20,7 +22,7 @@ class _TrackXLaunchState extends State<TrackXLaunch>
   static final _launchTheme = trackxTheme(Brightness.light);
   late final _intro = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1120),
+    duration: const Duration(milliseconds: 820),
   );
 
   @override
@@ -177,6 +179,17 @@ class _MoneyTrails extends CustomPainter {
     required this.lilac,
   });
 
+  static final _incoming = Path()
+    ..moveTo(-55, 56)
+    ..cubicTo(-29, 56, -28, 18, 9, 18)
+    ..lineTo(84, 18);
+  static final _outgoing = Path()
+    ..moveTo(150, 66)
+    ..cubicTo(92, 65, 71, 107, 35, 87)
+    ..lineTo(84, 18);
+  static final _incomingMetric = _incoming.computeMetrics().single;
+  static final _outgoingMetric = _outgoing.computeMetrics().single;
+
   final double progress;
   final double opacity;
   final Color indigo;
@@ -188,18 +201,10 @@ class _MoneyTrails extends CustomPainter {
     final scale = size.width < 226 ? size.width / 226 : 1.0;
     canvas.translate(size.width / 2 - 50 * scale, size.height / 2 - 50 * scale);
     canvas.scale(scale);
-    final incoming = Path()
-      ..moveTo(-55, 56)
-      ..cubicTo(-29, 56, -28, 18, 9, 18)
-      ..lineTo(84, 18);
-    final outgoing = Path()
-      ..moveTo(150, 66)
-      ..cubicTo(92, 65, 71, 107, 35, 87)
-      ..lineTo(84, 18);
-    _drawTrail(canvas, incoming, color: indigo, start: .01, end: .58);
+    _drawTrail(canvas, _incomingMetric, color: indigo, start: .01, end: .58);
     _drawTrail(
       canvas,
-      outgoing,
+      _outgoingMetric,
       color: Color.lerp(indigo, lilac, .43)!,
       start: .08,
       end: .60,
@@ -208,7 +213,7 @@ class _MoneyTrails extends CustomPainter {
 
   void _drawTrail(
     Canvas canvas,
-    Path path, {
+    PathMetric metric, {
     required Color color,
     required double start,
     required double end,
@@ -219,7 +224,6 @@ class _MoneyTrails extends CustomPainter {
       curve: Curves.easeInOutCubic,
     ).transform(progress);
     if (travel == 0) return;
-    final metric = path.computeMetrics().single;
     final tail = (travel - .35).clamp(0.0, 1.0);
     final stroke = Paint()
       ..color = color.withValues(alpha: opacity)

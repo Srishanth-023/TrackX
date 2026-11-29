@@ -73,21 +73,21 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
 
   Future<T> _change<T>(FutureOr<T> Function(_WorkspaceState) update) {
     final next = _writes.then((_) async {
-      final before = _state.encode();
-      final updated = _WorkspaceState.decode(before);
+      final updated = _state.clone();
       final result = await update(updated);
-      final payload = updated.encode();
-      if (payload != before) {
-        try {
-          await _storage.write(payload);
-        } on PlatformException {
-          // A failed acknowledgment can follow a durable atomic replacement.
-          if (await _storage.read() != payload) rethrow;
-        }
-        final changedAccount = _state.uid != updated.uid;
-        _state = updated;
-        if (changedAccount) _sessions.add(_session);
+      if (!updated.changed && _state.uid == updated.uid) {
+        return result;
       }
+      final payload = updated.encode();
+      try {
+        await _storage.write(payload);
+      } on PlatformException {
+        // A failed acknowledgment can follow a durable atomic replacement.
+        if (await _storage.read() != payload) rethrow;
+      }
+      final changedAccount = _state.uid != updated.uid;
+      _state = updated;
+      if (changedAccount) _sessions.add(_session);
       return result;
     });
     _writes = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -111,7 +111,8 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
           salt: salt,
           digest: digest,
         )
-        ..uid = uid;
+        ..uid = uid
+        ..changed = true;
       return uid;
     });
   }
@@ -169,11 +170,17 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
       account
         ..salt = salt
         ..digest = digest;
+      state.changed = true;
     });
   }
 
   @override
-  Future<void> signOut() => _change((state) => state.uid = null);
+  Future<void> signOut() => _change((state) {
+    if (state.uid != null) {
+      state.uid = null;
+      state.changed = true;
+    }
+  });
 
   @override
   Future<bool> isInitialized(String uid) async =>
@@ -186,6 +193,7 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
     _validateProfile(draft);
     account.profile = draft;
     if (account.email == 'sample@example.test') _seed(account);
+    state.changed = true;
   });
 
   @override
@@ -209,6 +217,7 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
     }
     _validateProfile(draft);
     account.profile = draft;
+    state.changed = true;
   });
 
   static void _validateProfile(ProfileDraft draft) {
@@ -260,6 +269,14 @@ class _WorkspaceState {
 
   String? uid;
   final Map<String, _MockAccount> accounts;
+  bool changed = false;
+
+  _WorkspaceState clone() => _WorkspaceState(
+    uid: uid,
+    accounts: {
+      for (final entry in accounts.entries) entry.key: entry.value.clone(),
+    },
+  );
 
   _MockAccount accountFor(String uid) {
     final account = accounts[uid];
@@ -313,13 +330,32 @@ class _MockAccount {
   int digitalPaise;
   final Map<String, LedgerEntry> entries;
   final Map<String, String> receipts;
+  List<LedgerEntry>? _sortedEntries;
 
-  void commit(LedgerIntent intent) {
+  _MockAccount clone() => _MockAccount(
+    email: email,
+    salt: salt,
+    digest: digest,
+    profile: profile,
+    cashPaise: cashPaise,
+    digitalPaise: digitalPaise,
+    entries: Map<String, LedgerEntry>.of(entries),
+    receipts: Map<String, String>.of(receipts),
+  ).._sortedEntries = _sortedEntries;
+
+  List<LedgerEntry> get sortedEntries =>
+      _sortedEntries ??= entries.values.toList()
+        ..sort((left, right) {
+          final byDate = right.occurredAt.compareTo(left.occurredAt);
+          return byDate == 0 ? right.id.compareTo(left.id) : byDate;
+        });
+
+  bool commit(LedgerIntent intent) {
     intent.validate();
     final payload = jsonEncode(intent.toRecoveryJson());
     final receipt = receipts[intent.operationId];
     if (receipt != null) {
-      if (receipt == payload) return;
+      if (receipt == payload) return false;
       throw const LedgerFailure(
         'This operation ID belongs to a different request.',
       );
@@ -337,6 +373,8 @@ class _MockAccount {
     digitalPaise += mutation.digitalDelta;
     entries[mutation.entry.id] = mutation.entry;
     receipts[intent.operationId] = payload;
+    _sortedEntries = null;
+    return true;
   }
 
   Map<String, Object?> toJson() => {
@@ -427,9 +465,9 @@ class _MockLedger implements LedgerRepository {
   @override
   Future<void> commit(LedgerIntent intent) async {
     try {
-      await _workspace._change(
-        (state) => state.accountFor(_uid).commit(intent),
-      );
+      await _workspace._change((state) {
+        if (state.accountFor(_uid).commit(intent)) state.changed = true;
+      });
     } on OnboardingFailure catch (error) {
       throw LedgerFailure(error.message);
     } on PlatformException {
@@ -448,26 +486,23 @@ class _MockLedger implements LedgerRepository {
   }) async {
     if (limit < 1 || limit > 100) throw ArgumentError.value(limit, 'limit');
     final account = _workspace._state.accountFor(_uid);
-    final sorted =
-        account.entries.values
-            .where(
-              (entry) =>
-                  (start == null || !entry.occurredAt.isBefore(start)) &&
-                  (end == null || entry.occurredAt.isBefore(end)) &&
-                  (after == null ||
-                      entry.occurredAt.isBefore(after.occurredAt) ||
-                      (entry.occurredAt == after.occurredAt &&
-                          entry.id.compareTo(after.id) < 0)),
-            )
-            .toList()
-          ..sort((left, right) {
-            final byDate = right.occurredAt.compareTo(left.occurredAt);
-            return byDate == 0 ? right.id.compareTo(left.id) : byDate;
-          });
-    final entries = List<LedgerEntry>.unmodifiable(sorted.take(limit));
-    final last = entries.length == limit ? entries.last : null;
+    final entries = <LedgerEntry>[];
+    for (final entry in account.sortedEntries) {
+      if (end != null && !entry.occurredAt.isBefore(end)) continue;
+      if (start != null && entry.occurredAt.isBefore(start)) break;
+      if (after != null) {
+        final cmp = entry.occurredAt.compareTo(after.occurredAt);
+        if (cmp > 0 || (cmp == 0 && entry.id.compareTo(after.id) >= 0)) {
+          continue;
+        }
+      }
+      entries.add(entry);
+      if (entries.length == limit) break;
+    }
+    final result = List<LedgerEntry>.unmodifiable(entries);
+    final last = result.length == limit ? result.last : null;
     return LedgerPage(
-      entries,
+      result,
       last == null ? null : LedgerCursor(last.occurredAt, last.id),
     );
   }

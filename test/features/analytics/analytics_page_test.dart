@@ -7,10 +7,23 @@ import 'package:trackx/features/analytics/analytics_page.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 
+class _CountingWallet extends FakeWalletRepository {
+  _CountingWallet(super.balance);
+
+  int reads = 0;
+
+  @override
+  Future<WalletBalance?> readBalance() async {
+    reads++;
+    return super.readBalance();
+  }
+}
+
 class _TestLedger implements LedgerRepository {
   _TestLedger(this.entries);
 
   final List<LedgerEntry> entries;
+  int reads = 0;
 
   @override
   Future<void> commit(LedgerIntent intent) async => throw UnimplementedError();
@@ -22,6 +35,7 @@ class _TestLedger implements LedgerRepository {
     LedgerCursor? after,
     int limit = 100,
   }) async {
+    reads++;
     final filtered = entries
         .where(
           (entry) =>
@@ -212,5 +226,45 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(errors, isEmpty);
+  });
+
+  testWidgets('analytics caches periods and invalidates on cacheRevision', (
+    tester,
+  ) async {
+    final ledger = _TestLedger(const []);
+    final wallet = _CountingWallet(
+      const WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+    );
+    Widget buildPage(int revision) => wrap(
+      AnalyticsPage(
+        ledger: ledger,
+        home: HomeViewModel(
+          wallet: wallet,
+          profile: const FakeProfileRepository('Sam'),
+        ),
+        active: true,
+        cacheRevision: revision,
+      ),
+    );
+
+    await tester.pumpWidget(buildPage(0));
+    await tester.pumpAndSettle();
+    expect(ledger.reads, 1);
+    expect(wallet.reads, 1);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Daily'));
+    await tester.pumpAndSettle();
+    expect(ledger.reads, 2);
+    expect(wallet.reads, 1); // balance reused across periods
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Overview'));
+    await tester.pumpAndSettle();
+    expect(ledger.reads, 2); // Overview hit report cache
+    expect(wallet.reads, 1);
+
+    await tester.pumpWidget(buildPage(1));
+    await tester.pumpAndSettle();
+    expect(ledger.reads, 3);
+    expect(wallet.reads, 2);
   });
 }

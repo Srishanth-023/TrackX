@@ -150,10 +150,17 @@ CashFlowReport summarize(
   var adjustments = 0;
   var transfers = 0;
 
+  final bucketMicros = List<int>.generate(
+    buckets.length,
+    (index) => buckets[index].millisecondsSinceEpoch,
+    growable: false,
+  );
+
   for (final entry in entries) {
     if (!window.contains(entry.occurredAt)) continue;
-    final bucket = buckets.lastIndexWhere(
-      (boundary) => !entry.occurredAt.isBefore(boundary),
+    final bucket = _bucketIndex(
+      bucketMicros,
+      entry.occurredAt.millisecondsSinceEpoch,
     );
     if (bucket >= 0) {
       netDelta[bucket] +=
@@ -264,4 +271,20 @@ List<BalancePoint> balanceTrend(
     running -= bucket.netDeltaPaise;
   }
   return List.unmodifiable(points.cast<BalancePoint>());
+}
+
+int _bucketIndex(List<int> boundariesMs, int targetMs) {
+  var low = 0;
+  var high = boundariesMs.length - 1;
+  var match = -1;
+  while (low <= high) {
+    final mid = (low + high) >> 1;
+    if (boundariesMs[mid] <= targetMs) {
+      match = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return match;
 }

@@ -833,6 +833,166 @@
                           "sources":  [
                                           "build/app/outputs/flutter-apk/app-debug.apk"
                                       ]
+                      },
+                      {
+                          "path":  "android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-11df9b7c871c.apk",
+                          "applicationId":  "com.srishanth.trackx.mock",
+                          "architectures":  [
+                                                "arm64-v8a",
+                                                "armeabi-v7a",
+                                                "x86_64"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "arm64-v8a",
+                                                      "armeabi-v7a",
+                                                      "x86_64"
+                                                  ],
+                          "sizeBytes":  161388019,
+                          "sha256":  "11df9b7c871c81d2339f20d72962173f64bf50a857d59ec6e98ce2f9afbe971b",
+                          "buildTimestampUtc":  "2026-11-29T08:27:06.2775649Z",
+                          "sourceFileModifiedUtc":  "2026-11-29T08:27:04.4457068Z",
+                          "sourceCommit":  null,
+                          "firebaseEnvironment":  "mock",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  null,
+                          "firebaseTransport":  {
+
+                                                },
+                          "debuggable":  true,
+                          "emulatorNetworkConfig":  true,
+                          "emulatorMarkersInAot":  null,
+                          "mockImplementationPresent":  null,
+                          "signing":  "debug-signed",
+                          "certificateSha256":  "18a8dbfaaa6c42befd8fdb568b37a5fbc469719443e336082771a46910367786",
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-debug.apk"
+                                      ]
+                      },
+                      {
+                          "path":  "android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-88a7815f73f6.apk",
+                          "applicationId":  "com.srishanth.trackx.usbtest",
+                          "architectures":  [
+                                                "arm64-v8a"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "arm64-v8a"
+                                                  ],
+                          "sizeBytes":  88109198,
+                          "sha256":  "88a7815f73f626cf424797fcc2ffb7fb355c767dd6da81203924015f5c07b672",
+                          "buildTimestampUtc":  "2026-11-29T08:27:25.3419074Z",
+                          "sourceFileModifiedUtc":  "2026-11-29T08:27:24.4216589Z",
+                          "sourceCommit":  null,
+                          "firebaseEnvironment":  "emulator",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  "demo-trackx",
+                          "firebaseTransport":  "adb-reverse-loopback",
+                          "debuggable":  true,
+                          "emulatorNetworkConfig":  true,
+                          "emulatorMarkersInAot":  null,
+                          "mockImplementationPresent":  null,
+                          "signing":  "debug-signed",
+                          "certificateSha256":  "18a8dbfaaa6c42befd8fdb568b37a5fbc469719443e336082771a46910367786",
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-debug.apk"
+                                      ]
+                      },
+                      {
+                          "path":  "android/emulator/trackx-v0.1.0+1-x86_64-emulator-2ba1ee30ccb9.apk",
+                          "applicationId":  "com.srishanth.trackx",
+                          "architectures":  [
+                                                "x86_64"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "x86_64"
+                                                  ],
+                          "sizeBytes":  74110059,
+                          "sha256":  "2ba1ee30ccb9ee247fdba4956d184c202e72229c02a465a6985ccb8c5c3f2752",
+                          "buildTimestampUtc":  "2026-11-29T08:27:42.4546972Z",
+                          "sourceFileModifiedUtc":  "2026-11-29T08:27:41.5796019Z",
+                          "sourceCommit":  null,
+                          "firebaseEnvironment":  "emulator",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  "demo-trackx",
+                          "firebaseTransport":  "android-emulator-host",
+                          "debuggable":  true,
+                          "emulatorNetworkConfig":  true,
+                          "emulatorMarkersInAot":  null,
+                          "mockImplementationPresent":  null,
+                          "signing":  "debug-signed",
+                          "certificateSha256":  "18a8dbfaaa6c42befd8fdb568b37a5fbc469719443e336082771a46910367786",
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-debug.apk"
+                                      ]
+                      },
+                      {
+                          "path":  "android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-d918e503f047.apk",
+                          "applicationId":  "com.srishanth.trackx",
+                          "architectures":  [
+                                                "arm64-v8a"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "arm64-v8a"
+                                                  ],
+                          "sizeBytes":  21816122,
+                          "sha256":  "d918e503f047215a026c48ce825cdf827136e80e9e4439e03c035f29cfd7c7ce",
+                          "buildTimestampUtc":  "2026-11-29T08:28:58.7292353Z",
+                          "sourceFileModifiedUtc":  "2026-11-29T08:28:57.8103918Z",
+                          "sourceCommit":  null,
+                          "firebaseEnvironment":  "staging",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  null,
+                          "firebaseTransport":  {
+
+                                                },
+                          "debuggable":  false,
+                          "emulatorNetworkConfig":  false,
+                          "emulatorMarkersInAot":  false,
+                          "mockImplementationPresent":  false,
+                          "signing":  "unsigned",
+                          "certificateSha256":  null,
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-release.apk"
+                                      ]
+                      },
+                      {
+                          "path":  "android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-4106a2b18b47.apk",
+                          "applicationId":  "com.srishanth.trackx",
+                          "architectures":  [
+                                                "arm64-v8a"
+                                            ],
+                          "packagedFlutterAbis":  [
+                                                      "arm64-v8a"
+                                                  ],
+                          "sizeBytes":  21816122,
+                          "sha256":  "4106a2b18b47cd97e29f663bc19d240f84f0ed801d21bf2c52cca272b132c031",
+                          "buildTimestampUtc":  "2026-11-29T08:29:47.1619277Z",
+                          "sourceFileModifiedUtc":  "2026-11-29T08:29:46.5309434Z",
+                          "sourceCommit":  null,
+                          "firebaseEnvironment":  "production",
+                          "firebaseClientConfigured":  false,
+                          "firebaseProject":  null,
+                          "firebaseTransport":  {
+
+                                                },
+                          "debuggable":  false,
+                          "emulatorNetworkConfig":  false,
+                          "emulatorMarkersInAot":  false,
+                          "mockImplementationPresent":  false,
+                          "signing":  "unsigned",
+                          "certificateSha256":  null,
+                          "verification":  "artifact-checks-passed",
+                          "productionReady":  false,
+                          "sources":  [
+                                          "build/app/outputs/flutter-apk/app-release.apk"
+                                      ]
                       }
                   ]
 }
