@@ -9,8 +9,8 @@ See [RELEASE_STREAMS.md](../docs/RELEASE_STREAMS.md) for flavor, branching, vers
 
 | Stream | App Label & ID | Current Version | Build # | Source Branch | Latest Manifest | Production Ready |
 |---|---|---|---:|---|---|---|
-| **Testing** | `TrackX Testing` (`com.srishanth.trackx.testing`) | `0.2.0-alpha.1` | `2` | `feature/release-streams` (`dev` base) | [testing/latest/manifest.json](testing/latest/manifest.json) | No (Testing only) |
-| **Production** | `TrackX` (`com.srishanth.trackx`) | Managed via `.\trackx-build.ps1` (`[0.1.0]` default) | Monotonic (`1`+ locally under `/releases/production/`) | `main` (`0e8e63b` baseline; workflow updated on `feature/release-streams`) | `releases/production/latest.json` (git-ignored local archive) | Blocked (external keystore/Firebase options) |
+| **Testing** | `TrackX Testing` (`com.srishanth.trackx.testing`) | `0.2.0-alpha.1` | `2` | `dev` | [testing/latest/manifest.json](testing/latest/manifest.json) | Testing only |
+| **Production** | `TrackX` (`com.srishanth.trackx`) | `0.1.0` prompt default | Calculated from the Production archive and version tags | `main` | `releases/production/latest.json` (local) | Signed build and rollout require approval |
 | **Legacy Archive** | Pre-stream `0.1.0+1` | `0.1.0` | `1` | Historical `main`/`dev` | [releases/latest/manifest.json](latest/manifest.json) | Preserved read-only |
 
 ---
@@ -70,10 +70,11 @@ Allowed statuses: `Planned`, `In Development`, `Testing`, `Failed Verification`,
 
 ### Known Issues & Open Blockers
 - **External Cloud Configuration**: Staging (`trackx-23`) and Production Firebase Android client options (`TRACKX_PRODUCTION_*` JSON) are kept outside the repository and required for signed cloud APKs/AABs.
+- **Local Production archive recovery**: A signed APK for `0.1.1+3` and native symbols were recovered from generated output. The local copy is in `releases/recovered/v0.1.1+3/` with verified checksums. Before the next signed build on this machine, restore the approved release catalog or confirm a build-number floor above `3` so previously distributed installations can upgrade.
 - **Production Keystore & App Check**: Approved release keystore (`TRACKX_SIGN_RELEASE=true`) and Play Integrity enforcement check on a physical signed device remain pending before first Production rollout (`v1.0.0`).
 - **Google Play Account Deletion Policy**: Approved in-app and external cloud account-deletion workflow remains required before store distribution (see [RELEASE_READINESS.md](../docs/audit/RELEASE_READINESS.md)).
 
 ### Rollback Procedure
 1. Pause Play Console / distribution rollout immediately; retain affected `metadata.json` and `SHA256SUMS.txt` entries.
 2. Check Firestore v1 schema compatibility ([ARCHITECTURE.md](../docs/ARCHITECTURE.md)) before rolling back app versions (never downgrade past transfer/schema breaks without reviewing stored documents).
-3. Direct users to settle pending encrypted transactions (`Check transaction status → Retry`) before downgrading builds; publish a monotonically higher `buildNumber` in [production/version.json](production/version.json) once fixed via a `hotfix/` branch merged back into both `main` and `dev`.
+3. Direct users to settle pending encrypted transactions through **Check transaction status → Retry**. Once the fix is approved for both branches, use the root build script and confirm the generated Android build number is higher than the distributed build. [Production versioning](../docs/RELEASE_STREAMS.md)

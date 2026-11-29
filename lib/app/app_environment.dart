@@ -14,7 +14,6 @@ const bool kTrackXTestingStream =
         String.fromEnvironment('TRACKX_STREAM') == 'testing');
 
 enum AppEnvironment {
-  preview,
   mock,
   emulator,
   staging,

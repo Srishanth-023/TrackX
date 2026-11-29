@@ -1,32 +1,34 @@
-# Repository organization
+# TrackX repository organization
 
-The starting point was `db6e698` on `phase/07-hardening-release` and `dev`. The version remains `0.1.0+1`.
+| Location | Purpose |
+| --- | --- |
+| `android/`, `lib/`, `assets/` | Android platform and flavor resources, shared Flutter app, branding masters, and licensed fonts |
+| `test/`, `integration_test/`, `rules-tests/` | Flutter checks, Android device scenarios, and Firebase Emulator tests |
+| `firebase.json`, `.firebaserc`, `firestore.rules`, `firestore.indexes.json` | Firebase configuration, access controls, and indexes |
+| `.github/workflows/`, `trackx-build.ps1`, `scripts/` | CI, the Production build entry point, Testing builds, and development utilities |
+| `docs/`, `docs/audit/` | Current guides and historical reports |
+| `releases/testing/`, `releases/production/`, `releases/archive/`, `releases/recovered/` | Testing catalog, local Production archive, pre-stream releases, and local recovery copies |
 
-| Area | Before | After |
-| --- | --- | --- |
-| Application and Android | `lib/`, `android/`, `pubspec.yaml`, `pubspec.lock` | Existing paths retained, including native launcher resources |
-| Firebase and tests | Root Firebase config, Rules, and indexes, plus `rules-tests/`, `test/`, and `integration_test/` | Existing paths retained for the Firebase CLI, Rules tests, and Flutter |
-| Automation | `.github/workflows/` and local helper scripts in ignored tooling | CI calls the versioned `scripts/trackx-build.ps1` |
-| Documentation | Project guides at the root and notes beside archived APKs | Guides and changelog in `docs/`, with versioned notes in `docs/release-notes/`. README files stay in their respective directories. |
-| Build output | `build/app/outputs/` and manual copies under `build/verification/` | Normal Flutter output retained, with distributable copies cataloged under `releases/archive/` and pointers under `releases/latest/` |
-| Local state | `.dart_tool/`, `.idea/`, `.pub-cache/`, `.trackx-tooling/`, Gradle caches and Firebase logs | Local and ignored |
+Plain `flutter run` launches **TrackX Testing**. The root `trackx-build.ps1` builds **TrackX** for Production and defaults its version prompt to `0.1.0`. [Release streams](RELEASE_STREAMS.md)
 
-The Firebase CLI and Rules tests resolve config, Rules, and indexes from their existing locations. Flutter expects the root pubspecs and generated metadata, and Android consumes the current Gradle, manifest, and resource layout. The project has no standalone Flutter assets to move. Existing local helpers and manually saved APKs remain in place. Flutter regenerates its normal output paths during builds.
+Flutter normally generates files in `build/` and `.dart_tool/`. Before cleaning generated outputs, inventory the APKs, AABs, and native symbols and preserve any unique release evidence with SHA-256 checksums. Gradle's project caches live inside `android/`. Local SDKs, dependency installations, IDE settings, release archives, credentials, and emulator data have different retention needs. [Build archive guide](../releases/README.md)
 
-## Original APK inventory
+## Cleanup inventory
 
-Seven paths contained three distinct TrackX APKs. All three report `com.srishanth.trackx` at `0.1.0+1`. No original AAB or signed release APK was found. The archive records source aliases before Flutter reused its generated output paths.
+| Classification | Items |
+| --- | --- |
+| Required | Platform manifests and Gradle flavor setup, Firebase config and Rules, pinned Flutter and Node dependencies, both build entry points, the interactive mock and its fault controls, typography resources, Android density variants, and the source artwork |
+| Removable | The unreachable static preview environment and obsolete application-ID overrides. Widget tests have an explicit fixture. The legacy `TRACKX_ENV=preview` input still selects interactive mock mode. |
+| Regenerable | Flutter and Gradle project caches, standard intermediate APK copies, Python bytecode, and stopped-emulator diagnostic logs |
+| Archivable | Versioned Testing and pre-stream APKs, and the [earlier repository audit](audit/REPOSITORY_ORGANIZATION.md). The signed `0.1.1+3` Production APK and native symbols were preserved in the local recovery folder with SHA-256 checksums. |
+| Requires owner approval | Disposition of original signed output copies, restoration of the official Production catalog, and removal of local SDK installers, diagnostic utilities or IDE state that may still be useful |
 
-| SHA-256 prefix | Original paths | Classification | Bytes |
-| --- | --- | --- | ---: |
-| `71fde257e269` | `build/verification/trackx-preview.apk` | Universal debug with debug certificate. Firebase environment unknown. | 197,936,009 |
-| `512fe0dd77f9` | `build/verification/trackx-emulator-x64.apk`, `build/app/outputs/flutter-apk/app-debug.apk`, `build/app/outputs/apk/debug/app-debug.apk` | x86_64 Firebase emulator build with debug certificate. | 157,825,934 |
-| `11016f29a45d` | `build/verification/trackx-release-unsigned-arm64.apk`, `build/app/outputs/flutter-apk/app-release.apk`, `build/app/outputs/apk/release/app-release-unsigned.apk` | Unsigned ARM64 staging candidate. Its manifest passed the network configuration check and its Dart AOT code failed the emulator marker check. | 20,225,614 |
+The empty directories in the inventory belonged to Git, tool installations, Android, or generated output. The release catalog and the source assets should be verified before moving or removing any build evidence.
 
-The original binaries lack confirmed exact build times and source commits. The catalog records the original file modification times in UTC. The earlier release runbook identifies the original unsigned staging APK by its full checksum. See [the version catalog](../releases/archive/v0.1.0%2B1/metadata.json) for full checksums and archive paths, and [the latest manifest](../releases/latest/manifest.json) for verified rebuilds.
+## Cleanup verification
 
-## Local verification
-
-The lockfile check, formatting, static analysis, 17 Flutter tests, 12 Firestore Rules tests, and one Android emulator integration test passed again. The preview and x86_64 emulator debug APKs and both unsigned ARM64 release configurations built successfully. The rebuilt release APKs passed the Android manifest and Dart emulator marker checks. The rebuilt APKs contain a local source change, so the catalog leaves their exact source commit unknown.
-
-The archive verifies seven distinct APKs against the full SHA-256 checksums. Import tests covered paths with spaces, duplicate files, a damaged scratch artifact, and the missing-signing preflight. Hosted CI, approved cloud client configuration and signing, a signed device smoke test, and the release signoff remain open. Firebase configuration and Spark billing were unchanged.
+- Dependency resolution with the existing lockfile, formatting, analysis, 91 Flutter tests, and 17 Firestore Rules tests passed. The APK inspection verified all bundled assets and the source artwork and font hashes.
+- On a disposable Pixel 10 AVD, the default Flutter run selected `com.srishanth.trackx.testing`. Both the offline mock and Firebase Emulator integration tests passed, including transaction recovery and an interrupted transfer. The Testing build script passed its APK and stream-archive checks.
+- The Production build script accepted a blank version response as `0.1.0`. The unsigned verification APK used `com.srishanth.trackx` and passed release isolation checks.
+- The managed archive contained 42 pre-stream and four Testing APKs. The signed Production recovery copy is `0.1.1+3` with APK SHA-256 `9c3fbd0f1f34d52e11dbb3f37eb9b1d9eb5b16c98c092c4cc26ab8f8b355746a`. The APK and native-symbol checksum receipts live in `releases/recovered/v0.1.1+3/`.
+- The follow-up cleanup used `flutter clean` to remove 1,712,251,846 bytes from generated Flutter output, including the temporary Production copies in `build/app/outputs/`. The signed APK and native symbols are in the verified recovery folder. The session blocked separate removal of the remaining Gradle and Python caches. Restore the approved Production catalog before relying on automatic build numbering on this machine. [Release tracker](../releases/RELEASE_TRACKER.md)

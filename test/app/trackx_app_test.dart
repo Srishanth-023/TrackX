@@ -11,6 +11,8 @@ import 'package:trackx/app/trackx_header.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 
+import '../support/visual_fixture.dart';
+
 void main() {
   testWidgets(
     'launch reveal starts after the handoff with fast initialization',
@@ -24,7 +26,7 @@ void main() {
             waitForLaunchHandoff: () => handoff.future,
             initialize: () async {
               initializations++;
-              return AppDependencies.forEnvironment(AppEnvironment.preview);
+              return visualFixture;
             },
           ),
         );
@@ -57,12 +59,7 @@ void main() {
       addTearDown(
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
-      await tester.pumpWidget(
-        TrackXApp(
-          initialize: () async =>
-              AppDependencies.forEnvironment(AppEnvironment.preview),
-        ),
-      );
+      await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
       await tester.pump();
       expect(find.bySemanticsLabel('Launching TrackX'), findsNothing);
       await tester.pumpAndSettle();
@@ -85,9 +82,7 @@ void main() {
               attempts++;
               return attempts == 1
                   ? firstAttempt.future
-                  : Future.value(
-                      AppDependencies.forEnvironment(AppEnvironment.preview),
-                    );
+                  : Future.value(visualFixture);
             },
           ),
         );
@@ -122,12 +117,7 @@ void main() {
   testWidgets('tab headers expose the reporting and filter controls', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      TrackXApp(
-        initialize: () async =>
-            AppDependencies.forEnvironment(AppEnvironment.preview),
-      ),
-    );
+    await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
     await tester.pumpAndSettle();
     expect(find.text('TrackX'), findsOneWidget);
     expect(find.byType(TrackXLogo), findsOneWidget);
@@ -155,15 +145,10 @@ void main() {
     expect(find.widgetWithText(InputChip, 'Type · Debit'), findsNothing);
   });
 
-  testWidgets('explicit preview reaches Home with clearly identified samples', (
+  testWidgets('a seeded widget fixture identifies its sample balances', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      TrackXApp(
-        initialize: () async =>
-            AppDependencies.forEnvironment(AppEnvironment.preview),
-      ),
-    );
+    await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
     await tester.pumpAndSettle();
 
     expect(find.text('Sample balances'), findsOneWidget);
@@ -177,7 +162,7 @@ void main() {
     for (final (tab, message) in [
       ('Analytics', 'No credits or debits in this period.'),
       ('Logs', 'No ledger entries to show yet.'),
-      ('Settings', 'Guest preview'),
+      ('Settings', 'Account unavailable'),
     ]) {
       await tester.tap(find.widgetWithText(NavigationDestination, tab));
       await tester.pumpAndSettle();
@@ -265,7 +250,7 @@ void main() {
     Widget screen() => TrackXApp(
       initialize: () async {
         initializations++;
-        return AppDependencies.forEnvironment(AppEnvironment.preview);
+        return visualFixture;
       },
     );
     Brightness modeFor(String text) =>
@@ -301,12 +286,7 @@ void main() {
   testWidgets(
     'balance visibility masks all wallet values without changing them',
     (tester) async {
-      await tester.pumpWidget(
-        TrackXApp(
-          initialize: () async =>
-              AppDependencies.forEnvironment(AppEnvironment.preview),
-        ),
-      );
+      await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
       await tester.pumpAndSettle();
       final amount = find.text('₹3,625.50');
       expect(amount, findsOneWidget);
@@ -338,12 +318,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    await tester.pumpWidget(
-      TrackXApp(
-        initialize: () async =>
-            AppDependencies.forEnvironment(AppEnvironment.preview),
-      ),
-    );
+    await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
     await tester.pumpAndSettle();
     final semantics = tester.ensureSemantics();
     try {

@@ -2,7 +2,7 @@
 
 TrackX is a personal Android expense tracker for manually tracking money in INR.
 
-Project documentation is in [docs/](docs/). Read the [repository instructions](docs/AGENTS.md) before contributing.
+Read the [repository instructions](docs/AGENTS.md) before contributing. See the [repository layout](docs/repository-organization.md) and [historical audits](docs/audit/README.md) for workspace maintenance and earlier findings.
 
 ## Run TrackX locally
 
@@ -45,7 +45,7 @@ Start the Firebase Auth and Firestore emulators, then use an Android virtual dev
 
 ### Test a real ledger flow on an Android phone over USB
 
-Follow the [USB installation and backend steps](docs/development/functional-android-testing.md). The ARM64 **TrackX USB Test** APK uses a separate app ID and talks to the local Firebase emulators over ADB reverse. Register with a disposable email and test data.
+Follow the [USB installation and backend steps](docs/development/functional-android-testing.md). The USB build uses the **TrackX Testing** package, `com.srishanth.trackx.testing`, and reaches the local Firebase emulators over ADB reverse. Use a disposable email and test data.
 
 ### Build and Archive APKs
 

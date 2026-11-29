@@ -23,13 +23,9 @@ void main() {
   });
 
   test('non-debug builds cannot start local environments', () {
-    for (final environment in [
-      AppEnvironment.preview,
-      AppEnvironment.mock,
-      AppEnvironment.emulator,
-    ]) {
+    for (final environment in ['preview', 'mock', 'emulator']) {
       expect(
-        () => AppEnvironment.fromBuild(value: environment.name, isDebug: false),
+        () => AppEnvironment.fromBuild(value: environment, isDebug: false),
         throwsA(isA<BuildConfigurationFailure>()),
       );
     }

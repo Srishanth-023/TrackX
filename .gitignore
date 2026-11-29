@@ -2,6 +2,7 @@
 *.class
 *.log
 *.pyc
+__pycache__/
 *.swp
 .DS_Store
 .atom/
@@ -49,20 +50,24 @@ app.*.map.json
 *.keystore
 *.p12
 *.pfx
+google-services.json
 key.properties
 **/local.properties
 
 # Local archive lock and incomplete catalog writes
-/releases/.archive.lock
+/releases/**/.archive.lock
 /releases/**/*.tmp
 /releases/**/*.backup
 
-# Local production build archives
+# Local production releases and recovered build evidence
 /releases/production/
+/releases/recovered/
 
 # Local Firebase tooling and credentials
 /.trackx-production.json
+/.trackx-staging.json
 /android/production-client-options.json
+/android/staging-client-options.json
 node_modules/
 .firebase/
 firebase-export-*/

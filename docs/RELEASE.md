@@ -1,12 +1,8 @@
 # TrackX Android release runbook
 
-## Candidate status
+## Release status
 
-The original 28 November 2026 local candidate passed formatting, the pinned lockfile check, Flutter analysis, 17 Flutter tests, 12 Firestore rules tests, and the Android emulator integration test. The x64 emulator and unsigned ARM64 staging APKs assembled successfully.
-
-The original unsigned ARM64 APK has SHA-256 `11016f29a45d4a56a9ce0c684b44f5d21291bb9f5d7aab7ff7c781931781c279`. Its Android manifest excludes debug settings, but the archive inspection found emulator strings in its Dart AOT code. The archive preserves it with status `release-isolation-failed`. See [the latest build manifest](../releases/latest/manifest.json) for the rebuilt local APKs. The original npm audit found 14 moderate advisories in the Node emulator tooling. Hosted CI, a release-signed staging smoke test on a physical device, Play Integrity attestation, and production signoff remain pending.
-
-The final audit added Android pending-transaction recovery and records its verification and open release gates in the [audit report](audit/FINAL_AUDIT_REPORT.md).
+Use the [release tracker](../releases/RELEASE_TRACKER.md) to find the current Testing catalog, the local Production archive, and open release gates. Earlier candidate results and recovery evidence are in the [historical audits](audit/README.md).
 
 ## Local checks
 

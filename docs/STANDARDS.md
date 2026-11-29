@@ -75,7 +75,7 @@ npm --prefix rules-tests ci --ignore-scripts
 npm --prefix rules-tests run test:emulator
 ```
 
-Use the [APK archive workflow](../releases/README.md) to build and verify the mock, unsigned staging, and unsigned production APKs. Use integration tests on an approved Android emulator or device. Keep release signing keys in approved secure storage. Check dependency advisories, licenses, manifest permissions, production config, rules and indexes. Review owner decisions and acceptance gates, then stage deployment and test before production. Use tagged releases with a changelog, version, build number, and known issues. Protect main and dev from force pushes. Cover app and rules compatibility, data migration, and recovery in the rollback plan. Record which checks actually ran.
+Use the [APK archive workflow](../releases/README.md) to build and verify Testing mock, Testing staging, and unsigned Production isolation APKs. Use integration tests on an approved Android emulator or device. Keep release signing keys in approved secure storage. Check dependency advisories, licenses, manifest permissions, production config, rules and indexes. Review owner decisions and acceptance gates, then stage deployment and test before production. Use tagged releases with a changelog, version, build number, and known issues. Protect main and dev from force pushes. Cover app and rules compatibility, data migration, and recovery in the rollback plan. Record which checks actually ran.
 
 ## 9. Operational practices
 

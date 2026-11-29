@@ -2,8 +2,6 @@
 
 ## Pick the right build
 
-The reported sample wallet matches TrackX's visual preview path. Through Prompt 2, running Flutter without `TRACKX_ENV` selected `preview`. That path supplied the fake Sam profile and ₹3,625.50 total and intentionally omitted Auth and the ledger writer. The Prompt 2 APK installed for the typography check used that configuration and the separate `com.srishanth.trackx.typographytest` app ID. The exact Settings message “Preferences are unavailable in this build” was in the older preview UI and was removed in the Prompt 1 redesign. Without inspecting the other installed binary, those symptoms identify the preview path but cannot identify its source commit.
-
 Debug mode (`flutter run`) now defaults to **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, `com.srishanth.trackx.testing`) in the interactive local `mock` environment. Pass `--dart-define=TRACKX_ENV=emulator` to connect to the local `demo-trackx` Firebase Emulators instead. A failed Firebase initialization stays in the selected environment and shows recovery controls. A missing cloud configuration reports a build error.
 
 | Build | How it connects |

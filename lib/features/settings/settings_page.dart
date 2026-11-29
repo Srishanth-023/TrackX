@@ -259,10 +259,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    profile?.nickname ??
-                        (widget.environment == AppEnvironment.preview
-                            ? 'Guest preview'
-                            : 'Account unavailable'),
+                    profile?.nickname ?? 'Account unavailable',
                     style: theme.textTheme.titleLarge,
                   ),
                   if (email != null) ...[
@@ -491,7 +488,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const Icon(Icons.cloud_outlined),
                 title: const Text('Backend'),
                 subtitle: Text(switch (environment) {
-                  AppEnvironment.preview => 'Testing stream · Visual preview',
                   AppEnvironment.mock =>
                     'Testing stream · Local mock workspace',
                   AppEnvironment.emulator =>

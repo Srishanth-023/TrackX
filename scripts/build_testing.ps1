@@ -101,10 +101,8 @@ try {
 
     $prevSigning = $env:TRACKX_SIGN_RELEASE
     $prevDebug = $env:DEBUG
-    $prevAppId = $env:TRACKX_ANDROID_APPLICATION_ID
     if (!$signed) { $env:TRACKX_SIGN_RELEASE = 'false' }
     if ($tools.WindowsHost) { $env:DEBUG = $null }
-    Remove-Item Env:TRACKX_ANDROID_APPLICATION_ID -ErrorAction SilentlyContinue
 
     $started = [DateTime]::UtcNow
     $exitCode = 4
@@ -114,7 +112,6 @@ try {
     } finally {
         $env:TRACKX_SIGN_RELEASE = $prevSigning
         $env:DEBUG = $prevDebug
-        $env:TRACKX_ANDROID_APPLICATION_ID = $prevAppId
     }
     $finished = [DateTime]::UtcNow.ToString('o')
 

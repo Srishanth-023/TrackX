@@ -12,7 +12,8 @@ Use PowerShell 5.1+ on Windows or PowerShell 7 in CI (`pwsh`), with the pinned F
 - `production/` — **Git-ignored** local **Production Stream** archive (`com.srishanth.trackx`, **TrackX**, ignored via `/releases/production/` in `.gitignore`):
   - `v<ver>/build-<num>/` — Immutable verified signed release folder holding `TrackX-v<ver>.apk`, `metadata.json`, `RELEASE_NOTES.md`, and `SHA256SUMS.txt`.
   - `latest.json` — Pointer to the newest verified signed Production build (updated only after SHA-256 and artifact verification succeed).
-- `archive/v0.1.0+1/` & `latest/manifest.json` — **Preserved pre-stream historical candidate builds** (`38–42` local candidate entries recorded prior to Gradle flavor separation; read-only and never overwritten).
+- `archive/v0.1.0+1/` & `latest/manifest.json` — **Pre-stream candidates** with immutable files and a historical catalog.
+- `recovered/` — Git-ignored copies of build evidence preserved from generated output. Each recovery folder has independent checksums and observed build metadata. The managed stream catalogs record release provenance and approval separately.
 - `RELEASE_TRACKER.md` — Cross-stream release tracker, feature/bug promotion ledger, and release blockers.
 
 ## Managed Commands

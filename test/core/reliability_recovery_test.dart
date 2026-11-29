@@ -18,6 +18,8 @@ import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
 import 'package:trackx/features/settings/settings_page.dart';
 
+import '../support/visual_fixture.dart';
+
 class _FakeRecoveryStore implements RecoveryStore {
   _FakeRecoveryStore(this.guardState);
 
@@ -340,7 +342,7 @@ void main() {
           recoveryStore: store,
           initialize: () async {
             initialized++;
-            return AppDependencies.forEnvironment(AppEnvironment.preview);
+            return visualFixture;
           },
         ),
       );

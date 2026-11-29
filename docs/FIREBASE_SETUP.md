@@ -18,7 +18,7 @@ The emulators run without a Firebase account. Use the separately approved dev an
 1. Once cloud setup is authorized, create the approved Firebase project on Spark.
 2. Under Build → Firestore Database, create the database in Mumbai with locked access as the starting point.
 3. Under Authentication → Sign-in method, enable Email/Password and review the password reset email template. Username and nickname are Firestore profile fields.
-4. Register the approved Android application ID and signing certificate. Use the corresponding public Android client options as build inputs for the selected staging or production environment. Keep service-account keys, signing secrets, and debug App Check tokens in approved secure storage.
+4. Register `com.srishanth.trackx.testing` for staging or `com.srishanth.trackx` for Production, with the corresponding approved signing certificate. Supply the matching Android client options to the build script. Keep service-account keys, signing secrets, and debug App Check tokens in approved secure storage.
 
 The [Android release runbook](RELEASE.md) lists the exact client and signing inputs. TrackX initializes Play Integrity before creating the cloud Auth and Firestore repositories.
 

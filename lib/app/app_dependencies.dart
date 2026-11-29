@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import '../data/fake_repositories.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
@@ -22,30 +20,20 @@ class AppDependencies {
 
   factory AppDependencies.forEnvironment(
     AppEnvironment environment, {
-    ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
+    required ({AuthSessionRepository sessions, AccountSetupRepository accounts})
     onboarding,
-    LedgerRepository Function(String uid)? ledgerFor,
+    required LedgerRepository Function(String uid) ledgerFor,
     Future<void> Function(String, String)? resetMockPassword,
     Object? mockFaults,
     Future<int> Function()? seedSampleData,
     Future<void> Function()? resetMockWorkspace,
   }) {
-    final showSamples = kDebugMode && environment == AppEnvironment.preview;
-    if (!showSamples && (onboarding == null || ledgerFor == null)) {
-      throw const BuildConfigurationFailure(
-        'This build is missing its account or ledger configuration.',
-      );
-    }
     return AppDependencies(
-      home: HomeViewModel(
-        wallet: FakeWalletRepository(
-          showSamples
-              ? const WalletBalance(cashPaise: 125000, digitalPaise: 237550)
-              : null,
-        ),
-        profile: FakeProfileRepository(showSamples ? 'Sam' : null),
+      home: const HomeViewModel(
+        wallet: FakeWalletRepository(null),
+        profile: FakeProfileRepository(null),
       ),
-      hasSampleData: showSamples,
+      hasSampleData: false,
       onboarding: onboarding,
       ledgerFor: ledgerFor,
       environment: environment,

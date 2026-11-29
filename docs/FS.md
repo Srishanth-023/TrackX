@@ -38,14 +38,14 @@ Complete **Part A** first. You can set up the Firebase project and database befo
 
 [Firebase email and password setup](https://firebase.google.com/docs/auth/android/password-auth)
 
-### 4. Register TrackX as an Android app
+### 4. Register TrackX Testing as an Android app
 
 1. Go to **Project settings → General → Your apps**. Click **Add app**, then choose the **Android** icon.
-2. In **Android package name**, enter **`com.srishanth.trackx`** for the current TrackX build. The app nickname is optional. You can call it **TrackX Android**. Leave the certificate fingerprint blank for now if you do not have it yet.
+2. In **Android package name**, enter **`com.srishanth.trackx.testing`**. Use **TrackX Testing** as the optional nickname. If the project already lists a different package, add this one as a separate Android app. Leave the certificate fingerprint blank for now if you do not have it yet.
 3. Click **Register app**. Click **Download google-services.json** and save it in Downloads or another folder outside the TrackX repository.
 4. Finish the registration wizard and return to the Console. TrackX already includes the Firebase libraries and uses a build-time configuration file. Keep the downloaded file handy for Part B.
 
-**You’re done when** **Your apps** lists `com.srishanth.trackx` and you have the downloaded JSON file.
+**You’re done when** **Your apps** lists `com.srishanth.trackx.testing` and you have the JSON downloaded from that app's registration.
 
 [Register an Android app](https://firebase.google.com/docs/android/setup#register-app)
 
@@ -99,7 +99,7 @@ Run this in PowerShell from the repository root. When prompted, paste the full p
 ```powershell
 $download = (Read-Host '"D:\Dev\Projects\Expense Tracker\google-services.json"').Trim('"')
 $config = Get-Content -LiteralPath $download -Raw -ErrorAction Stop | ConvertFrom-Json
-$package = 'com.srishanth.trackx'
+$package = 'com.srishanth.trackx.testing'
 $app = @($config.client | Where-Object {
     $_.client_info.android_client_info.package_name -eq $package
 })
@@ -135,7 +135,7 @@ This step needs an approved staging **keystore**, the file that holds the key us
    keytool -list -v -keystore $keystore -alias $keyAlias
    ```
 
-2. In Firebase, open **Project settings → General → Your apps** and choose the Android app with package name `com.srishanth.trackx`. Click **Add fingerprint**, paste the SHA-256 fingerprint, and save.
+2. In Firebase, open **Project settings → General → Your apps** and choose `com.srishanth.trackx.testing`. Click **Add fingerprint**, paste the SHA-256 fingerprint, and save.
 3. In **Play Console → App integrity → Play Integrity API**, link the Firebase project `trackx-23` as directed in the official setup. In **Firebase Console → App Check → Apps**, register the same Android app using **Play Integrity**. Use the settings for how you will install the app. A direct install and a Google Play install can receive different integrity verdicts.
 4. Leave **Enforce** off while you test. After step 9, look for valid requests in **App Check → APIs** before considering enforcement.
 
@@ -143,11 +143,10 @@ This step needs an approved staging **keystore**, the file that holds the key us
 
 ### 8. Build the signed staging APK
 
-Use the pinned Flutter and Android tools from the [TrackX README](../README.md#run-the-local-preview). Open a dedicated PowerShell window in the repository root. Run the following. Prompts ask for the file paths, alias, and passwords. The passwords are hidden as you type and cleared from the environment at the end.
+Use the pinned Flutter and Android tools from the [TrackX README](../README.md#run-trackx-locally). Open a dedicated PowerShell window in the repository root. Run the following. Prompts ask for the file paths, alias, and passwords. The passwords are hidden as you type and cleared from the environment at the end.
 
 ```powershell
 $clientOptions = (Read-Host 'Full path to trackx-staging.json').Trim('"')
-$env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx'
 try {
     $env:TRACKX_KEYSTORE_FILE = (Read-Host 'Full path to your staging keystore').Trim('"')
     $env:TRACKX_KEY_ALIAS = Read-Host 'Staging key alias'
@@ -157,19 +156,19 @@ try {
 
     flutter pub get --enforce-lockfile
     if ($LASTEXITCODE -ne 0) { throw 'Flutter could not fetch dependencies.' }
-    .\scripts\trackx-build.ps1 -Action Build -Configuration staging -ClientOptions $clientOptions
+    .\scripts\build_testing.ps1 -Environment staging -ClientOptions $clientOptions
     if ($LASTEXITCODE -ne 0) { throw 'The signed staging build failed. Check the message above.' }
 } finally {
     Remove-Item Env:TRACKX_SIGN_RELEASE, Env:TRACKX_KEYSTORE_FILE, Env:TRACKX_KEY_ALIAS,
-        Env:TRACKX_KEYSTORE_PASSWORD, Env:TRACKX_KEY_PASSWORD, Env:TRACKX_ANDROID_APPLICATION_ID -ErrorAction SilentlyContinue
+        Env:TRACKX_KEYSTORE_PASSWORD, Env:TRACKX_KEY_PASSWORD -ErrorAction SilentlyContinue
 }
 ```
 
 **You’re done when** the script reports a verified APK. Run this to find its exact path.
 
 ```powershell
-$latest = Get-Content .\releases\latest\manifest.json -Raw | ConvertFrom-Json
-$apk = Join-Path (Resolve-Path .\releases).Path $latest.configurations.staging.path
+$latest = Get-Content .\releases\testing\latest\manifest.json -Raw | ConvertFrom-Json
+$apk = Join-Path (Resolve-Path .\releases\testing).Path $latest.configurations.staging.path
 $apk
 ```
 
@@ -186,7 +185,7 @@ If Android Studio uses a different SDK folder, use the path to its `platform-too
 
 ### 9. Confirm your phone and Firebase agree
 
-1. Open TrackX on the test phone and create a test account with an email address you can access.
+1. Open **TrackX Testing** on the test phone and create a test account with an email address you can access.
 2. Open **Home** and confirm Cash and Digital start at **₹0.00**.
 3. Use **Credit** to add **₹10.00** to Cash. Use **Debit** to subtract **₹3.00** from Cash. The total and Cash should both show **₹7.00**.
 4. In the Firebase Console, open **Authentication → Users**. Find the test email and copy its **UID**, the account’s unique identifier.
