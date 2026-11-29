@@ -6,7 +6,11 @@ void main() {
   test('debug builds accept explicit local environments', () {
     expect(
       AppEnvironment.fromBuild(value: 'preview', isDebug: true),
-      AppEnvironment.preview,
+      AppEnvironment.mock,
+    );
+    expect(
+      AppEnvironment.fromBuild(value: 'mock', isDebug: true),
+      AppEnvironment.mock,
     );
     expect(
       AppEnvironment.fromBuild(value: 'emulator', isDebug: true),
@@ -21,6 +25,7 @@ void main() {
   test('non-debug builds cannot start local environments', () {
     for (final environment in [
       AppEnvironment.preview,
+      AppEnvironment.mock,
       AppEnvironment.emulator,
     ]) {
       expect(

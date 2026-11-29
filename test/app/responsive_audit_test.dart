@@ -113,9 +113,40 @@ void main() {
           await tester.pumpAndSettle();
           tester.view.resetViewInsets();
 
+          final transfer = find.widgetWithText(OutlinedButton, 'Transfer');
+          await tester.scrollUntilVisible(
+            transfer,
+            100,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey<String>('home')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(transfer.hitTestable());
+          await tester.pumpAndSettle();
+          tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+          await tester.pumpAndSettle();
+          expect(
+            find.widgetWithText(FilledButton, 'Confirm transfer').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.tap(
+            find.widgetWithText(TextButton, 'Cancel').hitTestable(),
+          );
+          await tester.pumpAndSettle();
+          tester.view.resetViewInsets();
+
           await select('Analytics');
           expect(find.text('Yearly'), findsWidgets);
-          await tester.tap(find.widgetWithText(ChoiceChip, 'Weekly'));
+          final weekly = find.widgetWithText(ChoiceChip, 'Weekly');
+          await Scrollable.ensureVisible(
+            tester.element(weekly),
+            alignment: .35,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(weekly.hitTestable());
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           await select('Logs');

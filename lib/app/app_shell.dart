@@ -8,6 +8,7 @@ import '../features/logs/logs_page.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
+import 'app_environment.dart';
 
 enum _Destination {
   home('Home', Icons.home_outlined, Icons.home),
@@ -131,6 +132,7 @@ class _AppShellState extends State<AppShell> {
             ),
             LogsPage(
               ledger: ledger,
+              readBalance: widget.dependencies.home.wallet.readBalance,
               active: _selected == _Destination.logs,
               onLedgerChanged: () => _invalidate(logs: false),
               cacheRevision: _logsRevision,
@@ -171,19 +173,34 @@ class _AppShellState extends State<AppShell> {
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: colors.outlineVariant)),
         ),
-        child: NavigationBar(
-          animationDuration: disableAnimations
-              ? Duration.zero
-              : const Duration(milliseconds: 175),
-          selectedIndex: _selected.index,
-          onDestinationSelected: (index) => _select(_Destination.values[index]),
-          destinations: [
-            for (final destination in _Destination.values)
-              NavigationDestination(
-                icon: Icon(destination.icon, size: 23),
-                selectedIcon: Icon(destination.selectedIcon, size: 23),
-                label: destination.label,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.dependencies.environment == AppEnvironment.mock)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Mock workspace',
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(color: colors.primary),
+                ),
               ),
+            NavigationBar(
+              animationDuration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 175),
+              selectedIndex: _selected.index,
+              onDestinationSelected: (index) =>
+                  _select(_Destination.values[index]),
+              destinations: [
+                for (final destination in _Destination.values)
+                  NavigationDestination(
+                    icon: Icon(destination.icon, size: 23),
+                    selectedIcon: Icon(destination.selectedIcon, size: 23),
+                    label: destination.label,
+                  ),
+              ],
+            ),
           ],
         ),
       ),

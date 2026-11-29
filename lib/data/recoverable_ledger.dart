@@ -41,36 +41,12 @@ class RecoverableLedger implements LedgerRepository {
   Future<LedgerIntent?> loadPending() async {
     final payload = await _store.read();
     if (payload == null) return null;
-    final json = jsonDecode(payload) as Map<String, dynamic>;
-    if (json['version'] != 1) {
-      throw const FormatException('Unsupported recovery format.');
-    }
-    return LedgerIntent(
-      operationId: json['operationId'] as String,
-      kind: EntryKind.values.byName(json['kind'] as String),
-      wallet: WalletKind.values.byName(json['wallet'] as String),
-      amountPaise: json['amountPaise'] as int,
-      note: json['note'] as String,
-      occurredAt: DateTime.fromMillisecondsSinceEpoch(
-        json['occurredAt'] as int,
-        isUtc: true,
-      ),
-      entryId: json['entryId'] as String?,
-      expectedRevision: json['expectedRevision'] as int?,
+    return LedgerIntent.fromRecoveryJson(
+      jsonDecode(payload) as Map<String, dynamic>,
     );
   }
 
-  String _encode(LedgerIntent intent) => jsonEncode({
-    'version': 1,
-    'operationId': intent.operationId,
-    'kind': intent.kind.name,
-    'wallet': intent.wallet.name,
-    'amountPaise': intent.amountPaise,
-    'note': intent.note,
-    'occurredAt': intent.occurredAt.millisecondsSinceEpoch,
-    'entryId': intent.entryId,
-    'expectedRevision': intent.expectedRevision,
-  });
+  String _encode(LedgerIntent intent) => jsonEncode(intent.toRecoveryJson());
 
   @override
   Future<void> commit(LedgerIntent intent) async {

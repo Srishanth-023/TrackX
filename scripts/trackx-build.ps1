@@ -1,9 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Build','Import','Verify')][string]$Action,
-    [ValidateSet('preview','emulator','emulator-usb','staging-unsigned','production-unsigned','staging','production')][string]$Configuration,
+    [ValidateSet('mock','preview','emulator','emulator-usb','staging-unsigned','production-unsigned','staging','production')][string]$Configuration,
     [string[]]$Artifact,
-    [ValidateSet('unknown','preview','emulator','staging','production')][string]$FirebaseEnvironment = 'unknown',
+    [ValidateSet('unknown','mock','preview','emulator','staging','production')][string]$FirebaseEnvironment = 'unknown',
     [string]$OriginCommit,
     [string]$ClientOptions,
     [string]$ReleaseDirectory,
@@ -51,6 +51,15 @@ function Verify-Entry($folder, $entry) {
     }
 }
 
+function Get-ZipText($entry) {
+    $stream = $entry.Open()
+    $buffer = New-Object IO.MemoryStream
+    try {
+        $stream.CopyTo($buffer)
+        return [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray())
+    } finally { $stream.Dispose(); $buffer.Dispose() }
+}
+
 function Inventory-Apk($file) {
     if ($file.Extension -ne '.apk') { throw 'The Android archive manager currently supports APKs.' }
     $badging = Read-Tool $aapt @('dump','badging',$file.FullName)
@@ -61,6 +70,7 @@ function Inventory-Apk($file) {
     $debug = $badging.Text -match '(?m)^application-debuggable'
     $emulatorConfig = $manifest.Text -match 'debug_network_security_config|android:networkSecurityConfig|android:usesCleartextTraffic.*(?:0xffffffff|true)'
     $emulatorMarkers = $false
+    $mockImplementation = $false
     $verification = Read-Tool $signer @('verify','--print-certs',$file.FullName)
     $cert = [regex]::Match($verification.Text, 'certificate SHA-256 digest:\s*([a-fA-F0-9]{64})')
     $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
@@ -79,14 +89,16 @@ function Inventory-Apk($file) {
         if (!$debug) {
             if (!$aot.Count) { throw 'Release APK is missing Flutter AOT code.' }
             foreach ($library in $aot) {
-                $stream = $library.Open()
-                $buffer = New-Object IO.MemoryStream
-                try {
-                    $stream.CopyTo($buffer)
-                    if ([Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -match '10\.0\.2\.2|127\.0\.0\.1|TRACKX_EMULATOR_USB|demo-trackx|FIRESTORE_EMULATOR_HOST|FIREBASE_AUTH_EMULATOR_HOST') {
-                        $emulatorMarkers = $true
-                    }
-                } finally { $stream.Dispose(); $buffer.Dispose() }
+                $binaryText = Get-ZipText $library
+                if ($binaryText -match '10\.0\.2\.2|127\.0\.0\.1|TRACKX_EMULATOR_USB|demo-trackx|FIRESTORE_EMULATOR_HOST|FIREBASE_AUTH_EMULATOR_HOST') {
+                    $emulatorMarkers = $true
+                }
+                if ($binaryText -match 'trackx/mock-workspace|sample@example\.test') { $mockImplementation = $true }
+            }
+            foreach ($dex in $zip.Entries | Where-Object FullName -Match '^classes\d*\.dex$') {
+                if ((Get-ZipText $dex) -match 'trackx/mock-workspace|trackx-local-mock-v1') {
+                    $mockImplementation = $true
+                }
             }
         }
     } finally { $zip.Dispose() }
@@ -101,6 +113,7 @@ function Inventory-Apk($file) {
         certificateSha256 = $(if ($cert.Success) { $cert.Groups[1].Value.ToLowerInvariant() } else { $null })
         emulatorNetworkConfig = $emulatorConfig
         emulatorMarkersInAot = $(if (!$debug) { $emulatorMarkers } else { $null })
+        mockImplementationPresent = $(if (!$debug) { $mockImplementation } else { $null })
     }
 }
 
@@ -138,7 +151,8 @@ function Save-Apk($file, $info, $commit, $finishedUtc, $clientConfigured) {
                 [IO.File]::Move($temp, $destination)
             } finally { [IO.File]::Delete($temp) }
         }
-        $verification = if (!$info.debuggable -and ($info.emulatorNetworkConfig -or $info.emulatorMarkersInAot -or $info.signing -eq 'debug-signed')) {
+        $verification = if (!$info.debuggable -and ($info.emulatorNetworkConfig -or $info.emulatorMarkersInAot -or
+            $info.mockImplementationPresent -or $info.signing -eq 'debug-signed')) {
             'release-isolation-failed'
         } else { 'artifact-checks-passed' }
         $item = [pscustomobject]@{
@@ -157,6 +171,7 @@ function Save-Apk($file, $info, $commit, $finishedUtc, $clientConfigured) {
             } else { $null })
             debuggable = $info.debuggable; emulatorNetworkConfig = $info.emulatorNetworkConfig
             emulatorMarkersInAot = $info.emulatorMarkersInAot
+            mockImplementationPresent = $info.mockImplementationPresent
             signing = $info.signing; certificateSha256 = $info.certificateSha256
             verification = $verification; productionReady = $false; sources = @($source)
         }
@@ -262,7 +277,8 @@ try {
         }
 
         if (!$Configuration) { throw 'Select an explicit Configuration.' }
-        $debug = $Configuration -in @('preview','emulator','emulator-usb')
+        if ($Configuration -eq 'preview') { $Configuration = 'mock' }
+        $debug = $Configuration -in @('mock','emulator','emulator-usb')
         $signed = $Configuration -in @('staging','production')
         $FirebaseEnvironment = if ($Configuration -eq 'emulator-usb') { 'emulator' } else { $Configuration -replace '-unsigned$', '' }
         if ($signed -and (!$ClientOptions -or $env:TRACKX_SIGN_RELEASE -ne 'true')) {
@@ -306,6 +322,7 @@ try {
         $previousSigning = $env:TRACKX_SIGN_RELEASE
         $previousDebug = $env:DEBUG
         $previousApplicationId = $env:TRACKX_ANDROID_APPLICATION_ID
+        if ($Configuration -eq 'mock') { $env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.mock' }
         if ($Configuration -eq 'emulator-usb') { $env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.usbtest' }
         if (!$signed) { $env:TRACKX_SIGN_RELEASE = 'false' }
         if ($windowsHost) { $env:DEBUG = $null }
@@ -331,7 +348,7 @@ try {
         $expected = if ($debug) { 'debug-signed' } elseif ($signed) { 'signed' } else { 'unsigned' }
         if ($info.debuggable -ne $debug -or $info.signing -ne $expected) { throw 'APK mode or signing differs from the selected configuration.' }
         $expectedAbis = switch ($Configuration) {
-            'preview' { @('arm64-v8a','armeabi-v7a','x86_64') }
+            'mock' { @('arm64-v8a','armeabi-v7a','x86_64') }
             'emulator' { 'x86_64' }
             default { 'arm64-v8a' }
         }
@@ -340,8 +357,14 @@ try {
         if ($Configuration -eq 'emulator-usb' -and $info.applicationId -cne 'com.srishanth.trackx.usbtest') {
             throw 'USB testing APK must use the isolated application ID.'
         }
+        if ($Configuration -eq 'mock' -and $info.applicationId -cne 'com.srishanth.trackx.mock') {
+            throw 'Mock testing APK must use the isolated application ID.'
+        }
         if (!$debug -and ($info.emulatorNetworkConfig -or $info.emulatorMarkersInAot)) {
             throw 'Release APK contains TrackX emulator markers or debug network configuration.'
+        }
+        if (!$debug -and $info.mockImplementationPresent) {
+            throw 'Release APK contains the TrackX mock implementation.'
         }
         if ($commit) {
             $dirty = & git status --porcelain -- @inputPaths

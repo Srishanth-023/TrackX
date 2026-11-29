@@ -51,11 +51,18 @@ service cloud.firestore {
       return name == 'cash' ? wallet.cashPaise : wallet.digitalPaise;
     }
 
+    function validWallets(data) {
+      return data.wallet in ['cash', 'digital'] &&
+        (data.kind == 'transfer'
+          ? data.destination in ['cash', 'digital'] && data.destination != data.wallet
+          : !data.keys().hasAny(['destination']));
+    }
+
     function validEntry(entry) {
-      return entry.keys().hasOnly(['kind', 'wallet', 'amountPaise', 'adjustmentDirection', 'note',
+      return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'amountPaise', 'adjustmentDirection', 'note',
         'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion', 'lastOperationId']) &&
-        entry.wallet in ['cash', 'digital'] &&
-        entry.kind in ['credit', 'debit', 'adjustment'] &&
+        validWallets(entry) &&
+        entry.kind in ['credit', 'debit', 'adjustment', 'transfer'] &&
         validAmount(entry.amountPaise, 1) &&
         entry.adjustmentDirection is int &&
         (entry.kind == 'adjustment' ? entry.adjustmentDirection in [-1, 1] : entry.adjustmentDirection == 0) &&
@@ -65,9 +72,9 @@ service cloud.firestore {
     }
 
     function validReceipt(receipt, id) {
-      return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'amountPaise', 'note',
+      return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination', 'amountPaise', 'note',
         'occurredAt', 'expectedRevision', 'resultRevision', 'createdAt']) &&
-        receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') &&
+        receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') && validWallets(receipt) &&
         receipt.action in ['create', 'adjust', 'edit'] &&
         (receipt.action == 'edit' ? receipt.entryId != id : receipt.entryId == id) &&
         receipt.expectedRevision is int && receipt.expectedRevision >= -1 &&
@@ -86,19 +93,20 @@ service cloud.firestore {
         (receipt.action == 'adjust'
           ? entry.kind == 'adjustment' && receipt.note == '' && validAmount(receipt.amountPaise, 0) &&
             walletAmount(wallet, entry.wallet) + signedAmount(entry) == receipt.amountPaise
-          : entry.kind in ['credit', 'debit'] && validAmount(receipt.amountPaise, 1) &&
+          : entry.kind in ['credit', 'debit', 'transfer'] && validAmount(receipt.amountPaise, 1) &&
             receipt.amountPaise == entry.amountPaise);
     }
 
     function matchesEdit(before, after, receipt) {
-      return before.kind in ['credit', 'debit'] && after.kind == before.kind &&
+      return before.kind in ['credit', 'debit', 'transfer'] && after.kind == before.kind &&
         receipt.expectedRevision == before.revision && after.createdAt == before.createdAt &&
         after.occurredAt <= request.time &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == after.amountPaise;
     }
 
     function contribution(entry, wallet) {
-      return entry != null && entry.wallet == wallet ? signedAmount(entry) : 0;
+      return entry == null ? 0 : (entry.wallet == wallet ? signedAmount(entry) :
+        (entry.kind == 'transfer' && entry.destination == wallet ? entry.amountPaise : 0));
     }
 
     function walletMatches(before, after, id, cashDelta, digitalDelta) {
@@ -122,6 +130,7 @@ service cloud.firestore {
         validReceipt(receipt, id) && validEntry(entry) &&
         entry.lastOperationId == id && entry.revision == receipt.resultRevision &&
         receipt.kind == entry.kind && receipt.wallet == entry.wallet &&
+        receipt.get('destination', '') == entry.get('destination', '') &&
         receipt.note == entry.note && receipt.occurredAt == entry.occurredAt &&
         (editing ? matchesEdit(previous, entry, receipt) :
           !exists(entryPath(uid, receipt.entryId)) && matchesCreation(entry, receipt, before)) &&

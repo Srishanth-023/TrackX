@@ -1,5 +1,6 @@
 enum AppEnvironment {
   preview,
+  mock,
   emulator,
   staging,
   production;
@@ -10,7 +11,7 @@ enum AppEnvironment {
     bool isRelease = false,
   }) {
     final environment = switch (value) {
-      'preview' => AppEnvironment.preview,
+      'mock' || 'preview' => AppEnvironment.mock,
       'emulator' => AppEnvironment.emulator,
       'staging' => AppEnvironment.staging,
       'production' => AppEnvironment.production,
@@ -18,7 +19,7 @@ enum AppEnvironment {
         'This build is missing a valid TrackX environment.',
       ),
     };
-    final local = environment == preview || environment == emulator;
+    final local = environment == mock || environment == emulator;
     if (isDebug != local || (environment == production && !isRelease)) {
       throw const BuildConfigurationFailure(
         'This build cannot use the selected TrackX environment.',

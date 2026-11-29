@@ -93,6 +93,7 @@ class CashFlowReport {
     required this.cashDebitPaise,
     required this.digitalDebitPaise,
     required this.adjustments,
+    this.transfers = 0,
   });
 
   final DateWindow window;
@@ -101,6 +102,7 @@ class CashFlowReport {
   final int cashDebitPaise;
   final int digitalDebitPaise;
   final int adjustments;
+  final int transfers;
   int get debitPaise => cashDebitPaise + digitalDebitPaise;
   int get netPaise => creditPaise - debitPaise;
 }
@@ -132,9 +134,14 @@ CashFlowReport summarize(
   var cashDebit = 0;
   var digitalDebit = 0;
   var adjustments = 0;
+  var transfers = 0;
 
   for (final entry in entries) {
     if (!window.contains(entry.occurredAt)) continue;
+    if (entry.kind == EntryKind.transfer) {
+      transfers++;
+      continue;
+    }
     if (entry.kind == EntryKind.adjustment) {
       adjustments++;
       continue;
@@ -164,6 +171,7 @@ CashFlowReport summarize(
     cashDebitPaise: cashDebit,
     digitalDebitPaise: digitalDebit,
     adjustments: adjustments,
+    transfers: transfers,
   );
 }
 

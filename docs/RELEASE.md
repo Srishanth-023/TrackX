@@ -12,6 +12,12 @@ The final audit added Android pending-transaction recovery and records its verif
 
 Use the pinned Flutter, Node, and Java versions in the [setup guide](../README.md). Run formatter, analysis, Flutter tests, the rules suite, and the Android Firebase integration test. Use disposable demo accounts and an Android virtual device for integration. The integration test exercises onboarding, wallet writes, replay, contention, analytics, Logs edits, and device-only clearing.
 
+Build the isolated interactive mock APK and exercise it on an AVD with airplane mode enabled.
+
+```powershell
+./scripts/trackx-build.ps1 -Action Build -Configuration mock
+```
+
 Build an emulator APK that talks to the Auth and Firestore emulators running on the same host as the Android virtual device.
 
 ```powershell
@@ -52,15 +58,17 @@ For Google Play, build the AAB with Flutter and retain it through the approved d
 flutter build appbundle --release --dart-define=TRACKX_ENV=staging --dart-define-from-file=<STAGING_CLIENT_OPTIONS>
 ```
 
-For production, use `TRACKX_ENV=production`, the production client options, and the approved release signing credentials. Only release builds can select production. Local preview and emulator modes are available in debug builds. Cloud startup rejects missing or demo identifiers and initializes Play Integrity before creating Auth and Firestore repositories.
+For production, use `TRACKX_ENV=production`, the production client options, and the approved release signing credentials. Only release builds can select production. Mock and Firebase Emulator modes run in debug builds. The archive checks release AOT and Android bytecode for mock storage markers and checks the manifest and AOT for emulator configuration. Cloud startup validates Android client options and initializes Play Integrity before creating Auth and Firestore repositories.
 
 ## Stage and release
 
 1. Obtain approval for the exact Firebase project and deployment scope. Run hosted CI from the review branch and retain its results.
 2. Verify the approved project is on Spark in Mumbai. Deploy the reviewed rules and indexes to staging using the explicit project ID. Record the previous rules and app version before any deployment.
-3. Smoke test the release-signed Android app on a physical device. Verify app attestation, sign-in and reset, account isolation, a credit and debit, receipt replay, cross-wallet editing, date boundaries, and device-only clearing. Verify chart labels and numeric alternatives with TalkBack, large text, and reduced motion.
+3. Smoke test the release-signed Android app on a physical device. Verify app attestation, sign-in and reset, account isolation, credit, debit, both transfer directions, receipt replay, transfer edits, date boundaries, and device-only clearing. Verify chart labels and numeric alternatives with TalkBack, large text, and reduced motion.
 4. Measure cold and warm startup and scrolling on the release device. Check read counts for ledger and report queries, Auth usage, and App Check metrics. Review the privacy notice and support contact. For Google Play, verify the approved in-app and external account-deletion request paths before publishing.
 5. Obtain the owner's production signoff for the exact app build, rules, indexes, and rollout. Record the build number, release commit and artifact checksum.
+
+Existing ledger records stay in place. A pre-transfer client can read the v1 ledger until it encounters a `transfer` entry, which its decoder cannot interpret. Agree on how affected clients will upgrade before enabling transfers in production. Keep a transfer-aware client build available for rollback once transfers exist.
 
 ## Rollback and recovery
 

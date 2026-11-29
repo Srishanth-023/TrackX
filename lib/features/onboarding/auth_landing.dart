@@ -18,12 +18,14 @@ class AuthLanding extends StatefulWidget {
     required this.register,
     required this.resetPassword,
     this.connectionHelp,
+    this.resetMockPassword,
   });
 
   final Future<void> Function(String, String) signIn;
   final Future<void> Function(String, String, ProfileDraft) register;
   final Future<void> Function(String) resetPassword;
   final String? connectionHelp;
+  final Future<void> Function(String, String)? resetMockPassword;
 
   @override
   State<AuthLanding> createState() => _AuthLandingState();
@@ -49,6 +51,7 @@ class _AuthLandingState extends State<AuthLanding> {
   Timer? _cooldownTimer;
   String? _status;
   bool _statusIsSuccess = false;
+  bool get _mock => widget.resetMockPassword != null;
 
   @override
   void dispose() {
@@ -125,14 +128,23 @@ class _AuthLandingState extends State<AuthLanding> {
             ProfileDraft(_username.text, _nickname.text),
           );
         case _AuthMode.reset:
-          await widget.resetPassword(email);
-          status = 'If an account exists for that email, a password reset link has been sent.';
+          final resetMockPassword = widget.resetMockPassword;
+          if (resetMockPassword == null) {
+            await widget.resetPassword(email);
+            status = 'If an account exists for that email, a password reset link has been sent.';
+          } else {
+            await resetMockPassword(email, password);
+            if (mounted) _password.clear();
+            status = 'Mock password updated. Go back to sign in with the new password.';
+          }
           isSuccess = true;
       }
     } on OnboardingFailure catch (failure) {
       status = failure.message;
     } on Exception {
-      status = 'Unable to connect to the authentication service.';
+      status = _mock
+          ? 'TrackX couldn’t access the mock account. Try again.'
+          : 'Unable to connect to the authentication service.';
     } finally {
       if (mounted) {
         setState(() {
@@ -143,7 +155,7 @@ class _AuthLandingState extends State<AuthLanding> {
             _resetSent = true;
           }
         });
-        if (isSuccess && _mode == _AuthMode.reset) {
+        if (isSuccess && _mode == _AuthMode.reset && !_mock) {
           _startResetCooldown();
         }
       }
@@ -154,6 +166,9 @@ class _AuthLandingState extends State<AuthLanding> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final mockReset = _mock && _mode == _AuthMode.reset;
+    final showsPassword = _mode != _AuthMode.reset || mockReset;
+    final newPassword = _mode == _AuthMode.register || mockReset;
     final (title, description) = switch (_mode) {
       _AuthMode.signIn => (
         'Welcome back.',
@@ -165,19 +180,23 @@ class _AuthLandingState extends State<AuthLanding> {
       ),
       _AuthMode.reset => (
         'Reset password',
-        'Enter the email address you use for TrackX.',
+        mockReset
+            ? 'Set a new password for a mock account on this device.'
+            : 'Enter the email address you use for TrackX.',
       ),
     };
     final (buttonLabel, loadingLabel) = switch (_mode) {
       _AuthMode.signIn => ('Sign in', 'Signing in…'),
       _AuthMode.register => ('Create account', 'Creating account…'),
       _AuthMode.reset => (
-        _resetSent
+        mockReset
+            ? 'Set mock password'
+            : _resetSent
             ? (_resetCooldown > 0
                   ? 'Resend in ${_resetCooldown}s'
                   : 'Resend reset link')
             : 'Reset password',
-        'Sending link…',
+        mockReset ? 'Saving…' : 'Sending link…',
       ),
     };
 
@@ -190,6 +209,9 @@ class _AuthLandingState extends State<AuthLanding> {
         title: title,
         description: description,
         child: AutofillGroup(
+          onDisposeAction: _mock
+              ? AutofillContextAction.cancel
+              : AutofillContextAction.commit,
           child: Form(
             key: _form,
             autovalidateMode: _submittedOnce
@@ -216,34 +238,40 @@ class _AuthLandingState extends State<AuthLanding> {
                 AuthField(
                   controller: _email,
                   focusNode: _emailFocus,
-                  nextFocusNode: _mode == _AuthMode.reset
-                      ? null
-                      : _passwordFocus,
+                  nextFocusNode: showsPassword ? _passwordFocus : null,
                   enabled: !_busy,
                   label: 'Email',
                   prefixIcon: Icons.mail_outline_rounded,
                   keyboardType: TextInputType.emailAddress,
-                  textInputAction: _mode == _AuthMode.reset
-                      ? TextInputAction.done
-                      : TextInputAction.next,
-                  autofillHints: const [AutofillHints.email],
+                  textInputAction: showsPassword
+                      ? TextInputAction.next
+                      : TextInputAction.done,
+                  autofillHints: _mock ? null : const [AutofillHints.email],
                   helperText: _mode == _AuthMode.register
-                      ? 'Use an email you can access to recover your account.'
+                      ? (_mock
+                            ? 'Use a disposable @example.test address.'
+                            : 'Use an email you can access to recover your account.')
                       : null,
-                  onFieldSubmitted: _mode == _AuthMode.reset ? _submit : null,
-                  validator: validateAuthEmail,
+                  onFieldSubmitted: showsPassword ? null : _submit,
+                  validator: (value) =>
+                      validateAuthEmail(value) ??
+                      (_mock &&
+                              !value!.trim().toLowerCase().endsWith(
+                                '@example.test',
+                              )
+                          ? 'Use a disposable @example.test email.'
+                          : null),
                 ),
-                if (_mode != _AuthMode.reset) ...[
+                if (showsPassword) ...[
                   const SizedBox(height: TrackXSpace.l),
                   AuthPasswordField(
                     controller: _password,
                     focusNode: _passwordFocus,
                     enabled: !_busy,
                     visible: _showPassword,
-                    isNewPassword: _mode == _AuthMode.register,
-                    helperText: _mode == _AuthMode.register
-                        ? 'At least 6 characters.'
-                        : null,
+                    isNewPassword: newPassword,
+                    allowAutofill: !_mock,
+                    helperText: newPassword ? 'At least 6 characters.' : null,
                     onToggleVisibility: () =>
                         setState(() => _showPassword = !_showPassword),
                     onSubmitted: _submit,
@@ -251,7 +279,7 @@ class _AuthLandingState extends State<AuthLanding> {
                       if (value == null || value.isEmpty) {
                         return 'Enter your password.';
                       }
-                      if (_mode == _AuthMode.register && value.length < 6) {
+                      if (newPassword && value.length < 6) {
                         return 'Use at least 6 characters.';
                       }
                       return null;

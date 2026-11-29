@@ -13,7 +13,9 @@ import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_cloud.dart';
 import 'data/firebase_emulator.dart';
 import 'data/firebase_ledger_repository.dart';
+import 'data/mock_workspace.dart';
 import 'data/recoverable_ledger.dart';
+import 'features/onboarding/auth_session.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,8 +63,29 @@ Future<AppDependencies> _initialize() async {
     isDebug: kDebugMode,
     isRelease: kReleaseMode,
   );
-  if (environment == AppEnvironment.preview) {
-    return AppDependencies.forEnvironment(environment);
+  if (kDebugMode && environment == AppEnvironment.mock) {
+    final MockWorkspace workspace;
+    try {
+      workspace = await MockWorkspace.open(const AndroidMockStorage());
+    } on MissingPluginException {
+      throw const BuildConfigurationFailure(
+        'Mock mode requires the isolated TrackX Mock Android package.',
+      );
+    } on PlatformException {
+      throw const OnboardingFailure(
+        'TrackX couldn’t read the local mock workspace. Try again.',
+      );
+    } on FormatException {
+      throw const OnboardingFailure(
+        'The saved mock workspace could not be read. See the mock reset instructions.',
+      );
+    }
+    return AppDependencies.forEnvironment(
+      environment,
+      onboarding: (sessions: workspace, accounts: workspace),
+      ledgerFor: workspace.ledgerFor,
+      resetMockPassword: workspace.resetMockPassword,
+    );
   }
   final firebase = kDebugMode && environment == AppEnvironment.emulator
       ? await configureFirebaseEmulator()

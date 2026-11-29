@@ -4,6 +4,7 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
+import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 
@@ -16,6 +17,7 @@ class LogsPage extends StatefulWidget {
     required this.onUnconfirmed,
     required this.cacheRevision,
     this.initialPending,
+    this.readBalance,
     this.onRecordTransaction,
     this.preview = false,
     this.blockedByOtherOperation = false,
@@ -27,6 +29,7 @@ class LogsPage extends StatefulWidget {
   final ValueChanged<bool> onUnconfirmed;
   final int cacheRevision;
   final LedgerIntent? initialPending;
+  final Future<WalletBalance?> Function()? readBalance;
   final VoidCallback? onRecordTransaction;
   final bool preview;
   final bool blockedByOtherOperation;
@@ -145,6 +148,7 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   Future<void> _details(LedgerEntry entry) async {
+    final transfer = entry.kind == EntryKind.transfer;
     final edit = await showFinanceSheet<bool>(
       context: context,
       builder: (context) => FinanceSheet(
@@ -153,13 +157,13 @@ class _LogsPageState extends State<LogsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             FinanceAmount(
-              entry.signedPaise,
-              signed: true,
+              transfer ? entry.amountPaise : entry.signedPaise,
+              signed: !transfer,
               style: Theme.of(context).textTheme.headlineLarge,
             ),
             const SizedBox(height: TrackXSpace.s),
             Text(
-              '${entry.wallet.label} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
+              '${entry.walletLabel} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
             ),
             const SizedBox(height: TrackXSpace.m),
             Text(entry.note.isEmpty ? 'No note' : entry.note),
@@ -195,6 +199,7 @@ class _LogsPageState extends State<LogsPage> {
         repository: widget.ledger,
         entry: entry,
         retry: retry,
+        readBalance: widget.readBalance,
         onUnconfirmed: (intent) {
           if (!mounted) return;
           widget.onUnconfirmed(intent != null);
@@ -218,9 +223,11 @@ class _LogsPageState extends State<LogsPage> {
         .where(
           (entry) =>
               (_kind == null || entry.kind == _kind) &&
-              (_wallet == null || entry.wallet == _wallet) &&
+              (_wallet == null ||
+                  entry.wallet == _wallet ||
+                  entry.destination == _wallet) &&
               (query.isEmpty ||
-                  '${entry.note} ${entry.kind.label} ${entry.wallet.label}'
+                  '${entry.note} ${entry.kind.label} ${entry.walletLabel}'
                       .toLowerCase()
                       .contains(query)),
         )
@@ -340,11 +347,11 @@ class _LogsPageState extends State<LogsPage> {
                             children: [
                               for (final kind in EntryKind.values)
                                 FilterChip(
-                                  label: Text(
-                                    kind == EntryKind.adjustment
-                                        ? 'Adjustment'
-                                        : kind.label,
-                                  ),
+                                  label: Text(switch (kind) {
+                                    EntryKind.adjustment => 'Adjustment',
+                                    EntryKind.transfer => 'Transfer',
+                                    _ => kind.label,
+                                  }),
                                   selected: _kind == kind,
                                   onSelected: (value) => setState(
                                     () => _kind = value ? kind : null,

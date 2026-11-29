@@ -4,14 +4,38 @@
 
 The reported sample wallet matches TrackX's visual preview path. Through Prompt 2, running Flutter without `TRACKX_ENV` selected `preview`. That path supplied the fake Sam profile and ₹3,625.50 total and intentionally omitted Auth and the ledger writer. The Prompt 2 APK installed for the typography check used that configuration and the separate `com.srishanth.trackx.typographytest` app ID. The exact Settings message “Preferences are unavailable in this build” was in the older preview UI and was removed in the Prompt 1 redesign. Without inspecting the other installed binary, those symptoms identify the preview path but cannot identify its source commit.
 
-Debug mode now defaults to the functional `emulator` environment. A failed Firebase initialization shows an error and recovery controls. A missing production or staging configuration reports a build error. Only `TRACKX_ENV=preview` opens the visual demo with labeled sample balances.
+Debug mode defaults to the functional `emulator` environment. The legacy `preview` flag now selects the interactive mock workspace. A failed Firebase initialization stays in the selected environment and shows recovery controls. A missing cloud configuration reports a build error.
 
 | Build | How it connects |
 | --- | --- |
-| Visual preview | No Firebase. Read-only fictional Home balance. |
+| TrackX Mock | Fully interactive local simulation with the isolated app ID `com.srishanth.trackx.mock`. |
 | AVD debug | `demo-trackx` through Android's virtual host `10.0.2.2`. |
 | TrackX USB Test | `demo-trackx` through device loopback and ADB reverse. ARM64 debug-signed APK under app ID `com.srishanth.trackx.usbtest`. |
 | Cloud staging or production | Explicit approved cloud client configuration and existing App Check. |
+
+## TrackX Mock on a phone or AVD
+
+1. From the repository root, run `./scripts/trackx-build.ps1 -Action Build -Configuration mock` in PowerShell. The [latest manifest](../../releases/latest/manifest.json) gives the APK path under `configurations.mock`.
+2. Install that APK and open **TrackX Mock**. If using ADB, select your phone or AVD with `adb -s <device-id> install -r <apk-path>`.
+3. Choose **Create account** and enter a disposable address, such as `yourname@example.test`, plus a new test-only password with at least six characters. Choose your test names. The two wallets start at ₹0.00.
+4. Credit either wallet, then try Debit, both balance edits, and **Transfer** under the wallet cards. The transfer preview shows both projected balances and the unchanged total. Logs treats it as one item. Analytics reports it separately from credits and debits.
+5. To opt into a synthetic ledger, register `sample@example.test` on the same mock installation with a disposable password you choose. Its four sample records are created once. Sign out to switch accounts.
+6. **Forgot password?** on the mock sign-in screen sets a new local password for that mock address. **Clear Cache** refreshes temporary views. **Clear Local Data** clears those views and signs out while retaining the mock records and appearance preference on the device.
+7. To start the entire mock workspace over, use Android **App info → TrackX Mock → Storage → Clear storage** and confirm. This discards all accounts, ledgers, sessions, and preferences in the isolated mock package. Double-check the app label first.
+
+Use this PowerShell session for hot reload. Choose the device ID reported by `flutter devices`.
+
+```powershell
+$env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.mock'
+$device = Read-Host 'Enter the device ID from flutter devices'
+try {
+    flutter run -d $device --dart-define=TRACKX_ENV=mock
+} finally {
+    Remove-Item Env:TRACKX_ANDROID_APPLICATION_ID -ErrorAction SilentlyContinue
+}
+```
+
+Mock mode works in airplane mode. Firebase Emulator and cloud builds use separate application configuration and data. Keep credentials and all sample transactions disposable.
 
 ## Install on a physical Android phone
 
@@ -58,7 +82,7 @@ For hot reload, set `$env:TRACKX_ANDROID_APPLICATION_ID = 'com.srishanth.trackx.
 
 ## Archived USB build
 
-The managed test APK is [TrackX USB Test 0.1.0+1](../../releases/archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-d9344d2ab4db.apk). The [artifact catalog](../../releases/archive/v0.1.0+1/metadata.json) identifies its source commit, ARM64 Flutter ABI, debug signature, `demo-trackx` project, ADB reverse transport, and full SHA-256. The binary is stored locally in the versioned archive and ignored by Git. It is a development artifact.
+The current **TrackX USB Test** APK appears under `emulator-usb` in the [latest build manifest](../../releases/latest/manifest.json). The [artifact catalog](../../releases/archive/v0.1.0+1/metadata.json) records its source commit, ARM64 Flutter ABI, debug signature, `demo-trackx` project, ADB reverse transport, and full SHA-256. Earlier USB builds remain in the same local archive.
 
 ## What Settings supports
 
@@ -68,7 +92,7 @@ The managed test APK is [TrackX USB Test 0.1.0+1](../../releases/archive/v0.1.0+
 - Clear Cache refreshes temporary in-app data and keeps the session. Clear Local Data clears temporary account views and signs out. The server account and ledger remain available after signing back in. It keeps the device appearance. An unconfirmed ledger operation blocks sign-out and clearing local data until its outcome is checked.
 - About shows the installed Android version and build, the selected backend, and the bundled open-source licenses.
 
-## Optional synthetic accounts
+## Optional synthetic accounts for Firebase Emulator
 
 For a single reusable local mock credential while the emulators are running, run:
 
@@ -86,7 +110,7 @@ flutter test integration_test/seed_emulator_test.dart -d emulator-5568 --dart-de
 
 The command creates a fresh synthetic account and prints its `@example.test` address. The local fixture password is `trackx-local-seed-only`. Use a different address and password for manual tests. The typical dataset includes Cash and Digital, credits and debits, an approved adjustment, dates spanning days, months and years, the maximum valid amount, and a 200-character note. The large dataset adds 240 movements. The seeder uses the actual account and ledger repositories and existing Firestore Rules. It verifies wallet totals and paginates the result. The separate test entry point accepts only the local demo environment and is excluded from the app entry point.
 
-## Verification
+## Earlier verification
 
 - Formatting and static analysis passed. All 31 Flutter tests and 14 Firestore Rules tests passed. The Rules tests checked owner-only profile changes and verified that account metadata cannot be modified through the name editor.
 - The Android integration test passed with a new zero-balance account, Credit, Debit, balance adjustment, Analytics, Logs edit, profile editing, appearance selection, both clearing operations, and sign-in to the same ledger. It also exercised invalid credentials, duplicate operation replay, stale transaction edits, and an actual emulator network interruption.
@@ -95,4 +119,4 @@ The command creates a fresh synthetic account and prints its `@example.test` add
 - The unsigned ARM64 production-mode APK compiled and passed manifest and Dart snapshot inspection. It excludes the debug network configuration, emulator endpoint markers, and seed fixtures. The check used no cloud client configuration.
 - On the ARM64 Vivo V2403, the archived package installed and ADB reverse routed requests to both the Auth and Firestore emulators. In-app sign-in on the Vivo and live Firebase token expiration were outside the verified results.
 
-For a verified Android release, use the separate [release runbook](../RELEASE.md).
+See the [versioned release notes](../release-notes/v0.1.0+1/RELEASE_NOTES.md) for the startup, mock, and transfer candidate. Use the [release runbook](../RELEASE.md) for the Android distribution gates.

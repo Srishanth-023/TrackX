@@ -5,13 +5,6 @@ import '../../app/trackx_theme.dart';
 
 enum AuthBannerKind { info, error, success }
 
-String? validateAuthEmail(String? value) {
-  final trimmed = value?.trim() ?? '';
-  if (trimmed.isEmpty) return 'Enter your email address.';
-  final valid = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed);
-  return valid ? null : 'Enter a valid email address.';
-}
-
 class AuthField extends StatelessWidget {
   const AuthField({
     super.key,
@@ -130,6 +123,7 @@ class AuthPasswordField extends StatelessWidget {
     this.focusNode,
     this.enabled = true,
     this.isNewPassword = false,
+    this.allowAutofill = true,
     this.helperText,
     this.validator,
     this.onSubmitted,
@@ -141,6 +135,7 @@ class AuthPasswordField extends StatelessWidget {
   final FocusNode? focusNode;
   final bool enabled;
   final bool isNewPassword;
+  final bool allowAutofill;
   final String? helperText;
   final String? Function(String?)? validator;
   final VoidCallback? onSubmitted;
@@ -157,9 +152,9 @@ class AuthPasswordField extends StatelessWidget {
       autocorrect: false,
       enableSuggestions: false,
       textInputAction: TextInputAction.done,
-      autofillHints: [
-        isNewPassword ? AutofillHints.newPassword : AutofillHints.password,
-      ],
+      autofillHints: allowAutofill
+          ? [isNewPassword ? AutofillHints.newPassword : AutofillHints.password]
+          : null,
       helperText: helperText,
       onFieldSubmitted: onSubmitted,
       validator: validator,

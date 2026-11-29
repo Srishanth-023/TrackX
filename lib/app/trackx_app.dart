@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
+import '../features/onboarding/auth_session.dart';
 import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
@@ -136,11 +137,15 @@ class _TrackXAppState extends State<TrackXApp> {
                 accounts: onboarding.accounts,
                 onDeviceSettings: () =>
                     _openDeviceSettings(context, dependencies.environment),
-                signInHelp: dependencies.environment == AppEnvironment.emulator
-                    ? const bool.fromEnvironment('TRACKX_EMULATOR_USB')
-                          ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
-                          : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.'
-                    : null,
+                resetMockPassword: dependencies.resetMockPassword,
+                signInHelp: switch (dependencies.environment) {
+                  AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
+                  AppEnvironment.emulator =>
+                    const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+                        ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
+                        : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
+                  _ => null,
+                },
                 home: (session, home) => _LedgerRecoveryGate(
                   key: ValueKey(session.uid),
                   ledger: dependencies.ledgerFor?.call(session.uid!),
@@ -158,7 +163,9 @@ class _TrackXAppState extends State<TrackXApp> {
                     saveProfile: (previous, draft) => onboarding.accounts
                         .updateProfile(session.uid!, previous, draft),
                     email: session.email,
-                    resetPassword: session.email == null
+                    resetPassword:
+                        session.email == null ||
+                            dependencies.environment == AppEnvironment.mock
                         ? null
                         : () => onboarding.sessions.sendPasswordReset(
                             session.email!,
@@ -192,6 +199,8 @@ class _TrackXAppState extends State<TrackXApp> {
                         : 'TrackX couldn’t start.',
                     detail: badBuild
                         ? '${error.message} Install a correctly configured TrackX build.'
+                        : error is OnboardingFailure
+                        ? error.message
                         : 'Check your connection and try again.',
                     action: badBuild
                         ? null

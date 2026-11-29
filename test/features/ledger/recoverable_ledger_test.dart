@@ -47,10 +47,11 @@ class _ReceiptedLedger implements LedgerRepository {
   }) async => const LedgerPage([], null);
 }
 
-LedgerIntent _intent() => LedgerIntent(
+LedgerIntent _intent({bool transfer = false}) => LedgerIntent(
   operationId: LedgerIntent.newOperationId(),
-  kind: EntryKind.debit,
+  kind: transfer ? EntryKind.transfer : EntryKind.debit,
   wallet: WalletKind.digital,
+  destination: transfer ? WalletKind.cash : null,
   amountPaise: 425,
   note: 'Synthetic ₹ note',
   occurredAt: DateTime.utc(2024, 2, 29, 12, 30, 45, 7),
@@ -59,6 +60,26 @@ LedgerIntent _intent() => LedgerIntent(
 );
 
 void main() {
+  test(
+    'the restored pending transfer retains the other wallet and canonical ID',
+    () async {
+      final store = _Store();
+      final server = _ReceiptedLedger(store);
+      final original = _intent(transfer: true);
+      await expectLater(
+        RecoverableLedger(server, store).commit(original),
+        throwsA(isA<LedgerFailure>()),
+      );
+      final restored = RecoverableLedger(server, store);
+      final pending = (await restored.loadPending())!;
+      expect(pending.toRecoveryJson(), original.toRecoveryJson());
+      expect(pending.destination, WalletKind.cash);
+      server.loseResponse = false;
+      await restored.commit(pending);
+      expect(server.receipts, {original.operationId});
+      expect(await restored.loadPending(), isNull);
+    },
+  );
   test(
     'lost response survives replacing the repository and replays once',
     () async {

@@ -1,6 +1,5 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
@@ -18,9 +17,10 @@ class TrackXLaunch extends StatefulWidget {
 
 class _TrackXLaunchState extends State<TrackXLaunch>
     with SingleTickerProviderStateMixin {
+  static final _launchTheme = trackxTheme(Brightness.light);
   late final _intro = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1000),
+    duration: const Duration(milliseconds: 1120),
   );
 
   @override
@@ -55,7 +55,7 @@ class _TrackXLaunchState extends State<TrackXLaunch>
       final opacity =
           1 -
           const Interval(
-            .78,
+            .82,
             1,
             curve: Curves.easeInOut,
           ).transform(_intro.value);
@@ -75,7 +75,16 @@ class _TrackXLaunchState extends State<TrackXLaunch>
           if (showing)
             Opacity(
               opacity: opacity,
-              child: _TrackXReveal(progress: _intro.value),
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: trackxSystemBars(_launchTheme).copyWith(
+                  systemNavigationBarColor:
+                      _launchTheme.scaffoldBackgroundColor,
+                ),
+                child: Theme(
+                  data: _launchTheme,
+                  child: _TrackXReveal(progress: _intro.value),
+                ),
+              ),
             ),
         ],
       );
@@ -93,14 +102,14 @@ class _TrackXReveal extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final mark = const Interval(
-      0,
-      .56,
-      curve: Curves.easeOutCubic,
+      .43,
+      .70,
+      curve: Curves.easeInOut,
     ).transform(progress);
     final name = const Interval(
-      .24,
-      .7,
-      curve: Curves.easeOutCubic,
+      .59,
+      .81,
+      curve: Curves.easeOut,
     ).transform(progress);
     return ColoredBox(
       color: theme.scaffoldBackgroundColor,
@@ -114,31 +123,39 @@ class _TrackXReveal extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox.square(
-                    dimension: 152,
-                    child: CustomPaint(
-                      painter: _LaunchArcs(
-                        progress: mark,
-                        color: colors.primary,
-                      ),
-                      child: Center(
-                        child: Transform.scale(
-                          scale: .72 + .28 * mark,
-                          child: const TrackXLogo(size: 106),
+                  SizedBox(
+                    width: 226,
+                    height: 136,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Center(
+                          child: Opacity(
+                            opacity: mark,
+                            child: const TrackXLogo(size: 100),
+                          ),
                         ),
-                      ),
+                        if (mark < 1)
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _MoneyTrails(
+                                progress: progress,
+                                opacity: 1 - mark,
+                                indigo: colors.primary,
+                                lilac: colors.primaryContainer,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   Opacity(
                     opacity: name,
-                    child: Transform.translate(
-                      offset: Offset(0, 10 * (1 - name)),
-                      child: Text(
-                        'TrackX',
-                        style: theme.textTheme.headlineLarge?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w800,
-                        ),
+                    child: Text(
+                      'TrackX',
+                      style: theme.textTheme.headlineLarge?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -152,41 +169,73 @@ class _TrackXReveal extends StatelessWidget {
   }
 }
 
-class _LaunchArcs extends CustomPainter {
-  const _LaunchArcs({required this.progress, required this.color});
+class _MoneyTrails extends CustomPainter {
+  const _MoneyTrails({
+    required this.progress,
+    required this.opacity,
+    required this.indigo,
+    required this.lilac,
+  });
 
   final double progress;
-  final Color color;
+  final double opacity;
+  final Color indigo;
+  final Color lilac;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final circle = Rect.fromCircle(
-      center: size.center(Offset.zero),
-      radius: size.shortestSide / 2 - 5,
+    // The final horizontal and rising strokes land on the supplied mark.
+    final scale = size.width < 226 ? size.width / 226 : 1.0;
+    canvas.translate(size.width / 2 - 50 * scale, size.height / 2 - 50 * scale);
+    canvas.scale(scale);
+    final incoming = Path()
+      ..moveTo(-55, 56)
+      ..cubicTo(-29, 56, -28, 18, 9, 18)
+      ..lineTo(84, 18);
+    final outgoing = Path()
+      ..moveTo(150, 66)
+      ..cubicTo(92, 65, 71, 107, 35, 87)
+      ..lineTo(84, 18);
+    _drawTrail(canvas, incoming, color: indigo, start: .01, end: .58);
+    _drawTrail(
+      canvas,
+      outgoing,
+      color: Color.lerp(indigo, lilac, .43)!,
+      start: .08,
+      end: .60,
     );
+  }
+
+  void _drawTrail(
+    Canvas canvas,
+    Path path, {
+    required Color color,
+    required double start,
+    required double end,
+  }) {
+    final travel = Interval(
+      start,
+      end,
+      curve: Curves.easeInOutCubic,
+    ).transform(progress);
+    if (travel == 0) return;
+    final metric = path.computeMetrics().single;
+    final tail = (travel - .35).clamp(0.0, 1.0);
     final stroke = Paint()
+      ..color = color.withValues(alpha: opacity)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
+      ..strokeWidth = 5
       ..strokeCap = StrokeCap.round;
-    stroke.color = color.withValues(alpha: .20);
-    canvas.drawArc(
-      circle,
-      -math.pi * .86,
-      math.pi * .95 * progress,
-      false,
-      stroke,
-    );
-    stroke.color = color.withValues(alpha: .42);
-    canvas.drawArc(
-      circle,
-      math.pi * .20,
-      math.pi * .48 * progress,
-      false,
+    canvas.drawPath(
+      metric.extractPath(tail * metric.length, travel * metric.length),
       stroke,
     );
   }
 
   @override
-  bool shouldRepaint(_LaunchArcs oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
+  bool shouldRepaint(_MoneyTrails oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.opacity != opacity ||
+      oldDelegate.indigo != indigo ||
+      oldDelegate.lilac != lilac;
 }

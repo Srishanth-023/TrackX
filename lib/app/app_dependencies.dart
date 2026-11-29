@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../data/fake_repositories.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
@@ -12,6 +14,7 @@ class AppDependencies {
     this.onboarding,
     this.ledgerFor,
     this.environment,
+    this.resetMockPassword,
   });
 
   factory AppDependencies.forEnvironment(
@@ -19,8 +22,9 @@ class AppDependencies {
     ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
     onboarding,
     LedgerRepository Function(String uid)? ledgerFor,
+    Future<void> Function(String, String)? resetMockPassword,
   }) {
-    final showSamples = environment == AppEnvironment.preview;
+    final showSamples = kDebugMode && environment == AppEnvironment.preview;
     if (!showSamples && (onboarding == null || ledgerFor == null)) {
       throw const BuildConfigurationFailure(
         'This build is missing its account or ledger configuration.',
@@ -39,6 +43,7 @@ class AppDependencies {
       onboarding: onboarding,
       ledgerFor: ledgerFor,
       environment: environment,
+      resetMockPassword: resetMockPassword,
     );
   }
 
@@ -48,4 +53,5 @@ class AppDependencies {
   onboarding;
   final LedgerRepository Function(String uid)? ledgerFor;
   final AppEnvironment? environment;
+  final Future<void> Function(String, String)? resetMockPassword;
 }

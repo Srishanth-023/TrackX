@@ -300,6 +300,14 @@ class _CashFlowContent extends StatelessWidget {
                   '${report.adjustments} balance adjustments excluded from cash flow.',
                 ),
               ],
+              if (report.transfers > 0) ...[
+                const SizedBox(height: TrackXSpace.s),
+                Text(
+                  report.transfers == 1
+                      ? '1 internal transfer excluded from cash flow.'
+                      : '${report.transfers} internal transfers excluded from cash flow.',
+                ),
+              ],
             ],
           ),
         ),
@@ -343,6 +351,7 @@ class _CashFlowContent extends StatelessWidget {
           ),
         if (hasActivity) ...[
           ExpansionTile(
+            key: const PageStorageKey<String>('amounts-by-interval'),
             title: const Text('Amounts by interval'),
             children: [
               for (final bucket in report.buckets)

@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'trackx-releases'
-          foreach ($configuration in @('preview', 'staging-unsigned', 'production-unsigned')) {
+          foreach ($configuration in @('mock', 'staging-unsigned', 'production-unsigned')) {
             ./scripts/trackx-build.ps1 -Action Build -Configuration $configuration -ReleaseDirectory $archive
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

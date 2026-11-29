@@ -72,6 +72,53 @@ void main() {
     }
   });
 
+  testWidgets(
+    'slow startup keeps progress, then retries without replaying motion',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final firstAttempt = Completer<AppDependencies>();
+        var attempts = 0;
+        await tester.pumpWidget(
+          TrackXApp(
+            initialize: () {
+              attempts++;
+              return attempts == 1
+                  ? firstAttempt.future
+                  : Future.value(
+                      AppDependencies.forEnvironment(AppEnvironment.preview),
+                    );
+            },
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1200));
+        expect(find.bySemanticsLabel('Launching TrackX'), findsNothing);
+        expect(find.text('Starting TrackX'), findsOneWidget);
+        expect(find.text('Welcome back.'), findsNothing);
+
+        firstAttempt.completeError(Exception('offline fixture'));
+        await tester.pumpAndSettle();
+        expect(find.text('Try again'), findsOneWidget);
+        await tester.tap(find.text('Try again'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sample balances'), findsOneWidget);
+        expect(attempts, 2);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('Launching TrackX'), findsNothing);
+        expect(find.text('Sample balances'), findsOneWidget);
+        expect(attempts, 2);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
   testWidgets('tab headers expose the reporting and filter controls', (
     tester,
   ) async {

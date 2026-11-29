@@ -1,4 +1,5 @@
 import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
@@ -79,7 +80,7 @@ test('an authenticated owner cannot write a malformed ledger bundle', async () =
 
 function ledgerDocuments(firestore, uid, index, {
   kind = 'credit', name = 'cash', amount = 100, target = amount, direction = 0,
-  note = '', revision = 1, cash = 100, digital = 0,
+  note = '', revision = 1, cash = 100, digital = 0, destination,
 } = {}) {
   const id = index.toString(16).padStart(32, '0');
   const timestamp = new Date('2024-02-29T00:00:00Z');
@@ -94,12 +95,14 @@ function ledgerDocuments(firestore, uid, index, {
     },
     entryValues: {
       kind, wallet: name, amountPaise: amount, adjustmentDirection: direction, note,
+      ...(destination === undefined ? {} : { destination }),
       occurredAt: timestamp, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       revision: 0, schemaVersion: 1, lastOperationId: id,
     },
     receiptValues: {
       action: kind === 'adjustment' ? 'adjust' : 'create', entryId: id,
       kind, wallet: name, amountPaise: target, note, occurredAt: timestamp,
+      ...(destination === undefined ? {} : { destination }),
       expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
     },
   };
@@ -111,6 +114,152 @@ function writeLedger(write, operation) {
   write.set(operation.operation, operation.receiptValues);
   return write;
 }
+
+async function checkWallet(wallet, cashPaise, digitalPaise, totalPaise) {
+  const saved = (await getDocFromServer(wallet)).data();
+  assert.equal(saved.cashPaise, cashPaise);
+  assert.equal(saved.digitalPaise, digitalPaise);
+  assert.equal(saved.cashPaise + saved.digitalPaise, totalPaise);
+}
+
+test('transfers conserve both wallets and support immutable revision-checked edits', async () => {
+  const uid = 'transfer-owner';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const credit = ledgerDocuments(firestore, uid, 1, { amount: 110, cash: 110 });
+  await assertSucceeds(writeLedger(writeBatch(firestore), credit).commit());
+  await assertSucceeds(writeLedger(writeBatch(firestore), ledgerDocuments(firestore, uid, 2, {
+    name: 'digital', amount: 50, cash: 110, digital: 50, revision: 2,
+  })).commit());
+
+  const outgoing = ledgerDocuments(firestore, uid, 3, {
+    kind: 'transfer', destination: 'digital', cash: 0, digital: 160, amount: 110, revision: 3,
+  });
+  await assertSucceeds(writeLedger(writeBatch(firestore), outgoing).commit());
+  await checkWallet(outgoing.wallet, 0, 160, 160);
+  await assertFails(writeLedger(writeBatch(firestore), outgoing).commit());
+  const incoming = ledgerDocuments(firestore, uid, 4, {
+    kind: 'transfer', name: 'digital', destination: 'cash', cash: 1, digital: 159, amount: 1, revision: 4,
+  });
+  await assertSucceeds(writeLedger(writeBatch(firestore), incoming).commit());
+  await checkWallet(incoming.wallet, 1, 159, 160);
+
+  const createdAt = (await getDocFromServer(outgoing.entry)).get('createdAt');
+  const edit = ledgerDocuments(firestore, uid, 5, {
+    kind: 'transfer', name: 'digital', destination: 'cash', cash: 136, digital: 24,
+    amount: 25, note: 'Cash withdrawal', revision: 5,
+  });
+  edit.entry = outgoing.entry;
+  const occurredAt = new Date('2024-03-01T12:00:00Z');
+  Object.assign(edit.entryValues, { createdAt, revision: 1, occurredAt });
+  Object.assign(edit.receiptValues, {
+    action: 'edit', entryId: outgoing.id, expectedRevision: 0, resultRevision: 1, occurredAt,
+  });
+  const forged = { ...edit, walletValues: { ...edit.walletValues, cashPaise: 135 } };
+  await assertFails(writeLedger(writeBatch(firestore), forged).commit());
+  await checkWallet(outgoing.wallet, 1, 159, 160);
+  await assertSucceeds(writeLedger(writeBatch(firestore), edit).commit());
+  await checkWallet(outgoing.wallet, 136, 24, 160);
+  const updated = await getDocFromServer(outgoing.entry);
+  assert.equal(updated.get('revision'), 1);
+  assert.equal(updated.get('wallet'), 'digital');
+  assert.equal(updated.get('destination'), 'cash');
+  assert.equal(updated.get('amountPaise'), 25);
+  assert.equal(updated.get('note'), 'Cash withdrawal');
+  assert.equal(updated.get('occurredAt').toMillis(), occurredAt.getTime());
+  assert.ok(updated.get('createdAt').isEqual(createdAt));
+  assert.equal((await getDocFromServer(outgoing.operation)).get('amountPaise'), 110);
+  const stale = ledgerDocuments(firestore, uid, 6);
+  await assertFails(writeLedger(writeBatch(firestore), {
+    ...edit, operation: stale.operation,
+    entryValues: { ...edit.entryValues, lastOperationId: stale.id },
+    walletValues: { ...edit.walletValues, lastOperationId: stale.id, revision: 6 },
+  }).commit());
+  await assertFails(deleteDoc(outgoing.entry));
+  await assertFails(updateDoc(edit.operation, { destination: 'digital' }));
+  await checkWallet(outgoing.wallet, 136, 24, 160);
+});
+
+test('transfers reject invalid directions, forged receipts, partial writes and foreign wallets', async () => {
+  const uid = 'transfer-attested-user';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const credit = ledgerDocuments(firestore, uid, 1, { amount: 100, cash: 100 });
+  await assertSucceeds(writeLedger(writeBatch(firestore), credit).commit());
+  const valid = ledgerDocuments(firestore, uid, 2, {
+    kind: 'transfer', destination: 'digital', amount: 60, cash: 40, digital: 60, revision: 2,
+  });
+  const invalid = [
+    { ...valid, entryValues: { ...valid.entryValues, destination: 'cash' } },
+    { ...valid, entryValues: { ...valid.entryValues, destination: 'card' } },
+    { ...valid, receiptValues: { ...valid.receiptValues, destination: 'cash' } },
+    { ...valid, walletValues: { ...valid.walletValues, digitalPaise: 61 } },
+    { ...valid, walletValues: { ...valid.walletValues, cashPaise: -1 } },
+    ledgerDocuments(firestore, uid, 2, {
+      kind: 'transfer', destination: 'digital', amount: 101, cash: -1, digital: 101, revision: 2,
+    }),
+    ledgerDocuments(firestore, uid, 2, {
+      kind: 'transfer', destination: 'digital', amount: 0, cash: 100, digital: 0, revision: 2,
+    }),
+    ledgerDocuments(firestore, uid, 2, {
+      kind: 'transfer', destination: 'digital', amount: 1.5, cash: 98.5, digital: 1.5, revision: 2,
+    }),
+  ];
+  const noDestination = { ...valid, entryValues: { ...valid.entryValues } };
+  delete noDestination.entryValues.destination;
+  invalid.push(noDestination);
+  for (const entry of invalid) {
+    await assertFails(writeLedger(writeBatch(firestore), entry).commit());
+    await checkWallet(credit.wallet, 100, 0, 100);
+  }
+  await assertFails(writeBatch(firestore)
+    .set(valid.entry, valid.entryValues).set(valid.operation, valid.receiptValues).commit());
+  await assertFails(writeBatch(firestore)
+    .update(valid.wallet, valid.walletValues).set(valid.entry, valid.entryValues).commit());
+  for (const session of [
+    environment.unauthenticatedContext(),
+    environment.authenticatedContext('transfer-intruder'),
+  ]) {
+    const foreign = session.firestore();
+    const attack = ledgerDocuments(foreign, uid, 2, {
+      kind: 'transfer', destination: 'digital', amount: 60, cash: 40, digital: 60, revision: 2,
+    });
+    await assertFails(writeLedger(writeBatch(foreign), attack).commit());
+    await assertFails(getDocFromServer(attack.entry));
+  }
+  assert.equal((await getDocFromServer(valid.entry)).exists(), false);
+  assert.equal((await getDocFromServer(valid.operation)).exists(), false);
+  await checkWallet(credit.wallet, 100, 0, 100);
+});
+
+test('concurrent credit, debit and transfer preserve the external flow and both deltas', async () => {
+  const uid = 'transfer-concurrent-user';
+  const seed = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(seed, uid));
+  const initial = ledgerDocuments(seed, uid, 1, { amount: 300, cash: 300 });
+  await assertSucceeds(writeLedger(writeBatch(seed), initial).commit());
+  await assertSucceeds(writeLedger(writeBatch(seed), ledgerDocuments(seed, uid, 2, {
+    name: 'digital', amount: 100, cash: 300, digital: 100, revision: 2,
+  })).commit());
+  const operations = [
+    [{ kind: 'credit', amount: 100 }, 100, 0],
+    [{ kind: 'debit', name: 'digital', amount: 20 }, 0, -20],
+    [{ kind: 'transfer', destination: 'digital', amount: 50 }, -50, 50],
+  ];
+  await Promise.all(operations.map(([data, cashDelta, digitalDelta], index) => {
+    const session = environment.authenticatedContext(uid).firestore();
+    const bundle = ledgerDocuments(session, uid, index + 3, data);
+    return runTransaction(session, async (transaction) => {
+      await transaction.get(bundle.wallet);
+      bundle.walletValues.cashPaise = increment(cashDelta);
+      bundle.walletValues.digitalPaise = increment(digitalDelta);
+      bundle.walletValues.revision = increment(1);
+      writeLedger(transaction, bundle);
+    });
+  }));
+  await checkWallet(initial.wallet, 350, 130, 480);
+  assert.equal((await getDocFromServer(initial.wallet)).get('revision'), 5);
+});
 
 test('credit, debit and direct adjustments require the exact wallet delta', async () => {
   const uid = 'ledger-user';

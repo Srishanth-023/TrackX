@@ -240,14 +240,28 @@ class TransactionRow extends StatelessWidget {
         theme.colorScheme.primary,
         theme.colorScheme.primaryContainer,
       ),
+      EntryKind.transfer => (
+        Icons.swap_horiz_rounded,
+        theme.colorScheme.primary,
+        theme.colorScheme.primaryContainer,
+      ),
     };
-    final title = entry.note.isEmpty ? entry.kind.label : entry.note;
-    final details =
-        '${entry.note.isEmpty ? '' : '${entry.kind.label} · '}${entry.wallet.label} · ${showDate ? '${reportingDateLabel(entry.occurredAt)} · ' : ''}${reportingClock(entry.occurredAt)}';
+    final transfer = entry.kind == EntryKind.transfer;
+    final title = transfer
+        ? entry.walletLabel
+        : entry.note.isEmpty
+        ? entry.kind.label
+        : entry.note;
+    final details = [
+      if (transfer || entry.note.isNotEmpty) entry.kind.label,
+      if (!transfer) entry.walletLabel,
+      if (showDate) reportingDateLabel(entry.occurredAt),
+      reportingClock(entry.occurredAt),
+    ].join(' · ');
     final amount = FinanceAmount(
-      entry.signedPaise,
+      transfer ? entry.amountPaise : entry.signedPaise,
       visible: showAmount,
-      signed: true,
+      signed: !transfer,
       style: theme.textTheme.titleMedium?.copyWith(color: color),
     );
     return InkWell(
@@ -358,9 +372,18 @@ class FinanceSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FinanceHeading(title),
-            const SizedBox(height: TrackXSpace.m),
-            Flexible(child: SingleChildScrollView(child: body)),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FinanceHeading(title),
+                    const SizedBox(height: TrackXSpace.m),
+                    body,
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: TrackXSpace.m),
             OverflowBar(
               alignment: MainAxisAlignment.end,

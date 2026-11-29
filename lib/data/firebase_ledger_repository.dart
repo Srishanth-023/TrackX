@@ -59,6 +59,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
     final wallet = WalletKind.values
         .where((value) => value.name == data['wallet'])
         .firstOrNull;
+    final destination = WalletKind.values
+        .where((value) => value.name == data['destination'])
+        .firstOrNull;
     final amount = data['amountPaise'];
     final note = data['note'];
     final occurrence = data['occurredAt'];
@@ -66,6 +69,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
     final direction = data['adjustmentDirection'];
     if (kind == null ||
         wallet == null ||
+        (kind == EntryKind.transfer
+            ? destination != wallet.other
+            : data.containsKey('destination')) ||
         amount is! int ||
         amount < 1 ||
         amount > maxWalletPaise ||
@@ -84,6 +90,7 @@ class FirebaseLedgerRepository implements LedgerRepository {
       id: document.id,
       kind: kind,
       wallet: wallet,
+      destination: destination,
       amountPaise: amount,
       note: note,
       occurredAt: occurrence.toDate().toUtc(),
@@ -112,6 +119,7 @@ class FirebaseLedgerRepository implements LedgerRepository {
       'entryId': entryId,
       'kind': intent.kind.name,
       'wallet': intent.wallet.name,
+      if (intent.destination case final target?) 'destination': target.name,
       'amountPaise': intent.amountPaise,
       'note': intent.note,
       'occurredAt': occurredAt,
@@ -142,12 +150,6 @@ class FirebaseLedgerRepository implements LedgerRepository {
           final previous = intent.isEdit
               ? _decodeEntry(previousDocument)
               : null;
-          if (previous != null &&
-              (previous.revision != expected || previous.kind != intent.kind)) {
-            throw const LedgerFailure(
-              'This transaction changed. Reload it before editing.',
-            );
-          }
           final cash = balances?['cashPaise'];
           final digital = balances?['digitalPaise'];
           final revision = balances?['revision'];
@@ -165,33 +167,22 @@ class FirebaseLedgerRepository implements LedgerRepository {
             );
           }
           attemptedRevision = revision;
-          final isCash = intent.wallet == WalletKind.cash;
-          final delta = previous == null
-              ? ledgerDelta(intent, isCash ? cash : digital)
-              : intent.kind == EntryKind.credit
-              ? intent.amountPaise
-              : -intent.amountPaise;
-          final previousCash =
-              previous != null && previous.wallet == WalletKind.cash
-              ? previous.signedPaise
-              : 0;
-          final previousDigital =
-              previous != null && previous.wallet == WalletKind.digital
-              ? previous.signedPaise
-              : 0;
-          final cashDelta = (isCash ? delta : 0) - previousCash;
-          final digitalDelta = (isCash ? 0 : delta) - previousDigital;
-          validateWalletBalance(cash + cashDelta);
-          validateWalletBalance(digital + digitalDelta);
+          final mutation = planLedgerMutation(
+            intent,
+            cashPaise: cash,
+            digitalPaise: digital,
+            previous: previous,
+          );
+          final staged = mutation.entry;
           final audit = FieldValue.serverTimestamp();
           final entryFields = <String, Object?>{
-            'kind': intent.kind.name,
-            'wallet': intent.wallet.name,
-            'amountPaise': delta.abs(),
-            'adjustmentDirection': intent.kind == EntryKind.adjustment
-                ? delta.sign
-                : 0,
-            'note': intent.note,
+            'kind': staged.kind.name,
+            'wallet': staged.wallet.name,
+            if (staged.destination case final target?)
+              'destination': target.name,
+            'amountPaise': staged.amountPaise,
+            'adjustmentDirection': staged.adjustmentDirection,
+            'note': staged.note,
             'occurredAt': occurredAt,
             'updatedAt': audit,
             'revision': expected + 1,
@@ -207,9 +198,10 @@ class FirebaseLedgerRepository implements LedgerRepository {
             transaction.update(entry, entryFields);
           }
           transaction.update(wallet, {
-            if (cashDelta != 0) 'cashPaise': FieldValue.increment(cashDelta),
-            if (digitalDelta != 0)
-              'digitalPaise': FieldValue.increment(digitalDelta),
+            if (mutation.cashDelta != 0)
+              'cashPaise': FieldValue.increment(mutation.cashDelta),
+            if (mutation.digitalDelta != 0)
+              'digitalPaise': FieldValue.increment(mutation.digitalDelta),
             'revision': FieldValue.increment(1),
             'lastOperationId': id,
             'updatedAt': audit,

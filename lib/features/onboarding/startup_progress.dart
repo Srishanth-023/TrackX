@@ -18,23 +18,8 @@ class StartupProgress extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (reduceMotion)
-                const TrackXWordmark()
-              else
-                TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                  child: const TrackXWordmark(),
-                  builder: (context, value, child) => Opacity(
-                    opacity: .5 + .5 * value,
-                    child: Transform.scale(
-                      scale: .94 + .06 * value,
-                      child: child,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: TrackXSpace.l),
+              const TrackXWordmark(),
+              const SizedBox(height: TrackXSpace.m),
               Semantics(
                 liveRegion: true,
                 child: Text(message, textAlign: TextAlign.center),

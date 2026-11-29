@@ -1,3 +1,10 @@
+String? validateAuthEmail(String? value) {
+  final trimmed = value?.trim() ?? '';
+  if (trimmed.isEmpty) return 'Enter your email address.';
+  final valid = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed);
+  return valid ? null : 'Enter a valid email address.';
+}
+
 class AuthSession {
   const AuthSession(this.uid, {this.email});
 

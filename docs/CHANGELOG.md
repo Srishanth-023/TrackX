@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Replaced the startup arcs with two money tracks that converge into the supplied TrackX mark.
+- Added an isolated Android mock workspace with local auth, saved sessions, and a fully interactive account and ledger.
+- Added Cash ↔ Digital transfers, transfer previews and edits, and separate transfer reporting outside income and expenditure.
+
 - Preserve the exact encrypted transaction retry on Android across process restarts and keep the retry action accessible when Home cannot load balances.
 - Expand local regression coverage for receipt immutability, account isolation, ledger reconciliation, recovery, and the 5,000-entry analytics cap.
 - Added a versioned Android APK archive and PowerShell workflow for local and CI verification.

@@ -175,7 +175,9 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final approved = await _confirm(
         title: 'Clear data on this device?',
-        detail: 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.',
+        detail: widget.environment == AppEnvironment.mock
+            ? 'TrackX will clear temporary views and sign out. Saved mock accounts and transactions stay on this test device. Your appearance preference stays available.'
+            : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.',
         action: 'Clear and sign out',
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
@@ -417,19 +419,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 'Your email signs you in. Saved transactions are associated with your account. Hide balances on Home when sharing that screen.',
               ),
             ),
-            ListTile(
-              leading: const Icon(Icons.lock_reset),
-              title: const Text('Reset password'),
-              subtitle: widget.resetPassword == null
-                  ? const Text(
-                      'Available after signing in with an email address.',
-                    )
-                  : null,
-              trailing: const Icon(Icons.chevron_right),
-              onTap: widget.resetPassword == null || _sendingReset
-                  ? null
-                  : _resetPassword,
-            ),
+            if (widget.environment != AppEnvironment.mock)
+              ListTile(
+                leading: const Icon(Icons.lock_reset),
+                title: const Text('Reset password'),
+                subtitle: widget.resetPassword == null
+                    ? const Text(
+                        'Available after signing in with an email address.',
+                      )
+                    : null,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: widget.resetPassword == null || _sendingReset
+                    ? null
+                    : _resetPassword,
+              ),
             if (widget.signOut != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: TrackXSpace.l),
@@ -468,6 +471,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: const Text('Backend'),
                 subtitle: Text(switch (environment) {
                   AppEnvironment.preview => 'Visual preview · sample data',
+                  AppEnvironment.mock => 'Mock workspace · on this device',
                   AppEnvironment.emulator =>
                     const bool.fromEnvironment('TRACKX_EMULATOR_USB')
                         ? 'Local Firebase · USB'

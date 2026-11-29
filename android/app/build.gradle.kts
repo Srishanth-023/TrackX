@@ -12,6 +12,11 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    sourceSets {
+        getByName("profile").java.srcDir("src/nonDebug/kotlin")
+        getByName("release").java.srcDir("src/nonDebug/kotlin")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -21,8 +26,11 @@ android {
         val selectedId = providers.environmentVariable("TRACKX_ANDROID_APPLICATION_ID")
             .orElse("com.srishanth.trackx").get()
         applicationId = selectedId
-        manifestPlaceholders["trackxAppLabel"] =
-            if (selectedId == "com.srishanth.trackx.usbtest") "TrackX USB Test" else "TrackX"
+        manifestPlaceholders["trackxAppLabel"] = when (selectedId) {
+            "com.srishanth.trackx.usbtest" -> "TrackX USB Test"
+            "com.srishanth.trackx.mock" -> "TrackX Mock"
+            else -> "TrackX"
+        }
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

@@ -505,12 +505,9 @@ void main() {
     final ledgerEntries = (await ledger.fetchPage()).entries;
     final totals = {for (final wallet in WalletKind.values) wallet: 0};
     for (final entry in ledgerEntries) {
-      final contribution = switch (entry.kind) {
-        EntryKind.credit => entry.amountPaise,
-        EntryKind.debit => -entry.amountPaise,
-        EntryKind.adjustment => entry.adjustmentDirection * entry.amountPaise,
-      };
-      totals.update(entry.wallet, (value) => value + contribution);
+      for (final wallet in WalletKind.values) {
+        totals.update(wallet, (value) => value + entry.contributionTo(wallet));
+      }
     }
     final balance = await repository.homeFor(uid).wallet.readBalance();
     expect(balance!.cashPaise, totals[WalletKind.cash]);
@@ -574,6 +571,107 @@ void main() {
     await waitFor(find.text('Transaction saved.'));
     expect(await store.read(), isNull);
     expect((await walletPath.get(server)).data(), savedBalance);
+
+    final beforeTransfer = (await walletPath.get(server)).data()!;
+    final cashBefore = beforeTransfer['cashPaise'] as int;
+    final digitalBefore = beforeTransfer['digitalPaise'] as int;
+    final totalBefore = cashBefore + digitalBefore;
+
+    Future<void> checkTransferred(int cash, int digital) async {
+      final current = (await walletPath.get(server)).data()!;
+      expect(current['cashPaise'], cash);
+      expect(current['digitalPaise'], digital);
+      expect(current['cashPaise'] + current['digitalPaise'], totalBefore);
+    }
+
+    final transferButton = find.widgetWithText(OutlinedButton, 'Transfer');
+    await tester.ensureVisible(transferButton);
+    await tester.tap(transferButton);
+    await tester.pumpAndSettle();
+    await fill('Amount', '5.00');
+    await fill('Note (optional)', 'Emulator transfer');
+    await tester.ensureVisible(find.textContaining('Total stays'));
+    expect(find.textContaining('Total stays'), findsOneWidget);
+    await submit('Confirm transfer');
+    await checkTransferred(cashBefore - 500, digitalBefore + 500);
+
+    final transfer = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.kind == EntryKind.transfer,
+    );
+    expect(transfer.wallet, WalletKind.cash);
+    expect(transfer.destination, WalletKind.digital);
+    final replay = LedgerIntent(
+      operationId: transfer.id,
+      kind: EntryKind.transfer,
+      wallet: transfer.wallet,
+      destination: transfer.destination,
+      amountPaise: transfer.amountPaise,
+      note: transfer.note,
+      occurredAt: transfer.occurredAt,
+    );
+    await ledger.commit(replay);
+    await checkTransferred(cashBefore - 500, digitalBefore + 500);
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.pumpAndSettle();
+    final transferRow = find.byKey(ValueKey(transfer.id));
+    await waitFor(transferRow);
+    await tester.ensureVisible(transferRow);
+    await tester.tap(transferRow);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cash → Digital'), findsWidgets);
+    await submit('Edit transaction');
+    await fill('Amount', '2.00');
+    await submit('Save');
+    await checkTransferred(cashBefore - 200, digitalBefore + 200);
+    expect(
+      (await ledger.fetchPage()).entries
+          .singleWhere((entry) => entry.id == transfer.id)
+          .revision,
+      1,
+    );
+
+    final incoming = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.transfer,
+      wallet: WalletKind.digital,
+      destination: WalletKind.cash,
+      amountPaise: 200,
+      note: 'Reconnect fixture',
+      occurredAt: DateTime.now(),
+    );
+    if (const bool.fromEnvironment('TRACKX_TEST_TRANSFER_INTERRUPTION')) {
+      debugPrint('TRACKX_AUDIT_DISCONNECT_NETWORK');
+      try {
+        await _waitForEmulatorTransport(online: false);
+        await expectLater(
+          ledger.commit(incoming).timeout(const Duration(seconds: 45)),
+          throwsA(
+            isA<LedgerFailure>().having(
+              (error) => error.uncertain,
+              'uncertain',
+              isTrue,
+            ),
+          ),
+        );
+      } finally {
+        debugPrint('TRACKX_AUDIT_RECONNECT_NETWORK');
+        await _waitForEmulatorTransport(online: true);
+        await _waitForFirestoreServer(profile);
+      }
+    }
+    expect(
+      (await profile
+              .collection('operations')
+              .doc(incoming.operationId)
+              .get(server))
+          .exists,
+      false,
+    );
+    await checkTransferred(cashBefore - 200, digitalBefore + 200);
+    await ledger.commit(incoming);
+    await ledger.commit(incoming);
+    await checkTransferred(cashBefore, digitalBefore);
 
     if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
       final processFixture = LedgerIntent(

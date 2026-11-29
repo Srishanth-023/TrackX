@@ -124,6 +124,7 @@ class _HomePageState extends State<HomePage> {
               : balance?.digitalPaise,
           cashPaise: balance?.cashPaise,
           digitalPaise: balance?.digitalPaise,
+          readBalance: widget.viewModel.wallet.readBalance,
           retry: pending,
           repository: ledger,
           onUnconfirmed: (intent) {
@@ -172,7 +173,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             if (pending != null)
               TextButton(
-                onPressed: () => _open(pending.kind),
+                onPressed: () => _open(pending.kind, balance: balance),
                 child: const Text('Check transaction status'),
               ),
             Expanded(
@@ -295,6 +296,22 @@ class _HomePageState extends State<HomePage> {
                           );
                         },
                       ),
+                      if (widget.ledger != null) ...[
+                        const SizedBox(height: TrackXSpace.s),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: OutlinedButton.icon(
+                            onPressed: canWrite
+                                ? () => _open(
+                                    EntryKind.transfer,
+                                    balance: balance,
+                                  )
+                                : null,
+                            icon: const Icon(Icons.swap_horiz_rounded),
+                            label: const Text('Transfer'),
+                          ),
+                        ),
+                      ],
                     ],
                     if (widget.monthlySnapshot case final monthly?)
                       ValueListenableBuilder<CashFlowReport?>(

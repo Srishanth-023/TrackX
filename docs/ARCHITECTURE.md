@@ -31,7 +31,7 @@ flowchart TD
   E --> F[Idempotent profile and wallet initialization]
   F --> G[Home]
   C -->|Yes| G
-  G --> H[Credit or Debit dialog]
+  G --> H[Credit, Debit or Transfer sheet]
   H --> I[Validate amount, wallet and note]
   I --> J[Atomic Firestore transaction]
   J -->|Committed| G
@@ -48,7 +48,7 @@ flowchart TD
 
 ### Startup
 
-Use a native splash while Flutter starts, followed by an original short logo animation inspired by the polish of BookMyShow (no copied assets or animation sequence). Owner supplies logo. Initialize Firebase concurrently; route only after auth/profile state is known. No artificial multi-second delay. Honor reduced-motion settings. Offer retry on startup failure; never silently create a second user because a network read failed.
+The native launch window and Flutter reveal share the `#F5F5F7` background. Flutter waits for its first rasterized frame and the Android 12+ splash handoff. Two tracks approach from opposite directions and resolve into the horizontal and rising strokes of the supplied mark. The 1.12-second sequence fades into the resolved route or a quiet, stationary-brand progress view. Environment initialization and appearance loading overlap. Authentication restores its session before routing, and the profile and pending-transaction checks finish before Home. The reveal plays once per cold launch, skips under reduced motion, and does not replay after retry or resume.
 
 ### Page 0 — Landing
 
@@ -56,7 +56,7 @@ Username and nickname are profile fields. Trim them and require one line of up t
 
 ### Page 1 — Home
 
-Greeting with nickname, large total available, separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) buttons sit above Material 3 bottom navigation. Dialog: amount (decimal INR), Cash/Digital selector, small note, submit/cancel; disable submit while in flight. Create occurrence time automatically and persist server creation time. Show confirmation only after the atomic commit; if result is uncertain, retry the same operation ID. A compact timestamp and transaction details/edit are accessible from Logs. Editing a wallet amount is proposed as a signed adjustment, not a silent overwrite; obtain approval first.
+Home shows the nickname, total available, and separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) stay above bottom navigation. A compact outlined Transfer action sits below the wallet cards. Its sheet selects two distinct wallets, previews both balances and the unchanged total, and accepts a decimal INR amount and optional note. Wallet balance changes through the wallet edit action are signed adjustments. Show success after confirmation and retry an uncertain submission with the original operation ID.
 
 ### Page 2 — Analytics
 
@@ -74,11 +74,11 @@ Default General / Cash-flow & balance overview. Provide interactive Daily, Weekl
 | Monthly | Daily or weekly buckets |
 | Yearly | Monthly buckets |
 
-Display credits, debits, net flow (credits minus debits), cash/digital spending split, trend. Adjustment entries must be separated from income/spending. Use line or grouped bar charts; use donut only for meaningful nonnegative parts of a whole. Never plot negative balances as pie slices. Empty periods show zero with explanatory text; unavailable data is not zero. Use exact integer paise for calculations and convert to double only at chart boundary. Avoid an unbounded all-time collection scan: use Firestore aggregation queries for filtered totals when appropriate, and bounded trend windows. Add materialized period rollups only once measured scale justifies them, updated atomically or explicitly reconciled. Use half-open UTC ranges derived from approved reporting timezone and week start; re-bucket after occurrence edits.
+Display credits, debits, net flow (credits minus debits), cash/digital spending split, and trend. Adjustments and transfers are separate from external cash flow. Transfers affect the current wallet distribution and have a secondary count in the selected period. Use line or grouped bar charts and reserve donuts for nonnegative parts of a whole. Empty periods show zero with explanatory text. Unavailable data has its own state. Use exact integer paise for calculations and convert to double at the chart boundary. Queries are bounded. Use half-open UTC ranges derived from Asia/Kolkata and Monday-start weeks, and re-bucket after occurrence edits.
 
 ### Page 3 — Logs
 
-Newest-first ledger history shows direction, amount, wallet, note, and compact date and time. Pages use a cursor made from occurrence time and document ID. Credit and debit edits show the saved amount, wallet, and date before confirmation. An edit can change the amount, wallet, note, and occurrence in Asia/Kolkata while preserving the server creation time. Future edits are rejected. Revision checks prompt a reload after another device saves. Balance adjustments remain visible in the history. The v1 ledger retains entries and immutably records each edit receipt.
+Newest-first history pages use an occurrence-time and document-ID cursor. Transfers appear once, with a neutral amount and both wallets. The Transfer type filter isolates them, and a wallet filter matches either side. Credit and debit edits support amount, wallet, note, and occurrence. On 29 November 2026 the owner approved editing transfer amount, direction, note, and date. Edits use Asia/Kolkata, reject future occurrences, retain the original server creation time, and check revision before saving. The v1 ledger keeps all entries and immutable operation receipts.
 
 ### Page 4 — Settings
 
@@ -113,7 +113,9 @@ assets/                 # logo, licensed fonts
 
 View → ViewModel → Repository interface → Firebase adapter. Views render state and send intents; ViewModels coordinate operations and expose immutable UI state; repositories implement persistence and transaction orchestration; pure Dart money/date functions remain independently testable. Share a single ledger repository between Home, Logs and Analytics. Avoid direct Firebase calls in widgets and unnecessary use-case layers. Inject clock, auth identity, and repositories in tests. Keep loading, empty, error, stale cache, pending and ready states distinct.
 
-Debug builds default to the functional `demo-trackx` emulator environment for email sign-in and account setup. The visual preview requires explicit `TRACKX_ENV=preview`; it labels samples and omits financial writes. A physical Android USB build selects device loopback and needs ADB reverse. New accounts create the profile and zero wallet together in a Firestore transaction. The owner-supplied logo appears in the Android launcher and splash and in the shared Flutter wordmark. Flutter starts a one-second logo reveal after the first frame and the Android 12+ system splash handoff. Initialization and session restoration proceed concurrently. The reveal runs once per launch and skips itself when reduced motion is enabled. Staging and production use separate compile-time Firebase Android client options. Release startup validates those options and initializes Android Play Integrity. All preview financial data comes from in-memory fixtures.
+Debug builds default to the `demo-trackx` Firebase Emulator environment. A physical USB test build uses ADB reverse on device loopback. Explicit `TRACKX_ENV=mock` (or the legacy `preview` flag) selects the isolated Android mock workspace. The mock reuses the production screens, profile and ledger contracts, reporting code, and transaction calculations. Mock mode routes before Firebase initialization. Staging and production use separate compile-time Firebase Android client options, and release startup validates those options and initializes Android Play Integrity.
+
+Mock storage belongs to the debug-only `com.srishanth.trackx.mock` package. It stores salted password verifiers, the current session, and account-scoped records in an atomic replacement file in Android's app-private, non-backed-up storage. Mock auth accepts only disposable `@example.test` addresses. Registration starts at zero unless the tester explicitly registers `sample@example.test`. Local password reset sends no email. Serialized commits apply the shared ledger plan and persist both balances, the entry, and its receipt together. The test guide describes sign-out, clearing temporary data, and resetting the isolated mock package. [Android testing guide](development/functional-android-testing.md)
 
 ## 5. Firestore model (proposed schema v1)
 
@@ -123,20 +125,22 @@ All paths scoped to Auth UID. No global username lookup unless approved. Documen
 |---|---|
 | `users/{uid}` | username, nickname, currency=`INR`, schemaVersion, createdAt, updatedAt |
 | `users/{uid}/wallets/current` | cashPaise:int, digitalPaise:int, revision:int, lastOperationId:string, updatedAt, schemaVersion |
-| `users/{uid}/transactions/{entryId}` | kind:credit/debit/adjustment, wallet:cash/digital, amountPaise:int (positive), adjustmentDirection:int, note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion:int, lastOperationId:string |
-| `users/{uid}/operations/{operationId}` | entryId, action, kind, wallet, amountPaise, note, occurredAt, expectedRevision, resultRevision, createdAt; immutable receipt for retry and rule validation |
+| `users/{uid}/transactions/{entryId}` | kind:credit/debit/adjustment/transfer, wallet:cash/digital, destination:cash/digital on transfers only, amountPaise:int (positive), adjustmentDirection:int, note:string, occurredAt:Timestamp, createdAt:server Timestamp, updatedAt:server Timestamp, revision:int, schemaVersion:int, lastOperationId:string |
+| `users/{uid}/operations/{operationId}` | entryId, action, kind, wallet, destination on transfers only, amountPaise, note, occurredAt, expectedRevision, resultRevision, createdAt. Immutable receipt for retry and rule validation. |
 
 Optional future paths include audit revisions and period aggregates after approval and schema review. Derive `totalPaise` from cash and digital balances. New accounts start both wallets at zero. Store amounts as integer paise and enforce the approved amount and wallet limits before writes. Store absolute instants as Firestore Timestamps. `createdAt` is immutable and server-assigned, `occurredAt` is editable, and `updatedAt` is server-assigned. New entries use the current device time for occurrence and the server time for auditing. Handle unresolved server timestamps explicitly.
 
 ### Ledger invariants and writes
 
-- Define signed contribution: credit = +amount, debit = -amount, adjustment = signed delta if approved. Wallet totals equal opening balance plus contributions. Display total from both wallet values.
+- Credit contributes +amount, debit contributes −amount, and adjustment contributes its signed delta. A transfer contributes −amount to its source wallet and +amount to its destination. Both fields are in the same current-wallet document. Cash plus Digital gives the total and each transfer preserves that sum.
 - Use Firestore `runTransaction` for all balance-changing operations. Read the operation receipt, wallet, and affected entry before writing. Generate a cryptographically random 128-bit operation ID once outside the transaction callback. The operation ID is the entry ID for a creation and remains stable while the app retries an unconfirmed result. Atomically write the entry, wallet, and operation receipt. The adjustment receipt records the requested wallet balance, and the entry records the signed difference.
-- Create: apply signed contribution once. Edit: subtract old contribution from its previous wallet, then apply new contribution to its new wallet; update entry revision and timestamps. A note-only or time-only edit has zero monetary delta but remains consistent. An adjustment applies the difference between requested and existing balance inside the transaction. Delete/reverse is not enabled until approved.
+- Creation applies the operation's wallet contributions once. An edit subtracts the old contributions and applies the new ones on both wallets. A note-only or time-only edit keeps both deltas at zero. Adjustments apply the difference between requested and existing balance. All wallets remain within the approved bounds. Deletion and reversal remain outside the approved scope.
 - Receipt replay: if operation exists and matches the canonical request, return committed result without mutation; if mismatched, reject. Disable duplicate taps but do not rely on UI for idempotency. Use one operation per atomic request. Never reuse an ID for a different intent.
 - Financial reads and transactions require server connectivity. Reject an operation in full if it would make a wallet negative or exceed its approved bound. Retain the operation ID while retrying an uncertain result.
 - On Android, record the exact pending intent before submission and restore it for the same Firebase project and UID after a process restart. Store it in app-private, non-backed-up storage encrypted with Android Keystore. Remove it when the server confirms the operation or definitively rejects it. Clear Cache preserves the pending record.
 - Security Rules must validate ownership, schema, immutable fields, version transition and exact coupled ledger/wallet delta using get/getAfter and operation receipts. If rule complexity or access limits prevent a demonstrably correct proof, deny client mutations and propose a minimal callable Cloud Function; do not ship permissive rules.
+
+Existing records and pending payloads keep the same keys and schema version. `destination` is required for transfers and prohibited for other types. The existing query uses the same index and sort order. No data backfill or destructive migration is required. Older clients cannot interpret a transfer in the ledger, so production enablement requires an approved client rollout sequence. [Release runbook](RELEASE.md)
 
 Example: cash ₹1,000.00 (100000 paise), digital ₹500.00 (50000). Cash debit ₹125.50 (12550) leaves cash 87450 and total 137450 = ₹1,374.50. Editing debit to ₹100.00 restores 2550 paise to cash.
 
@@ -155,7 +159,7 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D05 | Offline and multi-device support | Approved 2026-11-27. Online-only writes, server-confirmed reads, and multi-device access through the same sign-in. |
 | D06 | Reporting timezone / week start | Approved 2026-11-27. Asia/Kolkata and Monday-start weeks. Reject future occurrence times on transaction edits. |
 | D07 | Clear Data / Delete Account | Approved 2026-11-27. Clear Cache resets temporary in-app data. Clear Data clears device-only TrackX state and signs out. The cloud account and ledger are preserved. |
-| D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing with immutable operation receipts. Transaction deletion and reversal are disabled in v1. |
+| D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing uses immutable operation receipts. Deletion and reversal are disabled in v1. Approved 2026-11-29. Transfer amount, direction, note, and date can be edited. |
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
 | D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |

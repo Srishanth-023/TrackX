@@ -16,12 +16,14 @@ class SessionGate extends StatefulWidget {
     required this.home,
     this.signInHelp,
     this.onDeviceSettings,
+    this.resetMockPassword,
   });
 
   final AuthSessionRepository repository;
   final AccountSetupRepository accounts;
   final Widget Function(AuthSession session, HomeViewModel home) home;
   final String? signInHelp;
+  final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
 
   @override
@@ -86,6 +88,7 @@ class _SessionGateState extends State<SessionGate> {
           signIn: widget.repository.signIn,
           register: _register,
           resetPassword: widget.repository.sendPasswordReset,
+          resetMockPassword: widget.resetMockPassword,
           connectionHelp: widget.signInHelp,
         );
       }

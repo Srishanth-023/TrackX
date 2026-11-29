@@ -19,6 +19,7 @@ LedgerEntry entry(
   occurredAt: time,
   revision: 0,
   adjustmentDirection: kind == EntryKind.adjustment ? 1 : 0,
+  destination: kind == EntryKind.transfer ? wallet.other : null,
 );
 
 void main() {
@@ -113,6 +114,45 @@ void main() {
     expect(year.end, reportingDate(2025, 1, 1));
     expect(summarize(ReportPeriod.yearly, year, []).buckets, hasLength(12));
   });
+
+  test(
+    'transfers are classified separately across every India reporting period',
+    () {
+      final anchor = reportingDate(2024, 2, 29, 12);
+      for (final period in ReportPeriod.values) {
+        final window = reportWindow(period, anchor);
+        final report = summarize(period, window, [
+          entry('credit', EntryKind.credit, WalletKind.cash, 500, window.start),
+          entry(
+            'debit',
+            EntryKind.debit,
+            WalletKind.digital,
+            100,
+            window.start,
+          ),
+          entry('left', EntryKind.transfer, WalletKind.cash, 200, window.start),
+          entry('right', EntryKind.transfer, WalletKind.digital, 300, anchor),
+          entry(
+            'outside',
+            EntryKind.transfer,
+            WalletKind.digital,
+            300,
+            window.end,
+          ),
+        ]);
+        expect(report.transfers, 2, reason: period.name);
+        expect(report.creditPaise, 500);
+        expect(report.debitPaise, 100);
+        expect(report.netPaise, 400);
+        expect(report.cashDebitPaise, 0);
+        expect(report.digitalDebitPaise, 100);
+        expect(
+          report.buckets.fold(0, (sum, bucket) => sum + bucket.debitPaise),
+          100,
+        );
+      }
+    },
+  );
 }
 
 class _SyntheticPages extends _PageRepository {

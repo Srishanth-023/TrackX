@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        registerDevelopmentWorkspace(messenger)
         MethodChannel(messenger, "trackx/launch").setMethodCallHandler { call, result ->
             when {
                 call.method != "awaitSplashExit" -> result.notImplemented()

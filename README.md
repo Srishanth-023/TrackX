@@ -19,7 +19,7 @@ flutter pub get --enforce-lockfile
 flutter run --dart-define=TRACKX_ENV=emulator
 ```
 
-Debug mode defaults to the local Firebase emulator environment. To open a nonfunctional visual preview with clearly labeled fictional balances, run `flutter run --dart-define=TRACKX_ENV=preview`. For a phone, use the isolated USB APK or the USB run command in the [Android testing guide](docs/development/functional-android-testing.md).
+Debug mode defaults to the local Firebase Emulator environment. Use the **TrackX Mock** APK to test sign-in, wallets, transfers, Logs, and Analytics entirely on-device. A disposable `@example.test` registration starts with empty wallets. For Flutter runs and the Firebase Emulator USB variant, use the [Android testing guide](docs/development/functional-android-testing.md).
 
 ## Run the checks
 
@@ -46,12 +46,12 @@ Start the Firebase Auth and Firestore emulators, then use an Android virtual dev
 
 Follow the [USB installation and backend steps](docs/development/functional-android-testing.md). The ARM64 **TrackX USB Test** APK uses a separate app ID and talks to the local Firebase emulators over ADB reverse. Register with a disposable email and test data.
 
-### Archive a preview APK
+### Archive a mock APK
 
-Build and archive a preview APK with PowerShell.
+Build and archive the isolated mock workspace with PowerShell.
 
 ```powershell
-./scripts/trackx-build.ps1 -Action Build -Configuration preview
+./scripts/trackx-build.ps1 -Action Build -Configuration mock
 ./scripts/trackx-build.ps1 -Action Verify
 ```
 
