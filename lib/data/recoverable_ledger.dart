@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../core/app_reliability.dart';
 import '../features/ledger/ledger.dart';
 
 abstract interface class PendingLedgerStore {
@@ -41,9 +42,25 @@ class RecoverableLedger implements LedgerRepository {
   Future<LedgerIntent?> loadPending() async {
     final payload = await _store.read();
     if (payload == null) return null;
-    return LedgerIntent.fromRecoveryJson(
-      jsonDecode(payload) as Map<String, dynamic>,
-    );
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Invalid recovery record.');
+      }
+      final intent = LedgerIntent.fromRecoveryJson(decoded);
+      intent.validate();
+      return intent;
+    } on Exception catch (error, stack) {
+      TrackXDiagnostics.instance.recordError(
+        error,
+        stack,
+        operation: 'ledger.loadPending',
+      );
+      throw const LedgerFailure(
+        'TrackX found an unreadable pending transaction record.',
+        uncertain: true,
+      );
+    }
   }
 
   String _encode(LedgerIntent intent) => jsonEncode(intent.toRecoveryJson());
@@ -72,12 +89,20 @@ class RecoverableLedger implements LedgerRepository {
         }
       }
       try {
+        TrackXDiagnostics.instance.breadcrumb(
+          'ledger.commit.${intent.kind.name}',
+        );
         await _ledger.commit(intent);
       } on LedgerFailure catch (error) {
-        if (!error.uncertain) await _clear(payload);
+        if (!error.uncertain) {
+          await _clear(payload);
+        } else {
+          TrackXDiagnostics.instance.breadcrumb('ledger.uncertain');
+        }
         rethrow;
       }
       await _clear(payload);
+      TrackXDiagnostics.instance.breadcrumb('ledger.confirmed');
     } finally {
       _submitting = false;
     }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_reliability.dart';
+import '../data/app_recovery_store.dart';
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/auth_session.dart';
@@ -19,17 +21,23 @@ class TrackXApp extends StatefulWidget {
     super.key,
     required this.initialize,
     this.waitForLaunchHandoff,
+    this.recoveryStore,
   });
 
   final Future<AppDependencies> Function() initialize;
   final Future<void> Function()? waitForLaunchHandoff;
+  final RecoveryStore? recoveryStore;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
 }
 
 class _TrackXAppState extends State<TrackXApp> {
-  late Future<AppDependencies> _dependencies = widget.initialize();
+  Future<AppDependencies>? _dependencies;
+  StartupGuardState? _guardState;
+  bool _checkingGuard = false;
+  bool _inRecoveryMode = false;
+  bool _markedHealthy = false;
   static const _appearanceChannel = MethodChannel('trackx/appearance');
   static final _lightTheme = trackxTheme(Brightness.light);
   static final _darkTheme = trackxTheme(Brightness.dark);
@@ -40,6 +48,52 @@ class _TrackXAppState extends State<TrackXApp> {
   void initState() {
     super.initState();
     _restoreAppearance();
+    if (widget.recoveryStore == null) {
+      _dependencies = widget.initialize();
+    } else {
+      _checkingGuard = true;
+      _checkStartupGuard();
+    }
+  }
+
+  Future<void> _checkStartupGuard() async {
+    final store = widget.recoveryStore!;
+    final state = await store.beginStartup();
+    if (state.lastNativeCrash != null) {
+      TrackXDiagnostics.instance.setNativeCrashSummary(state.lastNativeCrash);
+      TrackXDiagnostics.instance.breadcrumb('startup.native_crash_detected');
+    }
+    if (!mounted) return;
+    if (state.needsRecovery) {
+      TrackXDiagnostics.instance.breadcrumb('startup.recovery_mode');
+      setState(() {
+        _guardState = state;
+        _checkingGuard = false;
+        _inRecoveryMode = true;
+      });
+    } else {
+      setState(() {
+        _guardState = state;
+        _checkingGuard = false;
+        _dependencies = widget.initialize();
+      });
+    }
+  }
+
+  void _retryFromRecovery() {
+    TrackXDiagnostics.instance.breadcrumb('startup.recovery_retry');
+    setState(() {
+      _inRecoveryMode = false;
+      _markedHealthy = false;
+      _dependencies = widget.initialize();
+    });
+  }
+
+  void _notifyHealthyIfNeeded() {
+    if (_markedHealthy || widget.recoveryStore == null) return;
+    _markedHealthy = true;
+    TrackXDiagnostics.instance.breadcrumb('app.healthy');
+    widget.recoveryStore!.markHealthy();
   }
 
   @override
@@ -83,9 +137,12 @@ class _TrackXAppState extends State<TrackXApp> {
   }
 
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _navigator = GlobalKey<NavigatorState>();
 
-  void _openDeviceSettings(BuildContext context, AppEnvironment? environment) {
-    Navigator.of(context).push<void>(
+  void _openDeviceSettings(AppEnvironment? environment) {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    navigator.push<void>(
       MaterialPageRoute(
         builder: (context) => Scaffold(
           appBar: AppBar(),
@@ -106,6 +163,40 @@ class _TrackXAppState extends State<TrackXApp> {
     );
   }
 
+  void _showDiagnosticsSheet(
+    BuildContext? context,
+    AppEnvironment? environment,
+  ) {
+    final targetContext = context ?? _navigator.currentContext;
+    if (targetContext == null) return;
+    final report = TrackXDiagnostics.instance.exportReport(
+      environment: environment?.name ?? 'uninitialized',
+    );
+    showFinanceSheet<void>(
+      context: targetContext,
+      builder: (context) => FinanceSheet(
+        title: 'Sanitized diagnostics',
+        body: SelectableText(
+          report,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: report));
+              Navigator.of(context).pop();
+            },
+            child: const Text('Copy report'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
@@ -116,6 +207,7 @@ class _TrackXAppState extends State<TrackXApp> {
         theme: _lightTheme,
         darkTheme: _darkTheme,
         themeMode: appearance,
+        navigatorKey: _navigator,
         scaffoldMessengerKey: _messenger,
         builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: trackxSystemBars(Theme.of(context)),
@@ -124,107 +216,249 @@ class _TrackXAppState extends State<TrackXApp> {
             child: child!,
           ),
         ),
-        home: FutureBuilder<AppDependencies>(
-          future: _dependencies,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const StartupProgress(message: 'Starting TrackX');
-            }
-            final dependencies = snapshot.data;
-            if (dependencies != null) {
-              final onboarding = dependencies.onboarding;
-              if (onboarding != null) {
-                return SessionGate(
-                  repository: onboarding.sessions,
-                  accounts: onboarding.accounts,
-                  onDeviceSettings: () =>
-                      _openDeviceSettings(context, dependencies.environment),
-                  resetMockPassword: dependencies.resetMockPassword,
-                  signInHelp: switch (dependencies.environment) {
-                    AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
-                    AppEnvironment.emulator =>
-                      const bool.fromEnvironment('TRACKX_EMULATOR_USB')
-                          ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
-                          : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
-                    _ => null,
-                  },
-                  home: (session, home) => _LedgerRecoveryGate(
-                    key: ValueKey(session.uid),
-                    ledger: dependencies.ledgerFor?.call(session.uid!),
-                    onDeviceSettings: () =>
-                        _openDeviceSettings(context, dependencies.environment),
-                    builder: (ledger, pending) => AppShell(
-                      dependencies: AppDependencies(
-                        home: home,
-                        hasSampleData: false,
-                        environment: dependencies.environment,
+        home: _checkingGuard
+            ? const StartupProgress(message: 'Checking startup safety')
+            : _inRecoveryMode
+            ? _StartupRecoveryScreen(
+                guardState: _guardState,
+                onRetry: _retryFromRecovery,
+                onClearCache: () async {
+                  TrackXDiagnostics.instance.clearTemporary();
+                  await widget.recoveryStore?.clearUiState();
+                  _messenger.currentState?.showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Temporary cache cleared. Pending ledger records were preserved.',
                       ),
-                      signOut: onboarding.sessions.signOut,
-                      readProfile: () =>
-                          onboarding.accounts.readProfile(session.uid!),
-                      saveProfile: (previous, draft) => onboarding.accounts
-                          .updateProfile(session.uid!, previous, draft),
-                      email: session.email,
-                      resetPassword:
-                          session.email == null ||
-                              dependencies.environment == AppEnvironment.mock
-                          ? null
-                          : () => onboarding.sessions.sendPasswordReset(
-                              session.email!,
+                    ),
+                  );
+                },
+                onResetPreferences: () async {
+                  _appearanceChanged = true;
+                  _appearance.value = ThemeMode.light;
+                  await widget.recoveryStore?.resetPreferences();
+                  _messenger.currentState?.showSnackBar(
+                    const SnackBar(
+                      content: Text('Local preferences reset to defaults.'),
+                    ),
+                  );
+                },
+                onDiagnostics: (sheetContext) =>
+                    _showDiagnosticsSheet(sheetContext, null),
+              )
+            : FutureBuilder<AppDependencies>(
+                future: _dependencies,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const StartupProgress(message: 'Starting TrackX');
+                  }
+                  final dependencies = snapshot.data;
+                  if (dependencies != null) {
+                    _notifyHealthyIfNeeded();
+                    final onboarding = dependencies.onboarding;
+                    if (onboarding != null) {
+                      return SessionGate(
+                        repository: onboarding.sessions,
+                        accounts: onboarding.accounts,
+                        onDeviceSettings: () =>
+                            _openDeviceSettings(dependencies.environment),
+                        resetMockPassword: dependencies.resetMockPassword,
+                        signInHelp: switch (dependencies.environment) {
+                          AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
+                          AppEnvironment.emulator =>
+                            const bool.fromEnvironment('TRACKX_EMULATOR_USB')
+                                ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
+                                : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
+                          _ => null,
+                        },
+                        home: (session, home) => _LedgerRecoveryGate(
+                          key: ValueKey(session.uid),
+                          uid: session.uid,
+                          ledger: dependencies.ledgerFor?.call(session.uid!),
+                          recoveryStore: widget.recoveryStore,
+                          onDeviceSettings: () =>
+                              _openDeviceSettings(dependencies.environment),
+                          onDiagnostics: (sheetContext) =>
+                              _showDiagnosticsSheet(
+                                sheetContext,
+                                dependencies.environment,
+                              ),
+                          builder: (ledger, pending, restoredUi) => AppShell(
+                            dependencies: AppDependencies(
+                              home: home,
+                              hasSampleData: false,
+                              environment: dependencies.environment,
+                              mockFaults: dependencies.mockFaults,
                             ),
-                      ledger: ledger,
-                      initialPending: pending,
+                            uid: session.uid,
+                            recoveryStore: widget.recoveryStore,
+                            initialTabIndex: restoredUi?.tabIndex,
+                            initialReportPeriod: restoredUi?.reportPeriod,
+                            signOut: () async {
+                              await widget.recoveryStore?.clearUiState();
+                              await onboarding.sessions.signOut();
+                            },
+                            readProfile: () =>
+                                onboarding.accounts.readProfile(session.uid!),
+                            saveProfile: (previous, draft) => onboarding
+                                .accounts
+                                .updateProfile(session.uid!, previous, draft),
+                            email: session.email,
+                            resetPassword:
+                                session.email == null ||
+                                    dependencies.environment ==
+                                        AppEnvironment.mock
+                                ? null
+                                : () => onboarding.sessions.sendPasswordReset(
+                                    session.email!,
+                                  ),
+                            ledger: ledger,
+                            initialPending: pending,
+                            appearance: appearance,
+                            onAppearance: _setAppearance,
+                          ),
+                        ),
+                      );
+                    }
+                    return AppShell(
+                      dependencies: dependencies,
                       appearance: appearance,
                       onAppearance: _setAppearance,
-                    ),
-                  ),
-                );
-              }
-              return AppShell(
-                dependencies: dependencies,
-                appearance: appearance,
-                onAppearance: _setAppearance,
-              );
-            }
-            final error = snapshot.error;
-            final badBuild = error is BuildConfigurationFailure;
-            return Scaffold(
-              appBar: AppBar(title: const Text('TrackX')),
-              body: SafeArea(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    FinanceState(
-                      icon: Icons.cloud_off_outlined,
-                      title: badBuild
-                          ? 'Build configuration unavailable'
-                          : 'TrackX couldn’t start.',
-                      detail: badBuild
-                          ? '${error.message} Install a correctly configured TrackX build.'
-                          : error is OnboardingFailure
-                          ? error.message
-                          : 'Check your connection and try again.',
-                      action: badBuild
-                          ? null
-                          : FilledButton.tonal(
-                              onPressed: () {
-                                final retry = widget.initialize();
-                                setState(() {
-                                  _dependencies = retry;
-                                });
-                              },
-                              child: const Text('Try again'),
+                    );
+                  }
+                  final error = snapshot.error;
+                  if (error != null) {
+                    TrackXDiagnostics.instance.recordError(
+                      error,
+                      snapshot.stackTrace,
+                      operation: 'app.initialize',
+                    );
+                  }
+                  final badBuild = error is BuildConfigurationFailure;
+                  return Scaffold(
+                    appBar: AppBar(title: const Text('TrackX')),
+                    body: SafeArea(
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          FinanceState(
+                            icon: Icons.cloud_off_outlined,
+                            title: badBuild
+                                ? 'Build configuration unavailable'
+                                : 'TrackX couldn’t start.',
+                            detail: badBuild
+                                ? '${error.message} Install a correctly configured TrackX build.'
+                                : error is OnboardingFailure
+                                ? error.message
+                                : 'Check your connection and try again.',
+                            action: badBuild
+                                ? null
+                                : FilledButton.tonal(
+                                    onPressed: () {
+                                      final retry = widget.initialize();
+                                      setState(() {
+                                        _dependencies = retry;
+                                      });
+                                    },
+                                    child: const Text('Try again'),
+                                  ),
+                          ),
+                          Builder(
+                            builder: (innerContext) => Column(
+                              children: [
+                                TextButton(
+                                  onPressed: () => _openDeviceSettings(null),
+                                  child: const Text('Device settings'),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      _showDiagnosticsSheet(innerContext, null),
+                                  child: const Text('View diagnostics'),
+                                ),
+                              ],
                             ),
+                          ),
+                        ],
+                      ),
                     ),
-                    TextButton(
-                      onPressed: () => _openDeviceSettings(context, null),
-                      child: const Text('Device settings'),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
-            );
-          },
+      ),
+    );
+  }
+}
+
+class _StartupRecoveryScreen extends StatelessWidget {
+  const _StartupRecoveryScreen({
+    required this.guardState,
+    required this.onRetry,
+    required this.onClearCache,
+    required this.onResetPreferences,
+    required this.onDiagnostics,
+  });
+
+  final StartupGuardState? guardState;
+  final VoidCallback onRetry;
+  final Future<void> Function() onClearCache;
+  final Future<void> Function() onResetPreferences;
+  final void Function(BuildContext) onDiagnostics;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('TrackX Recovery')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(TrackXSpace.gutter),
+          children: [
+            FinanceState(
+              icon: Icons.health_and_safety_outlined,
+              title: 'Startup recovery mode',
+              detail:
+                  'TrackX detected repeated startup interruptions'
+                  '${guardState?.lastNativeCrash != null ? ' (${guardState!.lastNativeCrash})' : ''}. '
+                  'Your cloud financial records and pending operations remain safe.',
+              action: FilledButton(
+                onPressed: onRetry,
+                child: const Text('Try again'),
+              ),
+            ),
+            const SizedBox(height: TrackXSpace.l),
+            FinancePanel(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.cleaning_services_outlined),
+                    title: const Text('Clear local cache'),
+                    subtitle: const Text(
+                      'Clears temporary UI cache while keeping your sign-in and pending transactions.',
+                    ),
+                    onTap: onClearCache,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.tune_outlined),
+                    title: const Text('Reset local preferences'),
+                    subtitle: const Text(
+                      'Restores Light theme and default tab preferences.',
+                    ),
+                    onTap: onResetPreferences,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.bug_report_outlined),
+                    title: const Text('View sanitized diagnostics'),
+                    subtitle: const Text(
+                      'Inspect safe error categories without financial data.',
+                    ),
+                    onTap: () => onDiagnostics(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -237,11 +471,18 @@ class _LedgerRecoveryGate extends StatefulWidget {
     required this.ledger,
     required this.builder,
     required this.onDeviceSettings,
+    required this.onDiagnostics,
+    this.uid,
+    this.recoveryStore,
   });
 
+  final String? uid;
   final LedgerRepository? ledger;
-  final Widget Function(LedgerRepository?, LedgerIntent?) builder;
+  final RecoveryStore? recoveryStore;
+  final Widget Function(LedgerRepository?, LedgerIntent?, RestorableShellState?)
+  builder;
   final VoidCallback onDeviceSettings;
+  final void Function(BuildContext) onDiagnostics;
 
   @override
   State<_LedgerRecoveryGate> createState() => _LedgerRecoveryGateState();
@@ -249,44 +490,66 @@ class _LedgerRecoveryGate extends StatefulWidget {
 
 class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
   late final _ledger = widget.ledger;
-  late Future<LedgerIntent?>? _pending = _load();
+  late Future<({LedgerIntent? pending, RestorableShellState? uiState})>?
+  _startup = _load();
 
-  Future<LedgerIntent?>? _load() {
+  Future<({LedgerIntent? pending, RestorableShellState? uiState})>? _load() {
     final ledger = _ledger;
-    return ledger is RecoverableLedger ? ledger.loadPending() : null;
+    final hasPendingCheck = ledger is RecoverableLedger;
+    final hasUiCheck = widget.uid != null && widget.recoveryStore != null;
+    if (!hasPendingCheck && !hasUiCheck) return null;
+    return () async {
+      final pending = hasPendingCheck ? await ledger.loadPending() : null;
+      final uiState = hasUiCheck
+          ? await widget.recoveryStore!.readUiState(widget.uid!)
+          : null;
+      return (pending: pending, uiState: uiState);
+    }();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_pending == null) return widget.builder(_ledger, null);
-    return FutureBuilder<LedgerIntent?>(
-      future: _pending,
+    final startup = _startup;
+    if (startup == null) return widget.builder(_ledger, null, null);
+    return FutureBuilder<
+      ({LedgerIntent? pending, RestorableShellState? uiState})
+    >(
+      future: startup,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const StartupProgress(message: 'Checking transaction status');
         }
-        if (!snapshot.hasError) return widget.builder(_ledger, snapshot.data);
+        if (!snapshot.hasError) {
+          final data = snapshot.data;
+          return widget.builder(_ledger, data?.pending, data?.uiState);
+        }
         return Scaffold(
           appBar: AppBar(title: const Text('TrackX')),
           body: SafeArea(
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                const Text(
-                  'TrackX couldn’t check for an unconfirmed transaction.',
-                ),
-                TextButton(
-                  onPressed: () {
-                    final retry = _load();
-                    setState(() {
-                      _pending = retry;
-                    });
-                  },
-                  child: const Text('Try again'),
+                FinanceState(
+                  icon: Icons.sync_problem_outlined,
+                  title: 'Recovery record unavailable',
+                  detail: 'TrackX couldn’t check for an unconfirmed transaction. No balances were modified.',
+                  action: FilledButton.tonal(
+                    onPressed: () {
+                      final retry = _load();
+                      setState(() {
+                        _startup = retry;
+                      });
+                    },
+                    child: const Text('Try again'),
+                  ),
                 ),
                 TextButton(
                   onPressed: widget.onDeviceSettings,
                   child: const Text('Device settings'),
+                ),
+                TextButton(
+                  onPressed: () => widget.onDiagnostics(context),
+                  child: const Text('View diagnostics'),
                 ),
               ],
             ),

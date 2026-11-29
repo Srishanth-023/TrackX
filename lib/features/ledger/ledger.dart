@@ -227,6 +227,34 @@ void validateWalletBalance(int balancePaise) {
   }
 }
 
+void verifyWalletInvariant(int cashPaise, int digitalPaise) {
+  validateWalletBalance(cashPaise);
+  validateWalletBalance(digitalPaise);
+}
+
+({int cashPaise, int digitalPaise, int totalPaise, bool matches})
+reconcileLedgerEntries(
+  Iterable<LedgerEntry> entries, {
+  required int cashPaise,
+  required int digitalPaise,
+  int openingCashPaise = 0,
+  int openingDigitalPaise = 0,
+}) {
+  var cash = openingCashPaise;
+  var digital = openingDigitalPaise;
+  for (final entry in entries) {
+    cash += entry.contributionTo(WalletKind.cash);
+    digital += entry.contributionTo(WalletKind.digital);
+  }
+  final total = cash + digital;
+  return (
+    cashPaise: cash,
+    digitalPaise: digital,
+    totalPaise: total,
+    matches: cash == cashPaise && digital == digitalPaise,
+  );
+}
+
 abstract interface class LedgerRepository {
   Future<void> commit(LedgerIntent intent);
 

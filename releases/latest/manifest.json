@@ -9,36 +9,36 @@
                                            "productionReady":  false
                                        },
                            "emulator":  {
-                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-2ba1ee30ccb9.apk",
-                                            "sha256":  "2ba1ee30ccb9ee247fdba4956d184c202e72229c02a465a6985ccb8c5c3f2752",
+                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-97b5423cf51b.apk",
+                                            "sha256":  "97b5423cf51b9d7e8316f14d757f4c31f15ba3be17b45867ca1356e4e6d5762c",
                                             "signing":  "debug-signed",
                                             "verification":  "artifact-checks-passed",
                                             "productionReady":  false
                                         },
                            "production-unsigned":  {
-                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-4106a2b18b47.apk",
-                                                       "sha256":  "4106a2b18b47cd97e29f663bc19d240f84f0ed801d21bf2c52cca272b132c031",
+                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-cfdb1304f11c.apk",
+                                                       "sha256":  "cfdb1304f11c688a1aec3c8d44d784a756c7686d17ace723dc58ed5bb567593e",
                                                        "signing":  "unsigned",
                                                        "verification":  "artifact-checks-passed",
                                                        "productionReady":  false
                                                    },
                            "staging-unsigned":  {
-                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-d918e503f047.apk",
-                                                    "sha256":  "d918e503f047215a026c48ce825cdf827136e80e9e4439e03c035f29cfd7c7ce",
+                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-295da298b0bb.apk",
+                                                    "sha256":  "295da298b0bb171d1f99e6472da527de18e637bbc603600597fc52adf916e110",
                                                     "signing":  "unsigned",
                                                     "verification":  "artifact-checks-passed",
                                                     "productionReady":  false
                                                 },
                            "emulator-usb":  {
-                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-88a7815f73f6.apk",
-                                                "sha256":  "88a7815f73f626cf424797fcc2ffb7fb355c767dd6da81203924015f5c07b672",
+                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-430f32c33a33.apk",
+                                                "sha256":  "430f32c33a3312cb3c6e8b8ec13a780bc779373b7acaf5e920d792b1da57d9b9",
                                                 "signing":  "debug-signed",
                                                 "verification":  "artifact-checks-passed",
                                                 "productionReady":  false
                                             },
                            "mock":  {
-                                        "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-11df9b7c871c.apk",
-                                        "sha256":  "11df9b7c871c81d2339f20d72962173f64bf50a857d59ec6e98ce2f9afbe971b",
+                                        "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-79fa3d75ba10.apk",
+                                        "sha256":  "79fa3d75ba108dc324dd5d618caab20ccf9a39c4d7e9e3ee4d21a9859d17d017",
                                         "signing":  "debug-signed",
                                         "verification":  "artifact-checks-passed",
                                         "productionReady":  false

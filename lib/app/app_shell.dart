@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_reliability.dart';
+import '../data/app_recovery_store.dart';
 import '../features/analytics/analytics_page.dart';
 import '../features/analytics/cash_flow.dart';
 import '../features/home/home_page.dart';
@@ -35,6 +37,10 @@ class AppShell extends StatefulWidget {
     this.initialPending,
     this.appearance = ThemeMode.light,
     this.onAppearance,
+    this.uid,
+    this.recoveryStore,
+    this.initialTabIndex,
+    this.initialReportPeriod,
   });
 
   final AppDependencies dependencies;
@@ -47,6 +53,10 @@ class AppShell extends StatefulWidget {
   final LedgerIntent? initialPending;
   final ThemeMode appearance;
   final ValueChanged<ThemeMode>? onAppearance;
+  final String? uid;
+  final RecoveryStore? recoveryStore;
+  final int? initialTabIndex;
+  final String? initialReportPeriod;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -55,7 +65,8 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   late _Destination _selected = _unconfirmedLog
       ? _Destination.logs
-      : _Destination.home;
+      : _Destination.values[(widget.initialTabIndex ?? 0).clamp(0, 3)];
+  late String? _reportPeriod = widget.initialReportPeriod;
   int _homeRevision = 0;
   int _analyticsRevision = 0;
   int _logsRevision = 0;
@@ -70,13 +81,28 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
+  void _persistUiState() {
+    final uid = widget.uid;
+    final store = widget.recoveryStore;
+    if (uid == null || store == null) return;
+    store.writeUiState(
+      RestorableShellState(
+        uid: uid,
+        tabIndex: _selected.index,
+        reportPeriod: _reportPeriod,
+      ),
+    );
+  }
+
   void _select(_Destination selected, {bool profile = false}) {
     if (_selected == selected && !profile) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    TrackXDiagnostics.instance.breadcrumb('nav.${selected.name}');
     setState(() {
       _selected = selected;
       if (profile) _profileRevision++;
     });
+    _persistUiState();
   }
 
   void _invalidate({bool home = true, bool logs = true}) {
@@ -123,6 +149,11 @@ class _AppShellState extends State<AppShell> {
               active: _selected == _Destination.analytics,
               cacheRevision: _analyticsRevision,
               preview: widget.ledger == null,
+              initialPeriod: _reportPeriod,
+              onPeriodChanged: (period) {
+                _reportPeriod = period.name;
+                _persistUiState();
+              },
               onRecordTransaction: widget.ledger == null
                   ? null
                   : () => _select(_Destination.home),
@@ -165,6 +196,7 @@ class _AppShellState extends State<AppShell> {
               appearance: widget.appearance,
               onAppearance: widget.onAppearance,
               profileRevision: _profileRevision,
+              mockFaults: widget.dependencies.mockFaults,
             ),
           ],
         ),

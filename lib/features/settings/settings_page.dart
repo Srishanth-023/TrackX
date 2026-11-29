@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,6 +7,8 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
+import '../../core/app_reliability.dart';
+import '../../data/mock_faults.dart';
 import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
@@ -26,6 +29,7 @@ class SettingsPage extends StatefulWidget {
     this.appearance = ThemeMode.light,
     this.onAppearance,
     this.profileRevision = 0,
+    this.mockFaults,
   });
 
   final bool active;
@@ -40,6 +44,7 @@ class SettingsPage extends StatefulWidget {
   final ThemeMode appearance;
   final ValueChanged<ThemeMode>? onAppearance;
   final int profileRevision;
+  final Object? mockFaults;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -50,19 +55,11 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<ProfileDraft>? _profile;
   bool _clearing = false;
   bool _sendingReset = false;
+  ({String? version, String? build}) _cachedBuildInfo = _defaultBuildInfo();
   late final Future<({String? version, String? build})> _buildInfo =
       _readBuildInfo();
 
-  Future<({String? version, String? build})> _readBuildInfo() async {
-    try {
-      final info = await const MethodChannel('trackx/package')
-          .invokeMapMethod<String, String>('version');
-      if (info != null) return (version: info['version'], build: info['build']);
-    } on PlatformException {
-      // Flutter builds also supply their version information at compile time.
-    } on MissingPluginException {
-      // The Android channel is unavailable to host-side widget tests.
-    }
+  static ({String? version, String? build}) _defaultBuildInfo() {
     const version = String.fromEnvironment('FLUTTER_BUILD_NAME');
     const build = String.fromEnvironment('FLUTTER_BUILD_NUMBER');
     return (
@@ -71,9 +68,29 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<({String? version, String? build})> _readBuildInfo() async {
+    try {
+      final info = await const MethodChannel('trackx/package')
+          .invokeMapMethod<String, String>('version');
+      if (info != null) {
+        final resolved = (version: info['version'], build: info['build']);
+        _cachedBuildInfo = resolved;
+        return resolved;
+      }
+    } on PlatformException {
+      // Flutter builds also supply their version information at compile time.
+    } on MissingPluginException {
+      // The Android channel is unavailable to host-side widget tests.
+    }
+    final fallback = _defaultBuildInfo();
+    _cachedBuildInfo = fallback;
+    return fallback;
+  }
+
   @override
   void initState() {
     super.initState();
+    _buildInfo;
     if (widget.active) _profile = widget.readProfile?.call();
   }
 
@@ -490,9 +507,117 @@ class _SettingsPageState extends State<SettingsPage> {
                 applicationIcon: const TrackXLogo(size: 48),
               ),
             ),
+            ListTile(
+              leading: const Icon(Icons.health_and_safety_outlined),
+              title: const Text('Diagnostics'),
+              subtitle: const Text('Sanitized events and breadcrumbs'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                final info = _cachedBuildInfo;
+                final report = TrackXDiagnostics.instance.exportReport(
+                  environment: widget.environment?.name ?? 'unknown',
+                  version: info.version,
+                  build: info.build,
+                );
+                showFinanceSheet<void>(
+                  context: context,
+                  builder: (context) => FinanceSheet(
+                    title: 'Sanitized diagnostics',
+                    body: SelectableText(
+                      report,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: report));
+                          Navigator.of(context).pop();
+                        },
+                        child: const Text('Copy report'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ],
         ),
+        if (kDebugMode && widget.mockFaults is MockFaultController)
+          _MockFaultSection(
+            controller: widget.mockFaults as MockFaultController,
+          ),
       ],
+    );
+  }
+}
+
+class _MockFaultSection extends StatelessWidget {
+  const _MockFaultSection({required this.controller});
+
+  final MockFaultController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _SettingsSection(
+        title: 'Mock fault injection',
+        children: [
+          SwitchListTile(
+            title: const Text('Simulate offline'),
+            subtitle: const Text('Blocks reads and returns uncertain commits'),
+            value: controller.networkOffline,
+            onChanged: (value) => controller.networkOffline = value,
+          ),
+          SwitchListTile(
+            title: const Text('Simulate slow network'),
+            subtitle: const Text('Adds 1,500 ms latency per request'),
+            value: controller.slowDelayMs > 0,
+            onChanged: (value) => controller.slowDelayMs = value ? 1500 : 0,
+          ),
+          SwitchListTile(
+            title: const Text('Fail next read'),
+            subtitle: const Text('Triggers one transient read failure'),
+            value: controller.failNextRead,
+            onChanged: (value) => controller.failNextRead = value,
+          ),
+          SwitchListTile(
+            title: const Text('Fail next authentication'),
+            subtitle: const Text('Triggers one authentication failure'),
+            value: controller.failNextAuth,
+            onChanged: (value) => controller.failNextAuth = value,
+          ),
+          Padding(
+            padding: const EdgeInsets.all(TrackXSpace.l),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Next transaction fault',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: TrackXSpace.s),
+                Wrap(
+                  spacing: TrackXSpace.s,
+                  runSpacing: TrackXSpace.xs,
+                  children: [
+                    for (final fault in MockCommitFault.values)
+                      ChoiceChip(
+                        label: Text(fault.label),
+                        selected: controller.nextCommitFault == fault,
+                        onSelected: (_) => controller.nextCommitFault = fault,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

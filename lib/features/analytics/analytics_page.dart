@@ -19,6 +19,8 @@ class AnalyticsPage extends StatefulWidget {
     required this.active,
     required this.cacheRevision,
     this.preview = false,
+    this.initialPeriod,
+    this.onPeriodChanged,
     this.onMonthlySnapshot,
     this.onRecordTransaction,
   });
@@ -28,6 +30,8 @@ class AnalyticsPage extends StatefulWidget {
   final bool active;
   final int cacheRevision;
   final bool preview;
+  final String? initialPeriod;
+  final ValueChanged<ReportPeriod>? onPeriodChanged;
   final ValueChanged<CashFlowReport>? onMonthlySnapshot;
   final VoidCallback? onRecordTransaction;
 
@@ -38,7 +42,11 @@ class AnalyticsPage extends StatefulWidget {
 class _AnalyticsPageState extends State<AnalyticsPage> {
   static const _maxCachedReports = 12;
 
-  ReportPeriod _period = ReportPeriod.general;
+  late ReportPeriod _period =
+      ReportPeriod.values
+          .where((p) => p.name == widget.initialPeriod)
+          .firstOrNull ??
+      ReportPeriod.general;
   DateTime _anchor = DateTime.now();
   Future<({CashFlowReport report, WalletBalance? balance})>? _result;
   final Map<String, CashFlowReport> _reportCache = {};
@@ -126,11 +134,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     DateTime anchor, {
     bool forceRefresh = false,
   }) {
+    final periodChanged = _period != period;
     setState(() {
       _period = period;
       _anchor = anchor;
       _result = _load(forceRefresh: forceRefresh);
     });
+    if (periodChanged) widget.onPeriodChanged?.call(period);
   }
 
   Future<void> _chooseReportDate() async {

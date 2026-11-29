@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../core/retry.dart';
 import '../features/home/home_view_model.dart';
+import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 
@@ -16,12 +18,13 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
       _profile(uid).collection('wallets').doc('current');
 
   @override
-  Future<bool> isInitialized(String uid) =>
-      _firestore.runTransaction((transaction) async {
-        final profile = await transaction.get(_profile(uid));
-        final wallet = await transaction.get(_wallet(uid));
-        return _validatePair(profile, wallet);
-      });
+  Future<bool> isInitialized(String uid) => retryTransient(
+    () => _firestore.runTransaction((transaction) async {
+      final profile = await transaction.get(_profile(uid));
+      final wallet = await transaction.get(_wallet(uid));
+      return _validatePair(profile, wallet);
+    }),
+  );
 
   @override
   Future<void> initialize(String uid, ProfileDraft draft) async {
@@ -79,11 +82,11 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
   }
 
   @override
-  Future<ProfileDraft> readProfile(String uid) async {
+  Future<ProfileDraft> readProfile(String uid) => retryTransient(() async {
     return _decodeProfile(
       (await _profile(uid).get(const GetOptions(source: Source.server))).data(),
     );
-  }
+  });
 
   ProfileDraft _decodeProfile(Map<String, dynamic>? profile) {
     final username = profile?['username'];
@@ -141,23 +144,28 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
   final DocumentReference<Map<String, dynamic>> _wallet;
 
   @override
-  Future<String?> readNickname() async {
+  Future<String?> readNickname() => retryTransient(() async {
     final data = (await _profile.get(const GetOptions(source: Source.server)))
         .data();
     final nickname = data?['nickname'];
     if (nickname is! String) throw const FormatException('Invalid profile.');
     return nickname;
-  }
+  });
 
   @override
-  Future<WalletBalance?> readBalance() async {
+  Future<WalletBalance?> readBalance() => retryTransient(() async {
     final data = (await _wallet.get(const GetOptions(source: Source.server)))
         .data();
     final cash = data?['cashPaise'];
     final digital = data?['digitalPaise'];
-    if (cash is! int || digital is! int) {
+    if (cash is! int ||
+        digital is! int ||
+        cash < 0 ||
+        cash > maxWalletPaise ||
+        digital < 0 ||
+        digital > maxWalletPaise) {
       throw const FormatException('Invalid wallet.');
     }
     return WalletBalance(cashPaise: cash, digitalPaise: digital);
-  }
+  });
 }

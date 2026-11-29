@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../core/retry.dart';
 import '../features/ledger/ledger.dart';
 
 class FirebaseLedgerRepository implements LedgerRepository {
@@ -35,9 +36,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
         after.id,
       ]);
     }
-    final results = await query
-        .limit(limit)
-        .get(const GetOptions(source: Source.server));
+    final results = await retryTransient(
+      () => query.limit(limit).get(const GetOptions(source: Source.server)),
+    );
     final entries = List<LedgerEntry>.unmodifiable(
       results.docs.map(_decodeEntry),
     );

@@ -15,6 +15,7 @@ class AppDependencies {
     this.ledgerFor,
     this.environment,
     this.resetMockPassword,
+    this.mockFaults,
   });
 
   factory AppDependencies.forEnvironment(
@@ -23,6 +24,7 @@ class AppDependencies {
     onboarding,
     LedgerRepository Function(String uid)? ledgerFor,
     Future<void> Function(String, String)? resetMockPassword,
+    Object? mockFaults,
   }) {
     final showSamples = kDebugMode && environment == AppEnvironment.preview;
     if (!showSamples && (onboarding == null || ledgerFor == null)) {
@@ -44,6 +46,7 @@ class AppDependencies {
       ledgerFor: ledgerFor,
       environment: environment,
       resetMockPassword: resetMockPassword,
+      mockFaults: mockFaults,
     );
   }
 
@@ -54,4 +57,5 @@ class AppDependencies {
   final LedgerRepository Function(String uid)? ledgerFor;
   final AppEnvironment? environment;
   final Future<void> Function(String, String)? resetMockPassword;
+  final Object? mockFaults;
 }

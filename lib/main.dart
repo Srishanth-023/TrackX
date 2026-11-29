@@ -8,34 +8,40 @@ import 'app/app_dependencies.dart';
 import 'app/app_environment.dart';
 import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
+import 'core/app_reliability.dart';
+import 'data/app_recovery_store.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_cloud.dart';
 import 'data/firebase_emulator.dart';
 import 'data/firebase_ledger_repository.dart';
+import 'data/mock_faults.dart';
 import 'data/mock_workspace.dart';
 import 'data/recoverable_ledger.dart';
 import 'features/onboarding/auth_session.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  LicenseRegistry.addLicense(() async* {
-    for (final font in const {
-      'Inter': 'Inter',
-      'Noto Sans Devanagari': 'NotoSansDevanagari',
-      'Noto Sans Tamil': 'NotoSansTamil',
-    }.entries) {
-      yield LicenseEntryWithLineBreaks([
-        font.key,
-      ], await rootBundle.loadString('assets/fonts/${font.value}-OFL.txt'));
-    }
+  runTrackXGuarded(() {
+    TrackXDiagnostics.instance.breadcrumb('app.main');
+    LicenseRegistry.addLicense(() async* {
+      for (final font in const {
+        'Inter': 'Inter',
+        'Noto Sans Devanagari': 'NotoSansDevanagari',
+        'Noto Sans Tamil': 'NotoSansTamil',
+      }.entries) {
+        yield LicenseEntryWithLineBreaks([
+          font.key,
+        ], await rootBundle.loadString('assets/fonts/${font.value}-OFL.txt'));
+      }
+    });
+    runApp(
+      TrackXApp(
+        initialize: _initialize,
+        waitForLaunchHandoff: _waitForLaunchHandoff,
+        recoveryStore: const AndroidRecoveryStore(),
+      ),
+    );
   });
-  runApp(
-    TrackXApp(
-      initialize: _initialize,
-      waitForLaunchHandoff: _waitForLaunchHandoff,
-    ),
-  );
 }
 
 Future<void> _waitForLaunchHandoff() async {
@@ -55,6 +61,7 @@ Future<void> _waitForLaunchHandoff() async {
 }
 
 Future<AppDependencies> _initialize() async {
+  TrackXDiagnostics.instance.breadcrumb('app.initialize');
   final environment = AppEnvironment.fromBuild(
     value: const String.fromEnvironment(
       'TRACKX_ENV',
@@ -80,11 +87,17 @@ Future<AppDependencies> _initialize() async {
         'The saved mock workspace could not be read. See the mock reset instructions.',
       );
     }
+    final faults = MockFaultController();
     return AppDependencies.forEnvironment(
       environment,
-      onboarding: (sessions: workspace, accounts: workspace),
-      ledgerFor: workspace.ledgerFor,
+      onboarding: (
+        sessions: FaultInjectingAuthRepository(workspace, faults),
+        accounts: FaultInjectingAccountSetupRepository(workspace, faults),
+      ),
+      ledgerFor: (uid) =>
+          FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
       resetMockPassword: workspace.resetMockPassword,
+      mockFaults: faults,
     );
   }
   final firebase = kDebugMode && environment == AppEnvironment.emulator

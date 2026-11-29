@@ -6,13 +6,38 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        val crashHandlerRegistered = AtomicBoolean(false)
+    }
+
     private var splashExited = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
     private var launchHandoff: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (crashHandlerRegistered.compareAndSet(false, true)) {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            val prefs = applicationContext.getSharedPreferences("trackx_recovery_guard", MODE_PRIVATE)
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    val failures = prefs.getInt("consecutive_failures", 0)
+                    prefs.edit()
+                        .putInt("consecutive_failures", failures + 1)
+                        .putString(
+                            "last_native_crash",
+                            "${throwable.javaClass.simpleName} @ ${Instant.now()}"
+                        )
+                        .commit()
+                } catch (_: Exception) {
+                    // Never interfere with default crash propagation.
+                }
+                previous?.uncaughtException(thread, throwable)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splash ->
                 splash.remove()
@@ -48,7 +73,14 @@ class MainActivity : FlutterActivity() {
         val appearance = getSharedPreferences("trackx_appearance", MODE_PRIVATE)
         MethodChannel(messenger, "trackx/appearance").setMethodCallHandler { call, result ->
             when (call.method) {
-                "read" -> result.success(appearance.getString("mode", null))
+                "read" -> {
+                    val mode = try {
+                        appearance.getString("mode", null)
+                    } catch (_: ClassCastException) {
+                        null
+                    }
+                    result.success(mode)
+                }
                 "write" -> {
                     val mode = call.arguments as? String
                     if (mode in setOf("light", "dark", "system")) {
@@ -57,6 +89,58 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.error("appearance-mode", "Unsupported appearance mode.", null)
                     }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val recoveryPrefs = getSharedPreferences("trackx_recovery_guard", MODE_PRIVATE)
+        val uiStatePrefs = getSharedPreferences("trackx_ui_state", MODE_PRIVATE)
+        MethodChannel(messenger, "trackx/recovery").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "beginStartup" -> {
+                    val failures = recoveryPrefs.getInt("consecutive_failures", 0)
+                    val lastCrash = recoveryPrefs.getString("last_native_crash", null)
+                    recoveryPrefs.edit().putInt("consecutive_failures", failures + 1).apply()
+                    result.success(
+                        mapOf(
+                            "consecutiveFailures" to failures,
+                            "lastNativeCrash" to lastCrash
+                        )
+                    )
+                }
+                "markHealthy" -> {
+                    recoveryPrefs.edit()
+                        .putInt("consecutive_failures", 0)
+                        .remove("last_native_crash")
+                        .apply()
+                    result.success(null)
+                }
+                "resetPreferences" -> {
+                    appearance.edit().clear().apply()
+                    uiStatePrefs.edit().clear().apply()
+                    result.success(null)
+                }
+                "readUiState" -> {
+                    val raw = try {
+                        uiStatePrefs.getString("shell_state", null)
+                    } catch (_: ClassCastException) {
+                        null
+                    }
+                    result.success(raw)
+                }
+                "writeUiState" -> {
+                    val payload = call.arguments as? String
+                    if (payload != null && payload.length <= 2048) {
+                        uiStatePrefs.edit().putString("shell_state", payload).apply()
+                        result.success(null)
+                    } else {
+                        result.error("ui-state", "Invalid UI state payload.", null)
+                    }
+                }
+                "clearUiState" -> {
+                    uiStatePrefs.edit().clear().apply()
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

@@ -180,13 +180,15 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       app.main();
       await tester.pumpAndSettle();
-      expect(find.textContaining(', Asha'), findsOneWidget);
-      expect(find.text('Welcome back.'), findsNothing);
-      expect(find.text('₹50.00'), findsWidgets);
+      // Active user's dark theme and last selected tab (Settings) restore cleanly.
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.dark,
       );
+      await select('Home');
+      expect(find.textContaining(', Asha'), findsOneWidget);
+      expect(find.text('Welcome back.'), findsNothing);
+      expect(find.text('₹50.00'), findsWidgets);
       await select('Settings');
       await setting('Clear Cache');
       await submit('Clear temporary data');
@@ -213,6 +215,21 @@ void main() {
       await login(email, replacement);
       expect(find.textContaining(', Asha'), findsOneWidget);
       expect(find.text('₹50.00'), findsWidgets);
+      await select('Settings');
+      await setting('Diagnostics');
+      expect(find.text('Sanitized diagnostics'), findsOneWidget);
+      await submit('Close');
+      await setting('Lost response after commit');
+      await select('Home');
+      await submit('Credit');
+      await fill('Amount', '10.00');
+      await submit('Save');
+      expect(
+        find.textContaining('Simulated lost response after save'),
+        findsOneWidget,
+      );
+      await submit('Retry');
+      expect(find.text('₹60.00'), findsWidgets);
       expect(Firebase.apps, isEmpty);
     },
   );
