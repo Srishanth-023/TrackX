@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -264,7 +265,7 @@ class _TrackXAppState extends State<TrackXApp> {
                             _openDeviceSettings(dependencies.environment),
                         resetMockPassword: dependencies.resetMockPassword,
                         signInHelp: switch (dependencies.environment) {
-                          AppEnvironment.mock => 'Mock workspace · local only. Use a disposable @example.test account and password.',
+                          AppEnvironment.mock when kDebugMode => 'Mock workspace · local only. Sign in with demo@example.test / TrackX@1234 or create any @example.test account.',
                           AppEnvironment.emulator =>
                             const bool.fromEnvironment('TRACKX_EMULATOR_USB')
                                 ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'

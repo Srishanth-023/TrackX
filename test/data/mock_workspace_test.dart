@@ -188,4 +188,33 @@ void main() {
     expect(report.netPaise, 499700);
     expect(report.adjustments, 2);
   });
+
+  test('built-in demo mock credential signs in immediately and persists password changes', () async {
+    final storage = _MemoryStorage();
+    final workspace = await MockWorkspace.open(storage);
+    await workspace.signIn(MockWorkspace.demoEmail, MockWorkspace.demoPassword);
+    final session = await workspace.watch().first;
+    final uid = session.uid!;
+    expect(session.email, 'demo@example.test');
+    expect(await workspace.isInitialized(uid), isTrue);
+    final home = await workspace.homeFor(uid).load();
+    expect(home.nickname, 'Demo');
+    expect(home.balance?.totalPaise, 1781500);
+    expect((await workspace.ledgerFor(uid).fetchPage()).entries, hasLength(4));
+
+    await workspace.signOut();
+    await workspace.resetMockPassword(
+      MockWorkspace.demoEmail,
+      'CustomDemo#2026',
+    );
+    await workspace.signIn(MockWorkspace.demoEmail, 'CustomDemo#2026');
+    await workspace.signOut();
+
+    final reopened = await MockWorkspace.open(storage);
+    await expectLater(
+      reopened.signIn(MockWorkspace.demoEmail, MockWorkspace.demoPassword),
+      onboardingFailure,
+    );
+    await reopened.signIn(MockWorkspace.demoEmail, 'CustomDemo#2026');
+  });
 }

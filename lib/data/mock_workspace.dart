@@ -34,10 +34,39 @@ class AndroidMockStorage implements MockStorage {
 class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
   MockWorkspace._(this._storage, this._state);
 
+  /// Built-in local credential seeded once per mock workspace installation.
+  static const demoEmail = 'demo@example.test';
+  static const demoPassword = 'TrackX@1234';
+
   static Future<MockWorkspace> open(MockStorage storage) async {
     final raw = await storage.read();
     final state = raw == null ? _WorkspaceState() : _WorkspaceState.decode(raw);
-    return MockWorkspace._(storage, state);
+    final workspace = MockWorkspace._(storage, state);
+    await workspace._ensureDemoAccount();
+    return workspace;
+  }
+
+  Future<void> _ensureDemoAccount() async {
+    if (_state.demoSeeded) return;
+    await _change((state) async {
+      if (state.demoSeeded) return;
+      if (!state.accounts.values.any((account) => account.email == demoEmail)) {
+        final uid = LedgerIntent.newOperationId();
+        final salt = LedgerIntent.newOperationId();
+        final digest = await _storage.digest(demoPassword, salt);
+        final account = _MockAccount(
+          email: demoEmail,
+          salt: salt,
+          digest: digest,
+          profile: ProfileDraft('demo', 'Demo'),
+        );
+        _seed(account);
+        state.accounts[uid] = account;
+      }
+      state
+        ..demoSeeded = true
+        ..changed = true;
+    });
   }
 
   final MockStorage _storage;
@@ -264,15 +293,20 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
 }
 
 class _WorkspaceState {
-  _WorkspaceState({this.uid, Map<String, _MockAccount>? accounts})
-    : accounts = accounts ?? {};
+  _WorkspaceState({
+    this.uid,
+    Map<String, _MockAccount>? accounts,
+    this.demoSeeded = false,
+  }) : accounts = accounts ?? {};
 
   String? uid;
   final Map<String, _MockAccount> accounts;
+  bool demoSeeded;
   bool changed = false;
 
   _WorkspaceState clone() => _WorkspaceState(
     uid: uid,
+    demoSeeded: demoSeeded,
     accounts: {
       for (final entry in accounts.entries) entry.key: entry.value.clone(),
     },
@@ -289,6 +323,7 @@ class _WorkspaceState {
   String encode() => jsonEncode({
     'version': 1,
     'uid': uid,
+    'demoSeeded': demoSeeded,
     'accounts': accounts.map((id, account) => MapEntry(id, account.toJson())),
   });
 
@@ -305,7 +340,11 @@ class _WorkspaceState {
     if (uid != null && !accounts.containsKey(uid)) {
       throw const FormatException('Unknown mock account session.');
     }
-    return _WorkspaceState(uid: uid, accounts: accounts);
+    return _WorkspaceState(
+      uid: uid,
+      accounts: accounts,
+      demoSeeded: json['demoSeeded'] as bool? ?? false,
+    );
   }
 }
 

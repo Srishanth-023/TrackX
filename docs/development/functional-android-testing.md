@@ -17,9 +17,9 @@ Debug mode defaults to the functional `emulator` environment. The legacy `previe
 
 1. From the repository root, run `./scripts/trackx-build.ps1 -Action Build -Configuration mock` in PowerShell. The [latest manifest](../../releases/latest/manifest.json) gives the APK path under `configurations.mock`.
 2. Install that APK and open **TrackX Mock**. If using ADB, select your phone or AVD with `adb -s <device-id> install -r <apk-path>`.
-3. Choose **Create account** and enter a disposable address, such as `yourname@example.test`, plus a new test-only password with at least six characters. Choose your test names. The two wallets start at ₹0.00.
+3. Sign in directly with the pre-seeded mock account `demo@example.test` and password `TrackX@1234` (which opens the `Demo` profile with starter sample entries), or choose **Create account** with any disposable `@example.test` address and a 6+ character password (which starts both wallets at ₹0.00).
 4. Credit either wallet, then try Debit, both balance edits, and **Transfer** under the wallet cards. The transfer preview shows both projected balances and the unchanged total. Logs treats it as one item. Analytics reports it separately from credits and debits.
-5. To opt into a synthetic ledger, register `sample@example.test` on the same mock installation with a disposable password you choose. Its four sample records are created once. Sign out to switch accounts.
+5. You can also opt into a fresh synthetic ledger by registering `sample@example.test` on the same mock installation with a disposable password you choose. Its four sample records are created once. Sign out to switch accounts.
 6. **Forgot password?** on the mock sign-in screen sets a new local password for that mock address. **Clear Cache** refreshes temporary views. **Clear Local Data** clears those views and signs out while retaining the mock records and appearance preference on the device.
 7. To start the entire mock workspace over, use Android **App info → TrackX Mock → Storage → Clear storage** and confirm. This discards all accounts, ledgers, sessions, and preferences in the isolated mock package. Double-check the app label first.
 
