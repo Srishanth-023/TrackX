@@ -585,6 +585,9 @@ void main() {
     }
 
     final transferButton = find.widgetWithText(OutlinedButton, 'Transfer');
+    final logsTab = find
+        .widgetWithText(NavigationDestination, 'Logs')
+        .hitTestable();
     await tester.ensureVisible(transferButton);
     await tester.tap(transferButton);
     await tester.pumpAndSettle();
@@ -593,6 +596,8 @@ void main() {
     await tester.ensureVisible(find.textContaining('Total stays'));
     expect(find.textContaining('Total stays'), findsOneWidget);
     await submit('Confirm transfer');
+    await waitFor(logsTab);
+    await waitFor(find.text('Transaction saved.'));
     await checkTransferred(cashBefore - 500, digitalBefore + 500);
 
     final transfer = (await ledger.fetchPage()).entries.singleWhere(
@@ -612,7 +617,7 @@ void main() {
     await ledger.commit(replay);
     await checkTransferred(cashBefore - 500, digitalBefore + 500);
 
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
+    await tester.tap(logsTab);
     await tester.pumpAndSettle();
     final transferRow = find.byKey(ValueKey(transfer.id));
     await waitFor(transferRow);
@@ -623,6 +628,7 @@ void main() {
     await submit('Edit transaction');
     await fill('Amount', '2.00');
     await submit('Save');
+    await waitFor(find.text('Transaction updated.'));
     await checkTransferred(cashBefore - 200, digitalBefore + 200);
     expect(
       (await ledger.fetchPage()).entries

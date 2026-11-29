@@ -9,32 +9,39 @@
                                            "productionReady":  false
                                        },
                            "emulator":  {
-                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-652721f654cf.apk",
-                                            "sha256":  "652721f654cf67b2d19cb10880d6044f27d02aa5db7323c8ea42ce102c5e485a",
+                                            "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-x86_64-emulator-f3dedb3730a1.apk",
+                                            "sha256":  "f3dedb3730a1eb5c78d9ed345d4a0e7e271561c3f7c10200d5592f1b92a02066",
                                             "signing":  "debug-signed",
                                             "verification":  "artifact-checks-passed",
                                             "productionReady":  false
                                         },
                            "production-unsigned":  {
-                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-4d7ead23115d.apk",
-                                                       "sha256":  "4d7ead23115dca689c2e7f4aeb410ab095c954025d882501f617163c196da03c",
+                                                       "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-efa7dfa99075.apk",
+                                                       "sha256":  "efa7dfa990751a4a5db38068f49e75842ef4462533e2153f3aa8e1a7c8d03ff9",
                                                        "signing":  "unsigned",
                                                        "verification":  "artifact-checks-passed",
                                                        "productionReady":  false
                                                    },
                            "staging-unsigned":  {
-                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-73b5fdf35d93.apk",
-                                                    "sha256":  "73b5fdf35d93e94b15117ba0271292ca9b4c83e7639d347e693163ff665e353b",
+                                                    "path":  "archive/v0.1.0+1/android/unsigned/trackx-v0.1.0+1-arm64-v8a-unsigned-c4e5b441f14b.apk",
+                                                    "sha256":  "c4e5b441f14ba319c3131954f93065ea4a7f38424237d26d9d450272382c822a",
                                                     "signing":  "unsigned",
                                                     "verification":  "artifact-checks-passed",
                                                     "productionReady":  false
                                                 },
                            "emulator-usb":  {
-                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-79ff711bb51d.apk",
-                                                "sha256":  "79ff711bb51dabbfb09d2b2bb5c192bc35f6e717a908a78f9ce8d810f03bee6e",
+                                                "path":  "archive/v0.1.0+1/android/emulator/trackx-v0.1.0+1-arm64-v8a-emulator-c4bf8ce7c66f.apk",
+                                                "sha256":  "c4bf8ce7c66fca82422ab2e13ed9f04d1b5c5d7bb4f2dc5c4e1ae598208eb0c5",
                                                 "signing":  "debug-signed",
                                                 "verification":  "artifact-checks-passed",
                                                 "productionReady":  false
-                                            }
+                                            },
+                           "mock":  {
+                                        "path":  "archive/v0.1.0+1/android/debug/trackx-v0.1.0+1-arm64-v8a-armeabi-v7a-x86_64-debug-95e15574b57f.apk",
+                                        "sha256":  "95e15574b57f9eb75829499ca63bc2105d4642d1902b235b8381e563c849df29",
+                                        "signing":  "debug-signed",
+                                        "verification":  "artifact-checks-passed",
+                                        "productionReady":  false
+                                    }
                        }
 }

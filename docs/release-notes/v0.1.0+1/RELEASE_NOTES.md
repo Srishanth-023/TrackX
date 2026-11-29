@@ -14,3 +14,11 @@ Distribution requires the gates in the [Android release runbook](../../RELEASE.m
 - Transfer-aware clients continue to read all existing records. Upgrade clients before enabling transfer writes in production, because earlier versions cannot decode a transfer record.
 
 See the [Android testing guide](../../development/functional-android-testing.md), [ledger and environment architecture](../../ARCHITECTURE.md), and [latest build manifest](../../../releases/latest/manifest.json).
+
+### Local verification
+
+- The pinned dependency lockfile, formatter, static analysis, 72 Flutter tests, and 17 Firestore Rules tests passed. Transfer layout was checked at 320–600dp and up to 200% text with keyboard insets.
+- The Pixel 10 AVD ran TrackX Mock in airplane mode. It exercised registration, sign-in, both wallets, transfers, transaction editing, Analytics, appearance, cache and local-data clearing, password reset, account switching, and session restoration. The test observed zero initialized Firebase apps. A recorded cold launch showed the logo sequence and restored Home. Foreground resume kept Home visible.
+- The Android Firebase Emulator integration passed. It verified both transfer directions, revision-checked editing, balance conservation, and exact receipt replay. Turning off the AVD network interrupted a transfer, and the test verified that its receipt and wallet changes were absent before retrying after reconnection.
+- All five configurations were archived from source commit `15005e1`. SHA-256 and manifest verification passed for all 26 APKs, including the 21 previous builds. Both unsigned ARM64 builds passed the manifest, emulator-marker, and mock-isolation checks. See the [catalog](../../../releases/archive/v0.1.0+1/metadata.json).
+- Production still requires a client upgrade plan for transfer support, signed staging validation, and owner signoff.
