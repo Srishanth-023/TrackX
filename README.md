@@ -16,10 +16,11 @@ $env:GRADLE_OPTS += ' -Dorg.gradle.project.kotlin.incremental=false -Dorg.gradle
 
 ```bash
 flutter pub get --enforce-lockfile
+flutter run                                # Launches TrackX Testing (mock workspace)
 flutter run --dart-define=TRACKX_ENV=emulator
 ```
 
-Debug mode defaults to the local Firebase Emulator environment. Use the **TrackX Mock** APK to test sign-in, wallets, transfers, Logs, and Analytics entirely on-device. A disposable `@example.test` registration starts with empty wallets. For Flutter runs and the Firebase Emulator USB variant, use the [Android testing guide](docs/development/functional-android-testing.md).
+Plain `flutter run` defaults to **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, `com.srishanth.trackx.testing`) using the interactive local `mock` workspace with hot reload and DevTools preserved. Sign in with `demo@example.test` / `TrackX@1234` or register a disposable `@example.test` account with empty wallets. Pass `--dart-define=TRACKX_ENV=emulator` when targeting the local Firebase Emulators, and see the [Android testing guide](docs/development/functional-android-testing.md) for USB testing.
 
 ## Run the checks
 
@@ -46,13 +47,14 @@ Start the Firebase Auth and Firestore emulators, then use an Android virtual dev
 
 Follow the [USB installation and backend steps](docs/development/functional-android-testing.md). The ARM64 **TrackX USB Test** APK uses a separate app ID and talks to the local Firebase emulators over ADB reverse. Register with a disposable email and test data.
 
-### Archive a mock APK
+### Build and Archive APKs
 
-Build and archive the isolated mock workspace with PowerShell.
+Build and verify Testing or Production APKs with PowerShell:
 
 ```powershell
-./scripts/trackx-build.ps1 -Action Build -Configuration mock
-./scripts/trackx-build.ps1 -Action Verify
+.\scripts\build_testing.ps1 -Environment mock
+.\trackx-build.ps1                         # Interactive Production APK release
+.\trackx-build.ps1 -Verify                 # Verify release archives
 ```
 
 See the [build archive guide](releases/README.md) for configuration names and the [Android release runbook](docs/RELEASE.md) for staging, release checks, and rollback.

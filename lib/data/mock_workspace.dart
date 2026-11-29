@@ -290,6 +290,55 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
       account.commit(intent);
     }
   }
+
+  /// Appends synthetic transactions to the currently signed-in mock account
+  /// while respecting all wallet bounds.
+  Future<int> seedSampleEntriesForCurrent() {
+    return _change((state) {
+      final uid = state.uid;
+      if (uid == null) {
+        throw const OnboardingFailure('Sign in to a mock account first.');
+      }
+      final account = state.accountFor(uid);
+      final now = DateTime.now();
+      var added = 0;
+      for (final (offsetHours, kind, wallet, paise, note) in [
+        (36, EntryKind.credit, WalletKind.digital, 50000, 'Testing stipend'),
+        (24, EntryKind.credit, WalletKind.cash, 25000, 'Testing cash'),
+        (12, EntryKind.transfer, WalletKind.digital, 10000, 'Testing ATM'),
+        (4, EntryKind.debit, WalletKind.cash, 7500, 'Testing coffee'),
+      ]) {
+        final intent = LedgerIntent(
+          operationId: LedgerIntent.newOperationId(),
+          kind: kind,
+          wallet: wallet,
+          destination: kind == EntryKind.transfer ? wallet.other : null,
+          amountPaise: paise,
+          note: note,
+          occurredAt: now.subtract(Duration(hours: offsetHours)),
+        );
+        try {
+          if (account.commit(intent)) added++;
+        } on LedgerFailure {
+          // Skip items that would violate wallet caps/bounds on full test wallets.
+        }
+      }
+      if (added > 0) state.changed = true;
+      return added;
+    });
+  }
+
+  /// Clears all local mock accounts and ledgers and re-seeds the default
+  /// local testing credential (`demo@example.test`).
+  Future<void> resetWorkspace() async {
+    await _change((state) {
+      state.uid = null;
+      state.accounts.clear();
+      state.demoSeeded = false;
+      state.changed = true;
+    });
+    await _ensureDemoAccount();
+  }
 }
 
 class _WorkspaceState {

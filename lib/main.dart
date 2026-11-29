@@ -65,18 +65,21 @@ Future<AppDependencies> _initialize() async {
   final environment = AppEnvironment.fromBuild(
     value: const String.fromEnvironment(
       'TRACKX_ENV',
-      defaultValue: kDebugMode ? 'emulator' : '',
+      defaultValue: kDebugMode ? AppEnvironment.defaultDebugEnvironment : '',
     ),
     isDebug: kDebugMode,
     isRelease: kReleaseMode,
+    stream: const String.fromEnvironment('TRACKX_STREAM'),
   );
-  if (kDebugMode && environment == AppEnvironment.mock) {
+  if (kTrackXTestingStream &&
+      kDebugMode &&
+      environment == AppEnvironment.mock) {
     final MockWorkspace workspace;
     try {
       workspace = await MockWorkspace.open(const AndroidMockStorage());
     } on MissingPluginException {
       throw const BuildConfigurationFailure(
-        'Mock mode requires the isolated TrackX Mock Android package.',
+        'Mock mode requires a debug TrackX Testing build (com.srishanth.trackx.testing).',
       );
     } on PlatformException {
       throw const OnboardingFailure(
@@ -98,6 +101,8 @@ Future<AppDependencies> _initialize() async {
           FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
+      seedSampleData: workspace.seedSampleEntriesForCurrent,
+      resetMockWorkspace: workspace.resetWorkspace,
     );
   }
   final firebase = kDebugMode && environment == AppEnvironment.emulator

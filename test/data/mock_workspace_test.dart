@@ -216,5 +216,24 @@ void main() {
       onboardingFailure,
     );
     await reopened.signIn(MockWorkspace.demoEmail, 'CustomDemo#2026');
+
+    final customUid = await reopened.createAccount(
+      'fresh@example.test',
+      password,
+    );
+    await reopened.initialize(customUid, ProfileDraft('fresh', 'Fresh'));
+    expect(await reopened.seedSampleEntriesForCurrent(), 4);
+    expect(
+      (await reopened.ledgerFor(customUid).fetchPage()).entries,
+      hasLength(4),
+    );
+
+    await reopened.resetWorkspace();
+    expect((await reopened.watch().first).uid, isNull);
+    await expectLater(
+      reopened.signIn('fresh@example.test', password),
+      onboardingFailure,
+    );
+    await reopened.signIn(MockWorkspace.demoEmail, MockWorkspace.demoPassword);
   });
 }

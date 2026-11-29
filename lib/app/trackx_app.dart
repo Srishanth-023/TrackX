@@ -168,6 +168,7 @@ class _TrackXAppState extends State<TrackXApp> {
     BuildContext? context,
     AppEnvironment? environment,
   ) {
+    if (!kTrackXTestingStream) return;
     final targetContext = context ?? _navigator.currentContext;
     if (targetContext == null) return;
     final report = TrackXDiagnostics.instance.exportReport(
@@ -244,8 +245,10 @@ class _TrackXAppState extends State<TrackXApp> {
                     ),
                   );
                 },
-                onDiagnostics: (sheetContext) =>
-                    _showDiagnosticsSheet(sheetContext, null),
+                onDiagnostics: kTrackXTestingStream
+                    ? (sheetContext) =>
+                          _showDiagnosticsSheet(sheetContext, null)
+                    : null,
               )
             : FutureBuilder<AppDependencies>(
                 future: _dependencies,
@@ -279,17 +282,21 @@ class _TrackXAppState extends State<TrackXApp> {
                           recoveryStore: widget.recoveryStore,
                           onDeviceSettings: () =>
                               _openDeviceSettings(dependencies.environment),
-                          onDiagnostics: (sheetContext) =>
-                              _showDiagnosticsSheet(
-                                sheetContext,
-                                dependencies.environment,
-                              ),
+                          onDiagnostics: kTrackXTestingStream
+                              ? (sheetContext) => _showDiagnosticsSheet(
+                                  sheetContext,
+                                  dependencies.environment,
+                                )
+                              : null,
                           builder: (ledger, pending, restoredUi) => AppShell(
                             dependencies: AppDependencies(
                               home: home,
                               hasSampleData: false,
                               environment: dependencies.environment,
                               mockFaults: dependencies.mockFaults,
+                              seedSampleData: dependencies.seedSampleData,
+                              resetMockWorkspace:
+                                  dependencies.resetMockWorkspace,
                             ),
                             uid: session.uid,
                             recoveryStore: widget.recoveryStore,
@@ -371,11 +378,14 @@ class _TrackXAppState extends State<TrackXApp> {
                                   onPressed: () => _openDeviceSettings(null),
                                   child: const Text('Device settings'),
                                 ),
-                                TextButton(
-                                  onPressed: () =>
-                                      _showDiagnosticsSheet(innerContext, null),
-                                  child: const Text('View diagnostics'),
-                                ),
+                                if (kTrackXTestingStream)
+                                  TextButton(
+                                    onPressed: () => _showDiagnosticsSheet(
+                                      innerContext,
+                                      null,
+                                    ),
+                                    child: const Text('View diagnostics'),
+                                  ),
                               ],
                             ),
                           ),
@@ -396,14 +406,14 @@ class _StartupRecoveryScreen extends StatelessWidget {
     required this.onRetry,
     required this.onClearCache,
     required this.onResetPreferences,
-    required this.onDiagnostics,
+    this.onDiagnostics,
   });
 
   final StartupGuardState? guardState;
   final VoidCallback onRetry;
   final Future<void> Function() onClearCache;
   final Future<void> Function() onResetPreferences;
-  final void Function(BuildContext) onDiagnostics;
+  final void Function(BuildContext)? onDiagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -447,15 +457,17 @@ class _StartupRecoveryScreen extends StatelessWidget {
                     ),
                     onTap: onResetPreferences,
                   ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.bug_report_outlined),
-                    title: const Text('View sanitized diagnostics'),
-                    subtitle: const Text(
-                      'Inspect safe error categories without financial data.',
+                  if (onDiagnostics case final showDiagnostics?) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.bug_report_outlined),
+                      title: const Text('View sanitized diagnostics'),
+                      subtitle: const Text(
+                        'Inspect safe error categories without financial data.',
+                      ),
+                      onTap: () => showDiagnostics(context),
                     ),
-                    onTap: () => onDiagnostics(context),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -472,7 +484,7 @@ class _LedgerRecoveryGate extends StatefulWidget {
     required this.ledger,
     required this.builder,
     required this.onDeviceSettings,
-    required this.onDiagnostics,
+    this.onDiagnostics,
     this.uid,
     this.recoveryStore,
   });
@@ -483,7 +495,7 @@ class _LedgerRecoveryGate extends StatefulWidget {
   final Widget Function(LedgerRepository?, LedgerIntent?, RestorableShellState?)
   builder;
   final VoidCallback onDeviceSettings;
-  final void Function(BuildContext) onDiagnostics;
+  final void Function(BuildContext)? onDiagnostics;
 
   @override
   State<_LedgerRecoveryGate> createState() => _LedgerRecoveryGateState();
@@ -548,10 +560,11 @@ class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
                   onPressed: widget.onDeviceSettings,
                   child: const Text('Device settings'),
                 ),
-                TextButton(
-                  onPressed: () => widget.onDiagnostics(context),
-                  child: const Text('View diagnostics'),
-                ),
+                if (widget.onDiagnostics case final showDiagnostics?)
+                  TextButton(
+                    onPressed: () => showDiagnostics(context),
+                    child: const Text('View diagnostics'),
+                  ),
               ],
             ),
           ),

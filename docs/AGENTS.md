@@ -15,17 +15,12 @@ Read this file, [ARCHITECTURE.md](ARCHITECTURE.md), [FIREBASE_SETUP.md](FIREBASE
 
 ## 3. Git and phased delivery
 
-Permanent branches `main` (release) and `dev` (integration). Start by checking repository status and existing branches. If empty and approved, initialize:
+Permanent branches `main` (stable production-ready code) and `dev` (Testing stream integration). All feature, fix, and testing work occurs outside `main` on temporary `feature/<name>`, `fix/<issue>`, `hotfix/<issue>`, `release/<version>`, or phase branches. Promote verified changes from `dev` to `main` only after full QA gates and explicit owner approval; merge production hotfixes back into `dev` immediately to prevent divergence. Do not force push or rewrite shared history. Suggested conventional commits: `feat`, `fix`, `test`, `docs`, `refactor`, `chore`.
 
-```bash
-git init -b main
-# Add approved baseline files, then commit.
-git add docs/ARCHITECTURE.md docs/AGENTS.md docs/FIREBASE_SETUP.md docs/STANDARDS.md
-git commit -m "docs: establish TrackX project blueprint"
-git switch -c dev
-```
+See [RELEASE_STREAMS.md](RELEASE_STREAMS.md) for flavor separation (`testing` vs `production`), independent version tracking, archive manifests, and build automation:
 
-Do not reinitialize a repository with history. Each phase is exactly one working branch from updated dev; use separate commits within that branch rather than creating arbitrary extra feature branches. Open PR into dev; after owner approval and release gate, merge dev into main via PR. Do not force push or rewrite shared history. Suggested conventional commits: `feat`, `fix`, `test`, `docs`, `refactor`, `chore`.
+- **Default Development Flow:** Plain `flutter run` automatically launches **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, package `com.srishanth.trackx.testing`) in interactive local `mock` mode with hot reload and DevTools preserved. Pass `--dart-define=TRACKX_ENV=emulator` to target the local Firebase Emulators instead.
+- **Production Releases:** Execute `.\trackx-build.ps1` from the repository root to build exclusively **TrackX Production** (`com.srishanth.trackx`), enforce signing + production Firebase configuration, prompt cleanly for `MAJOR.MINOR.PATCH` version with monotonic build numbers, verify the APK, and archive artifacts locally under git-ignored `/releases/production/v<ver>/build-<num>/`.
 
 | Phase / branch | Deliverables | Acceptance gate |
 |---|---|---|

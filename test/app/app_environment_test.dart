@@ -95,4 +95,78 @@ void main() {
       );
     },
   );
+
+  test('release stream guards block testing/production cross-wiring', () {
+    expect(
+      AppEnvironment.fromBuild(
+        value: 'mock',
+        isDebug: true,
+        stream: 'testing',
+      ).releaseStream,
+      AppReleaseStream.testing,
+    );
+    expect(
+      AppEnvironment.fromBuild(
+        value: 'staging',
+        isDebug: false,
+        isRelease: true,
+        stream: 'testing',
+      ).releaseStream,
+      AppReleaseStream.testing,
+    );
+    expect(
+      AppEnvironment.fromBuild(
+        value: 'production',
+        isDebug: false,
+        isRelease: true,
+        stream: 'production',
+      ).releaseStream,
+      AppReleaseStream.production,
+    );
+    expect(
+      () => AppEnvironment.fromBuild(
+        value: 'mock',
+        isDebug: true,
+        stream: 'production',
+      ),
+      throwsA(isA<BuildConfigurationFailure>()),
+    );
+    expect(
+      () => AppEnvironment.fromBuild(
+        value: 'staging',
+        isDebug: false,
+        isRelease: true,
+        stream: 'production',
+      ),
+      throwsA(isA<BuildConfigurationFailure>()),
+    );
+    expect(
+      () => AppEnvironment.fromBuild(
+        value: 'production',
+        isDebug: false,
+        isRelease: true,
+        stream: 'testing',
+      ),
+      throwsA(isA<BuildConfigurationFailure>()),
+    );
+    expect(
+      () => AppEnvironment.fromBuild(
+        value: 'mock',
+        isDebug: true,
+        stream: 'unknown',
+      ),
+      throwsA(isA<BuildConfigurationFailure>()),
+    );
+  });
+
+  test('debug default launches isolated mock Testing stream safely', () {
+    expect(AppEnvironment.defaultDebugEnvironment, 'mock');
+    final resolved = AppEnvironment.fromBuild(
+      value: AppEnvironment.defaultDebugEnvironment,
+      isDebug: true,
+    );
+    expect(resolved, AppEnvironment.mock);
+    expect(resolved.releaseStream, AppReleaseStream.testing);
+    expect(resolved.isTestingStream, isTrue);
+  });
 }

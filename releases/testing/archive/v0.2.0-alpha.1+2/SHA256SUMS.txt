@@ -1,0 +1,4 @@
+0e880cae8ef5e4f31764c4c962882d6af16f6cdf410344e3899806ab71bff438  emulator/trackx-testing-v0.2.0-alpha.1+2-emulator-0e880cae8ef5.apk
+a18c0858bda0a290064302aafee8ed7df67174d92abd911d36fc8e6eefd9e2d9  emulator/trackx-testing-v0.2.0-alpha.1+2-emulator-usb-a18c0858bda0.apk
+05f235508a3bc76e4c485621164cd51031945ab56f3279749cf9743de2e44387  mock/trackx-testing-v0.2.0-alpha.1+2-mock-05f235508a3b.apk
+dba65575acad00a18f84431cea060aac4966e1fdbb0743e663e322d54265177d  staging/trackx-testing-v0.2.0-alpha.1+2-staging-unsigned-dba65575acad.apk

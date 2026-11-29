@@ -1,0 +1,91 @@
+name: TrackX Production Release Gate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      confirm_candidate:
+        description: 'Type RELEASE_CANDIDATE to verify unsigned production candidate artifact'
+        required: true
+        default: 'RELEASE_CANDIDATE'
+
+permissions:
+  contents: read
+
+jobs:
+  regression-and-rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.47.8'
+          cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: rules-tests/package-lock.json
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - run: npm --prefix rules-tests ci --ignore-scripts
+      - run: npm --prefix rules-tests run test:emulator
+
+  production-isolation-build:
+    needs: regression-and-rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.47.8'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: sdkmanager 'platforms;android-36' 'ndk;28.2.13676358' 'build-tools;36.0.0'
+      - name: Build and verify Production stream isolation
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'trackx-production-releases'
+          ./trackx-build.ps1 -Version 0.1.0 -Yes -UnsignedVerification -ReleaseDirectory $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./trackx-build.ps1 -Verify -ReleaseDirectory $archive
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b546f89ed2e173502a0500a5b # v4
+        with:
+          name: production-unsigned-verification
+          path: |
+            ${{ runner.temp }}/trackx-production-releases/production/**/metadata.json
+            ${{ runner.temp }}/trackx-production-releases/production/**/SHA256SUMS.txt
+
+  production-approval-gate:
+    needs: production-isolation-build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - name: Verify manual signoff gate
+        run: |
+          if [ "${{ inputs.confirm_candidate }}" != "RELEASE_CANDIDATE" ]; then
+            echo "Confirmation input mismatch." >&2
+            exit 1
+          fi
+          echo "Manual owner approval gate cleared for release build assembly (no auto-publish configured)."

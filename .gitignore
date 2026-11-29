@@ -57,7 +57,12 @@ key.properties
 /releases/**/*.tmp
 /releases/**/*.backup
 
+# Local production build archives
+/releases/production/
+
 # Local Firebase tooling and credentials
+/.trackx-production.json
+/android/production-client-options.json
 node_modules/
 .firebase/
 firebase-export-*/

@@ -10,28 +10,27 @@ The final audit added Android pending-transaction recovery and records its verif
 
 ## Local checks
 
-Use the pinned Flutter, Node, and Java versions in the [setup guide](../README.md). Run formatter, analysis, Flutter tests, the rules suite, and the Android Firebase integration test. Use disposable demo accounts and an Android virtual device for integration. The integration test exercises onboarding, wallet writes, replay, contention, analytics, Logs edits, and device-only clearing.
+Use the pinned Flutter, Node, and Java versions in the [setup guide](../README.md) and the two-stream release policy in [RELEASE_STREAMS.md](RELEASE_STREAMS.md). Plain `flutter run` defaults directly to **TrackX Testing** (`dev` flavor + interactive `mock` mode). Run formatter, analysis, Flutter tests, the rules suite, and Android integration tests on `dev`/feature branches before release promotion.
 
-Build the isolated interactive mock APK and exercise it on an AVD with airplane mode enabled.
+Build and archive **Testing Stream** builds (**TrackX Testing**, `com.srishanth.trackx.testing`):
 
 ```powershell
-./scripts/trackx-build.ps1 -Action Build -Configuration mock
+.\scripts\build_testing.ps1 -Environment mock
+.\scripts\build_testing.ps1 -Environment emulator
+.\scripts\build_testing.ps1 -Environment emulator -Usb
+.\scripts\build_testing.ps1 -Environment staging -Unsigned
 ```
 
-Build an emulator APK that talks to the Auth and Firestore emulators running on the same host as the Android virtual device.
+Build and verify the **Production Stream** release (**TrackX**, `com.srishanth.trackx`):
 
 ```powershell
 flutter pub get --enforce-lockfile
-./scripts/trackx-build.ps1 -Action Build -Configuration emulator
+.\trackx-build.ps1                         # Interactive signed Production release into git-ignored releases/production/
+.\trackx-build.ps1 -UnsignedVerification   # Isolation verification only (never updates releases/production/latest.json)
+.\trackx-build.ps1 -Verify                 # Verify archives across legacy, Testing, and Production catalogs
 ```
 
-Build unsigned ARM64 APKs to check compilation and inspect both release configurations. Use approved cloud client options and signing to exercise Firebase staging. See the [build archive guide](../releases/README.md) for the verification criteria and how to retain historical binaries.
-
-```powershell
-./scripts/trackx-build.ps1 -Action Build -Configuration staging-unsigned
-./scripts/trackx-build.ps1 -Action Build -Configuration production-unsigned
-./scripts/trackx-build.ps1 -Action Verify
-```
+See [releases/README.md](../releases/README.md) and [releases/RELEASE_TRACKER.md](../releases/RELEASE_TRACKER.md) for stream manifests, promotion status, and preserved pre-stream `0.1.0+1` historical archives.
 
 ## Configure an approved target
 
@@ -46,16 +45,17 @@ Supply the public Firebase Android client options through a Dart define file on 
 | `API_KEY` | Firebase client API key |
 | `SENDER_ID` | Firebase project number |
 
-Set `TRACKX_ANDROID_APPLICATION_ID` to the approved Android ID. For a signed build, supply `TRACKX_SIGN_RELEASE=true`, `TRACKX_KEYSTORE_FILE`, `TRACKX_KEYSTORE_PASSWORD`, `TRACKX_KEY_ALIAS`, and `TRACKX_KEY_PASSWORD` through the approved signing environment. The Android staging client configuration and signing credentials use separate inputs.
+Set `TRACKX_PRODUCTION_OPTIONS` (or pass `-ClientOptions`, or create an ignored `.trackx-production.json` / `android/production-client-options.json`) for Production builds, or pass `-ClientOptions` to `scripts\build_testing.ps1 -Environment staging`. For Android release signing, configure ignored `android/key.properties` or set `TRACKX_SIGN_RELEASE=true`, `TRACKX_KEYSTORE_FILE`, `TRACKX_KEYSTORE_PASSWORD`, `TRACKX_KEY_ALIAS`, and `TRACKX_KEY_PASSWORD` through the approved signing environment. The Android staging client configuration and signing credentials use separate inputs.
 
 ```powershell
-./scripts/trackx-build.ps1 -Action Build -Configuration staging -ClientOptions 'path to staging client options.json'
+.\scripts\build_testing.ps1 -Environment staging -ClientOptions 'path to staging client options.json'
+.\trackx-build.ps1 -ClientOptions 'path to production client options.json'
 ```
 
-For Google Play, build the AAB with Flutter and retain it through the approved distribution process. The archive script handles APKs.
+For Google Play, build the signed Production AAB with Flutter and retain it through the approved distribution process:
 
 ```bash
-flutter build appbundle --release --dart-define=TRACKX_ENV=staging --dart-define-from-file=<STAGING_CLIENT_OPTIONS>
+flutter build appbundle --flavor production --release --dart-define=TRACKX_STREAM=production --dart-define=TRACKX_ENV=production --dart-define-from-file=<PRODUCTION_CLIENT_OPTIONS>
 ```
 
 For production, use `TRACKX_ENV=production`, the production client options, and the approved release signing credentials. Only release builds can select production. Mock and Firebase Emulator modes run in debug builds. The archive checks release AOT and Android bytecode for mock storage markers and checks the manifest and AOT for emulator configuration. Cloud startup validates Android client options and initializes Play Integrity before creating Auth and Firestore repositories.

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "stream": "testing",
+  "version": "0.2.0-alpha.1",
+  "buildNumber": 2,
+  "applicationId": "com.srishanth.trackx.testing",
+  "appLabel": "TrackX Testing"
+}

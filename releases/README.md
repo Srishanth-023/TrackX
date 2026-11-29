@@ -1,30 +1,33 @@
-# Android build archive
+# TrackX Android Release & Build Archive
 
-Use PowerShell 5.1 or newer on Windows, or PowerShell 7 in CI. Install the Flutter and Java versions in the [setup guide](../README.md) and Android SDK Build Tools with `aapt` and `apksigner`. Use `ANDROID_HOME` or pass `-AndroidSdk`. Windows also supports the standard SDK location under `LOCALAPPDATA`. Use `-Flutter` to select a Flutter executable when it is outside `PATH`.
+Use PowerShell 5.1+ on Windows or PowerShell 7 in CI (`pwsh`), with the pinned Flutter/Java versions in [README.md](../README.md) and Android SDK Build Tools (`aapt`, `apksigner`). Set `ANDROID_HOME` / `ANDROID_SDK_ROOT` or pass `-AndroidSdk`.
+
+## Directory Layout
+
+- `testing/` — Active **Testing Stream** (`com.srishanth.trackx.testing`, **TrackX Testing**, amber `TEST` badge):
+  - `version.json` — Independent Testing SemVer & monotonic `buildNumber` (`0.2.0-alpha.1+2`).
+  - `archive/v<ver>+<build>/` — Immutable builds grouped under `mock/`, `emulator/`, and `staging/` alongside `metadata.json`, `RELEASE_NOTES.md`, and `SHA256SUMS.txt`.
+  - `latest/manifest.json` — Pointers to the newest verified Testing APKs per environment.
+  - `CHANGELOG.md` — Testing stream release history.
+- `production/` — **Git-ignored** local **Production Stream** archive (`com.srishanth.trackx`, **TrackX**, ignored via `/releases/production/` in `.gitignore`):
+  - `v<ver>/build-<num>/` — Immutable verified signed release folder holding `TrackX-v<ver>.apk`, `metadata.json`, `RELEASE_NOTES.md`, and `SHA256SUMS.txt`.
+  - `latest.json` — Pointer to the newest verified signed Production build (updated only after SHA-256 and artifact verification succeed).
+- `archive/v0.1.0+1/` & `latest/manifest.json` — **Preserved pre-stream historical candidate builds** (`38–42` local candidate entries recorded prior to Gradle flavor separation; read-only and never overwritten).
+- `RELEASE_TRACKER.md` — Cross-stream release tracker, feature/bug promotion ledger, and release blockers.
+
+## Managed Commands
 
 ```powershell
-flutter pub get --enforce-lockfile
-./scripts/trackx-build.ps1 -Action Build -Configuration emulator
-./scripts/trackx-build.ps1 -Action Verify
+# Interactive Production Release Builder (TrackX - com.srishanth.trackx)
+.\trackx-build.ps1                         # Interactive SemVer prompt, signing + Firebase checks, archive to releases/production/
+.\trackx-build.ps1 -UnsignedVerification   # Isolation check only (never updates latest.json)
+.\trackx-build.ps1 -Verify                 # Verify legacy, Testing, and Production archives
+
+# Build Testing APKs (TrackX Testing - com.srishanth.trackx.testing)
+.\scripts\build_testing.ps1 -Environment mock
+.\scripts\build_testing.ps1 -Environment emulator
+.\scripts\build_testing.ps1 -Environment emulator -Usb
+.\scripts\build_testing.ps1 -Environment staging -Unsigned
 ```
 
-| Configuration | APK | Firebase |
-| --- | --- | --- |
-| `mock` | Debug, standard Flutter ABIs, isolated app ID | Interactive offline mock workspace |
-| `emulator` | Debug, x86_64 | Local Auth and Firestore via the AVD host alias |
-| `emulator-usb` | Debug, ARM64, separate `com.srishanth.trackx.usbtest` application ID | Local Auth and Firestore via ADB reverse |
-| `staging-unsigned` | Release, ARM64, unsigned | Staging mode with no client options |
-| `production-unsigned` | Release, ARM64, unsigned | Production mode with no client options |
-| `staging`, `production` | Release, ARM64, signed | Explicit client-options file and approved signing environment |
-
-Flutter writes to its normal `build/` directory. Release mode regenerates Android plugin metadata. The script compares the APK version with `pubspec.yaml`, inspects manifest flags and network configuration, verifies signing status, and checks release Dart AOT and Android bytecode for emulator and mock markers. It copies a verified APK into `archive/vX.Y.Z+N/android/` and records its SHA-256, size, ABI, signing, environment, and available provenance. The hash prefix lets different builds of the same version coexist. Byte-identical files share one entry and keep their source paths.
-
-Use `-Action Import -Artifact 'path to original.apk'` to add an existing APK. Supply `-FirebaseEnvironment` and `-OriginCommit` only when you can corroborate their values. Imported APKs use package metadata for the version. The filesystem modification timestamp has its own field. Unknown build timestamps, exact commits, and certificate fingerprints appear as `null`. An import with an isolation finding remains available for historical review and is excluded from the latest manifest. The default workflow creates [versioned release notes](../docs/release-notes/) and preserves them on rebuild. An isolated `-ReleaseDirectory` writes only the artifact and its catalog files.
-
-The manifest records the most recent successful managed build for each configuration. `Verify` checks all available catalog entries against their SHA-256 and size, compares the checksum files with metadata, and checks every manifest pointer. The archive verification is a local artifact check. A signed staging or production build still requires the device and approval gates in the [release runbook](../docs/RELEASE.md).
-
-The old `preview` build command resolves to `mock`. Earlier preview APKs retain their original catalog entries and checksums.
-
-Git contains metadata, checksums, and notes. Keep the APKs locally or in approved artifact storage. A fresh clone has catalog records without the corresponding APKs. Restore the cataloged APKs before verifying that archive, or use `-ReleaseDirectory` with a separate location for builds and verification. CI uses a temporary release directory and never edits this catalog.
-
-The script uses exit code `0` for success, `2` for configuration or tooling errors, `3` for inspection or archive verification failures, and `4` for Flutter build failures.
+Both build scripts validate flavor isolation, manifest flags, debug/signing state, and scan release `libapp.so` and `classes*.dex` binaries for mock or emulator markers. Content-addressed filenames (`trackx-<stream>-v<ver>+<build>-<config>-<sha12>.apk`) prevent overwriting historical binaries, and failed builds never modify `latest/manifest.json`. See [docs/RELEASE_STREAMS.md](../docs/RELEASE_STREAMS.md) for the complete branching, versioning, and promotion workflow.

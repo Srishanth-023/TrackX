@@ -30,6 +30,8 @@ class SettingsPage extends StatefulWidget {
     this.onAppearance,
     this.profileRevision = 0,
     this.mockFaults,
+    this.onSeedSampleData,
+    this.onResetMockWorkspace,
   });
 
   final bool active;
@@ -45,6 +47,8 @@ class SettingsPage extends StatefulWidget {
   final ValueChanged<ThemeMode>? onAppearance;
   final int profileRevision;
   final Object? mockFaults;
+  final Future<int> Function()? onSeedSampleData;
+  final Future<void> Function()? onResetMockWorkspace;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -487,14 +491,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const Icon(Icons.cloud_outlined),
                 title: const Text('Backend'),
                 subtitle: Text(switch (environment) {
-                  AppEnvironment.preview => 'Visual preview · sample data',
-                  AppEnvironment.mock => 'Mock workspace · on this device',
+                  AppEnvironment.preview => 'Testing stream · Visual preview',
+                  AppEnvironment.mock =>
+                    'Testing stream · Local mock workspace',
                   AppEnvironment.emulator =>
                     const bool.fromEnvironment('TRACKX_EMULATOR_USB')
-                        ? 'Local Firebase · USB'
-                        : 'Local Firebase · Android emulator',
-                  AppEnvironment.staging => 'Firebase staging',
-                  AppEnvironment.production => 'Firebase production',
+                        ? 'Testing stream · Firebase emulator (USB)'
+                        : 'Testing stream · Firebase emulator',
+                  AppEnvironment.staging => 'Testing stream · Firebase staging',
+                  AppEnvironment.production => 'Production · Cloud Firestore',
                 }),
               ),
             ListTile(
@@ -503,56 +508,173 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showLicensePage(
                 context: context,
-                applicationName: 'TrackX',
+                applicationName: kTrackXTestingStream
+                    ? 'TrackX Testing'
+                    : 'TrackX',
                 applicationIcon: const TrackXLogo(size: 48),
               ),
             ),
-            ListTile(
-              leading: const Icon(Icons.health_and_safety_outlined),
-              title: const Text('Diagnostics'),
-              subtitle: const Text('Sanitized events and breadcrumbs'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                final info = _cachedBuildInfo;
-                final report = TrackXDiagnostics.instance.exportReport(
-                  environment: widget.environment?.name ?? 'unknown',
-                  version: info.version,
-                  build: info.build,
-                );
-                showFinanceSheet<void>(
-                  context: context,
-                  builder: (context) => FinanceSheet(
-                    title: 'Sanitized diagnostics',
-                    body: SelectableText(
-                      report,
-                      style: Theme.of(context).textTheme.bodySmall,
+            if (kTrackXTestingStream)
+              ListTile(
+                leading: const Icon(Icons.health_and_safety_outlined),
+                title: const Text('Diagnostics'),
+                subtitle: const Text('Sanitized events and breadcrumbs'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  final info = _cachedBuildInfo;
+                  final report = TrackXDiagnostics.instance.exportReport(
+                    environment: widget.environment?.name ?? 'unknown',
+                    version: info.version,
+                    build: info.build,
+                  );
+                  showFinanceSheet<void>(
+                    context: context,
+                    builder: (context) => FinanceSheet(
+                      title: 'Sanitized diagnostics',
+                      body: SelectableText(
+                        report,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: report));
+                            Navigator.of(context).pop();
+                          },
+                          child: const Text('Copy report'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ],
                     ),
-                    actions: [
-                      TextButton(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: report));
-                          Navigator.of(context).pop();
-                        },
-                        child: const Text('Copy report'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('Close'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                  );
+                },
+              ),
           ],
         ),
-        if (kDebugMode && widget.mockFaults is MockFaultController)
+        if (kTrackXTestingStream &&
+            kDebugMode &&
+            (widget.onSeedSampleData != null ||
+                widget.onResetMockWorkspace != null))
+          _TestingToolsSection(
+            hasUnconfirmedOperation: widget.hasUnconfirmedOperation,
+            onSeedSampleData: widget.onSeedSampleData,
+            onResetMockWorkspace: widget.onResetMockWorkspace,
+            onConfirmReset: () => _confirm(
+              title: 'Reset mock database?',
+              detail: 'TrackX Testing will erase all local mock accounts, balances, and transactions and restore only the default demo@example.test account.',
+              action: 'Reset mock workspace',
+            ),
+          ),
+        if (kTrackXTestingStream &&
+            kDebugMode &&
+            widget.mockFaults is MockFaultController)
           _MockFaultSection(
             controller: widget.mockFaults as MockFaultController,
           ),
       ],
     );
   }
+}
+
+class _TestingToolsSection extends StatefulWidget {
+  const _TestingToolsSection({
+    required this.hasUnconfirmedOperation,
+    this.onSeedSampleData,
+    this.onResetMockWorkspace,
+    required this.onConfirmReset,
+  });
+
+  final bool hasUnconfirmedOperation;
+  final Future<int> Function()? onSeedSampleData;
+  final Future<void> Function()? onResetMockWorkspace;
+  final Future<bool?> Function() onConfirmReset;
+
+  @override
+  State<_TestingToolsSection> createState() => _TestingToolsSectionState();
+}
+
+class _TestingToolsSectionState extends State<_TestingToolsSection> {
+  bool _busy = false;
+
+  Future<void> _seedData() async {
+    final seed = widget.onSeedSampleData;
+    if (_busy || seed == null) return;
+    setState(() => _busy = true);
+    try {
+      final count = await seed();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count > 0
+                ? 'Added $count synthetic transactions.'
+                : 'Sample data skipped to respect wallet bounds.',
+          ),
+        ),
+      );
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Couldn’t generate synthetic test data right now.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetDatabase() async {
+    final reset = widget.onResetMockWorkspace;
+    if (_busy || widget.hasUnconfirmedOperation || reset == null) return;
+    final approved = await widget.onConfirmReset();
+    if (approved != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await reset();
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Couldn’t reset mock database. Try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _SettingsSection(
+    title: 'Testing tools',
+    children: [
+      if (widget.onSeedSampleData != null)
+        ListTile(
+          leading: const Icon(Icons.dataset_outlined),
+          title: const Text('Generate sample data'),
+          subtitle: const Text(
+            'Add synthetic Cash and Digital test transactions',
+          ),
+          enabled: !_busy,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _seedData,
+        ),
+      if (widget.onResetMockWorkspace != null)
+        ListTile(
+          leading: const Icon(Icons.restart_alt_outlined),
+          title: const Text('Reset mock database'),
+          subtitle: const Text(
+            'Erase local mock data and restore demo@example.test',
+          ),
+          enabled: !_busy && !widget.hasUnconfirmedOperation,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: widget.hasUnconfirmedOperation ? null : _resetDatabase,
+        ),
+    ],
+  );
 }
 
 class _MockFaultSection extends StatelessWidget {

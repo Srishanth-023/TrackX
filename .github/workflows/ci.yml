@@ -1,15 +1,17 @@
-name: TrackX CI
+name: TrackX Testing Stream CI
 
 on:
   pull_request:
     branches: [dev, main]
+  push:
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  android:
+  testing-stream:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -26,20 +28,36 @@ jobs:
           flutter-version: '3.47.8'
           cache: true
       - run: flutter pub get --enforce-lockfile
-      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
-      - run: sdkmanager 'platforms;android-36' 'ndk;28.2.13676358' 'build-tools;36.0.0'
-      - name: Build and verify Android APKs
+      - name: Compile Android Testing integration targets
+        run: |
+          flutter build apk --flavor dev --debug --no-pub --target=integration_test/mock_workspace_test.dart --dart-define=TRACKX_STREAM=testing --dart-define=TRACKX_ENV=mock
+          flutter build apk --flavor dev --debug --no-pub --target=integration_test/firebase_emulator_test.dart --dart-define=TRACKX_STREAM=testing --dart-define=TRACKX_ENV=emulator
+      - name: Build and verify Testing stream APKs
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'trackx-releases'
-          foreach ($configuration in @('mock', 'staging-unsigned', 'production-unsigned')) {
-            ./scripts/trackx-build.ps1 -Action Build -Configuration $configuration -ReleaseDirectory $archive
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          ./scripts/trackx-build.ps1 -Action Verify -ReleaseDirectory $archive
+          ./scripts/build_testing.ps1 -Environment mock -ReleaseDirectory $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build_testing.ps1 -Environment emulator -ReleaseDirectory $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build_testing.ps1 -Environment emulator -Usb -ReleaseDirectory $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build_testing.ps1 -Environment staging -Unsigned -ReleaseDirectory $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build_testing.ps1 -Verify -ReleaseDirectory $archive
           exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b546f89ed2e173502a0500a5b # v4
+        if: always()
+        with:
+          name: testing-stream-metadata
+          path: |
+            ${{ runner.temp }}/trackx-releases/testing/**/metadata.json
+            ${{ runner.temp }}/trackx-releases/testing/**/SHA256SUMS.txt
+            ${{ runner.temp }}/trackx-releases/testing/latest/manifest.json
+          if-no-files-found: ignore
 
   firestore-rules:
     runs-on: ubuntu-24.04

@@ -1,0 +1,66 @@
+{
+    "schemaVersion":  1,
+    "stream":  "testing",
+    "configurations":  {
+                           "mock":  {
+                                        "path":  "archive/v0.2.0-alpha.1+2/mock/trackx-testing-v0.2.0-alpha.1+2-mock-05f235508a3b.apk",
+                                        "version":  "0.2.0-alpha.1",
+                                        "buildNumber":  2,
+                                        "applicationId":  "com.srishanth.trackx.testing",
+                                        "sha256":  "05f235508a3bc76e4c485621164cd51031945ab56f3279749cf9743de2e44387",
+                                        "sizeBytes":  161109819,
+                                        "signing":  "debug-signed",
+                                        "firebaseEnvironment":  "mock",
+                                        "verification":  "artifact-checks-passed",
+                                        "productionReady":  false,
+                                        "gitBranch":  "feature/release-streams",
+                                        "gitCommit":  null,
+                                        "buildTimestampUtc":  "2026-11-29T13:35:31.5132454Z"
+                                    },
+                           "emulator":  {
+                                            "path":  "archive/v0.2.0-alpha.1+2/emulator/trackx-testing-v0.2.0-alpha.1+2-emulator-0e880cae8ef5.apk",
+                                            "version":  "0.2.0-alpha.1",
+                                            "buildNumber":  2,
+                                            "applicationId":  "com.srishanth.trackx.testing",
+                                            "sha256":  "0e880cae8ef5e4f31764c4c962882d6af16f6cdf410344e3899806ab71bff438",
+                                            "sizeBytes":  161109579,
+                                            "signing":  "debug-signed",
+                                            "firebaseEnvironment":  "emulator",
+                                            "verification":  "artifact-checks-passed",
+                                            "productionReady":  false,
+                                            "gitBranch":  "feature/release-streams",
+                                            "gitCommit":  null,
+                                            "buildTimestampUtc":  "2026-11-29T13:36:01.5846236Z"
+                                        },
+                           "emulator-usb":  {
+                                                "path":  "archive/v0.2.0-alpha.1+2/emulator/trackx-testing-v0.2.0-alpha.1+2-emulator-usb-a18c0858bda0.apk",
+                                                "version":  "0.2.0-alpha.1",
+                                                "buildNumber":  2,
+                                                "applicationId":  "com.srishanth.trackx.testing",
+                                                "sha256":  "a18c0858bda0a290064302aafee8ed7df67174d92abd911d36fc8e6eefd9e2d9",
+                                                "sizeBytes":  161109674,
+                                                "signing":  "debug-signed",
+                                                "firebaseEnvironment":  "emulator",
+                                                "verification":  "artifact-checks-passed",
+                                                "productionReady":  false,
+                                                "gitBranch":  "feature/release-streams",
+                                                "gitCommit":  null,
+                                                "buildTimestampUtc":  "2026-11-29T13:36:40.9021958Z"
+                                            },
+                           "staging-unsigned":  {
+                                                    "path":  "archive/v0.2.0-alpha.1+2/staging/trackx-testing-v0.2.0-alpha.1+2-staging-unsigned-dba65575acad.apk",
+                                                    "version":  "0.2.0-alpha.1",
+                                                    "buildNumber":  2,
+                                                    "applicationId":  "com.srishanth.trackx.testing",
+                                                    "sha256":  "dba65575acad00a18f84431cea060aac4966e1fdbb0743e663e322d54265177d",
+                                                    "sizeBytes":  21838170,
+                                                    "signing":  "unsigned",
+                                                    "firebaseEnvironment":  "staging",
+                                                    "verification":  "artifact-checks-passed",
+                                                    "productionReady":  false,
+                                                    "gitBranch":  "feature/release-streams",
+                                                    "gitCommit":  null,
+                                                    "buildTimestampUtc":  "2026-11-29T13:39:01.5181474Z"
+                                                }
+                       }
+}

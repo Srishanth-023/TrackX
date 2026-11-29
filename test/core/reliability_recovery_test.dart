@@ -476,4 +476,53 @@ void main() {
       expect(faults.nextCommitFault, MockCommitFault.failAfterCommitUncertain);
     },
   );
+
+  testWidgets(
+    'SettingsPage exposes Testing tools for seeding sample data and resetting mock DB',
+    (tester) async {
+      var seeded = 0;
+      var reset = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsPage(
+              active: true,
+              hasUnconfirmedOperation: false,
+              environment: AppEnvironment.mock,
+              readProfile: () async => ProfileDraft('demo', 'Demo'),
+              onSeedSampleData: () async {
+                seeded++;
+                return 4;
+              },
+              onResetMockWorkspace: () async {
+                reset++;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> tapItem(String label) async {
+        final target = find.text(label);
+        await tester.scrollUntilVisible(
+          target,
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapItem('Generate sample data');
+      expect(seeded, 1);
+
+      await tapItem('Reset mock database');
+      await tester.tap(find.text('Reset mock workspace'));
+      await tester.pumpAndSettle();
+      expect(reset, 1);
+    },
+  );
 }

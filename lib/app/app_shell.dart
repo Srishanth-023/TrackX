@@ -197,6 +197,23 @@ class _AppShellState extends State<AppShell> {
               onAppearance: widget.onAppearance,
               profileRevision: _profileRevision,
               mockFaults: widget.dependencies.mockFaults,
+              onSeedSampleData:
+                  !kTrackXTestingStream ||
+                      widget.dependencies.seedSampleData == null
+                  ? null
+                  : () async {
+                      final added = await widget.dependencies.seedSampleData!();
+                      if (mounted) _invalidate();
+                      return added;
+                    },
+              onResetMockWorkspace:
+                  !kTrackXTestingStream ||
+                      widget.dependencies.resetMockWorkspace == null
+                  ? null
+                  : () async {
+                      await widget.recoveryStore?.clearUiState();
+                      await widget.dependencies.resetMockWorkspace!();
+                    },
             ),
           ],
         ),

@@ -12,7 +12,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 internal fun Activity.registerDevelopmentWorkspace(messenger: BinaryMessenger) {
-    if (packageName == "com.srishanth.trackx.mock") {
+    if (packageName == "com.srishanth.trackx.testing") {
         MockWorkspaceStorage(noBackupFilesDir).register(messenger)
     }
 }

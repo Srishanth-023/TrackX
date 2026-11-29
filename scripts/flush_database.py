@@ -20,6 +20,8 @@ class ConfigurationError(Exception):
 def load_database():
     if "FIRESTORE_EMULATOR_HOST" in os.environ:
         raise ConfigurationError("Unset FIRESTORE_EMULATOR_HOST before using this cloud script.")
+    if os.environ.get("TRACKX_PRODUCTION_PROJECT_ID") == TRACKX_PROJECT_ID:
+        raise ConfigurationError("Refusing reset because project matches TRACKX_PRODUCTION_PROJECT_ID.")
 
     try:
         import firebase_admin
