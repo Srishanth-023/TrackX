@@ -82,7 +82,7 @@ Newest-first history pages use an occurrence-time and document-ID cursor. Transf
 
 ### Page 4 — Settings
 
-General settings show the profile, currency, and app version. Clear Cache releases temporary in-app views and refreshes data when it is needed. After confirmation, Clear Data clears device-only state and signs out. The cloud account and ledger are available at the next sign-in. Unconfirmed transaction retries remain available while clearing the display cache and must be resolved before signing out.
+Settings show the editable profile, appearance, currency, and reporting time zone. The sign-in screen links to the bundled open-source licenses. Testing diagnostics retain the installed version and environment. Clear Cache releases temporary in-app views and refreshes data when it is needed. After confirmation, Clear Data clears device-only state and signs out. The cloud account and ledger are available at the next sign-in. Unconfirmed transaction retries remain available while clearing the display cache and must be resolved before signing out.
 
 ## 3. Design system (delegated design proposal)
 

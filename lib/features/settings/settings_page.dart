@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_environment.dart';
 import '../../app/finance_widgets.dart';
-import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
@@ -12,7 +11,6 @@ import '../../data/mock_faults.dart';
 import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
-import '../onboarding/session_gate.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 
@@ -63,6 +61,15 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<ProfileDraft>? _profile;
   bool _clearing = false;
   bool _sendingReset = false;
+  bool _signingOut = false;
+  bool _openingExport = false;
+
+  bool get _canSignOut =>
+      !_clearing &&
+      !_signingOut &&
+      !widget.hasUnconfirmedOperation &&
+      widget.signOut != null;
+
   ({String? version, String? build}) _cachedBuildInfo = _defaultBuildInfo();
   late final Future<({String? version, String? build})> _buildInfo =
       _readBuildInfo();
@@ -81,24 +88,21 @@ class _SettingsPageState extends State<SettingsPage> {
       final info = await const MethodChannel('trackx/package')
           .invokeMapMethod<String, String>('version');
       if (info != null) {
-        final resolved = (version: info['version'], build: info['build']);
-        _cachedBuildInfo = resolved;
-        return resolved;
+        _cachedBuildInfo = (version: info['version'], build: info['build']);
+        return _cachedBuildInfo;
       }
     } on PlatformException {
       // Flutter builds also supply their version information at compile time.
     } on MissingPluginException {
       // The Android channel is unavailable to host-side widget tests.
     }
-    final fallback = _defaultBuildInfo();
-    _cachedBuildInfo = fallback;
-    return fallback;
+    return _cachedBuildInfo;
   }
 
   @override
   void initState() {
     super.initState();
-    _buildInfo;
+    if (kTrackXTestingStream) _buildInfo;
     if (widget.active) _profile = widget.readProfile?.call();
   }
 
@@ -195,7 +199,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _clearData() async {
     final signOut = widget.signOut;
-    if (_clearing || widget.hasUnconfirmedOperation || signOut == null) return;
+    if (!_canSignOut || signOut == null) return;
     setState(() => _clearing = true);
     try {
       final approved = await _confirm(
@@ -221,6 +225,86 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _clearing = false);
     }
+  }
+
+  Future<void> _signOut() async {
+    final signOut = widget.signOut;
+    if (!_canSignOut || signOut == null) return;
+    setState(() => _signingOut = true);
+    try {
+      final approved = await _confirm(
+        title: 'Sign out of TrackX?',
+        detail: 'You’ll need to sign in again to access your account on this device.',
+        action: 'Sign out',
+      );
+      if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
+        return;
+      }
+      await signOut();
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('TrackX couldn’t sign you out. Try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
+
+  Future<void> _openExport(FinancialExport source) async {
+    if (_openingExport || widget.hasUnconfirmedOperation) return;
+    setState(() => _openingExport = true);
+    try {
+      final info = await _buildInfo;
+      if (!mounted || widget.hasUnconfirmedOperation) return;
+      final version = info.version;
+      final build = info.build ?? 'unknown';
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => FinancialExportPage(
+            source: source,
+            appVersion: version == null ? 'unknown' : '$version+$build',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _openingExport = false);
+    }
+  }
+
+  Future<void> _showDiagnostics() async {
+    final info = _cachedBuildInfo;
+    final report = TrackXDiagnostics.instance.exportReport(
+      environment: widget.environment?.name ?? 'unknown',
+      version: info.version,
+      build: info.build,
+    );
+    await showFinanceSheet<void>(
+      context: context,
+      builder: (context) => FinanceSheet(
+        title: 'Sanitized diagnostics',
+        body: SelectableText(
+          report,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: report));
+              Navigator.of(context).pop();
+            },
+            child: const Text('Copy report'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _editProfile(ProfileDraft profile) async {
@@ -251,7 +335,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final theme = Theme.of(context);
     final email = widget.email;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -268,7 +352,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   if (email != null) ...[
                     const SizedBox(height: TrackXSpace.xs),
-                    Text(email, style: theme.textTheme.bodyMedium),
+                    Text(
+                      email,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                   if (profile != null) ...[
                     const SizedBox(height: TrackXSpace.xs),
@@ -286,23 +375,21 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        if (profile != null && widget.saveProfile != null)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('Edit profile'),
-              onPressed: () => _editProfile(profile),
-            ),
+        if (profile != null && widget.saveProfile != null) ...[
+          const SizedBox(height: TrackXSpace.m),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Edit profile'),
+            onPressed: () => _editProfile(profile),
           ),
+        ],
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final canSignOut =
-        !_clearing && !widget.hasUnconfirmedOperation && widget.signOut != null;
+    final colors = Theme.of(context).colorScheme;
     return ListView(
       key: const PageStorageKey<String>('settings'),
       controller: _scroll,
@@ -354,17 +441,21 @@ class _SettingsPageState extends State<SettingsPage> {
           _SettingsSection(
             title: 'Personalization',
             children: [
-              Padding(
-                padding: const EdgeInsets.all(TrackXSpace.l),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Appearance',
-                      style: Theme.of(context).textTheme.titleMedium,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ListTile(
+                    leading: Icon(Icons.palette_outlined),
+                    title: Text('Appearance'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      TrackXSpace.l,
+                      0,
+                      TrackXSpace.l,
+                      TrackXSpace.s,
                     ),
-                    const SizedBox(height: TrackXSpace.s),
-                    Wrap(
+                    child: Wrap(
                       spacing: TrackXSpace.s,
                       runSpacing: TrackXSpace.xs,
                       children: [
@@ -382,8 +473,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -411,26 +502,14 @@ class _SettingsPageState extends State<SettingsPage> {
               if (widget.financialExport case final source?)
                 ListTile(
                   leading: const Icon(Icons.file_download_outlined),
-                  title: const Text('Export and backup'),
+                  title: const Text('Export & backup'),
                   subtitle: const Text(
                     'Transaction reports and encrypted backups',
                   ),
-                  onTap: widget.hasUnconfirmedOperation
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.hasUnconfirmedOperation || _openingExport
                       ? null
-                      : () async {
-                          final info = await _buildInfo;
-                          if (!context.mounted) return;
-                          await Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) => FinancialExportPage(
-                                source: source,
-                                appVersion: info.version == null
-                                    ? 'unknown'
-                                    : '${info.version}+${info.build ?? 'unknown'}',
-                              ),
-                            ),
-                          );
-                        },
+                      : () => _openExport(source),
                 ),
               if (widget.clearCache != null)
                 ListTile(
@@ -438,15 +517,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: const Text('Clear Cache'),
                   subtitle: const Text('Refresh temporary app data'),
                   enabled: !_clearing,
-                  onTap: _clearCache,
+                  onTap: _clearing ? null : _clearCache,
                 ),
               if (widget.signOut != null)
                 ListTile(
                   leading: const Icon(Icons.phonelink_erase),
                   title: const Text('Clear Local Data'),
                   subtitle: const Text('Clear this device and sign out'),
-                  enabled: canSignOut,
-                  onTap: canSignOut ? _clearData : null,
+                  enabled: _canSignOut,
+                  onTap: _canSignOut ? _clearData : null,
                 ),
               if (widget.hasUnconfirmedOperation)
                 const Padding(
@@ -482,104 +561,30 @@ class _SettingsPageState extends State<SettingsPage> {
                     : _resetPassword,
               ),
             if (widget.signOut != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: TrackXSpace.l),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: SignOutButton(
-                    signOut: canSignOut ? widget.signOut : null,
-                  ),
-                ),
+              ListTile(
+                leading: const Icon(Icons.logout_rounded),
+                title: Text(_signingOut ? 'Signing out…' : 'Sign out'),
+                trailing: const Icon(Icons.chevron_right),
+                iconColor: colors.error,
+                textColor: colors.error,
+                enabled: _canSignOut,
+                onTap: _canSignOut ? _signOut : null,
               ),
           ],
         ),
-        _SettingsSection(
-          title: 'About TrackX',
-          children: [
-            FutureBuilder(
-              future: _buildInfo,
-              builder: (context, snapshot) {
-                final info = snapshot.data;
-                final version = info?.version;
-                final build = info?.build;
-                return ListTile(
-                  leading: const TrackXLogo(size: 32),
-                  title: const Text('TrackX'),
-                  subtitle: Text(
-                    version == null || build == null
-                        ? 'Installed version unavailable'
-                        : 'Version $version · Build $build',
-                  ),
-                );
-              },
-            ),
-            if (widget.environment case final environment?)
-              ListTile(
-                leading: const Icon(Icons.cloud_outlined),
-                title: const Text('Backend'),
-                subtitle: Text(switch (environment) {
-                  AppEnvironment.mock =>
-                    'Testing stream · Local mock workspace',
-                  AppEnvironment.emulator =>
-                    const bool.fromEnvironment('TRACKX_EMULATOR_USB')
-                        ? 'Testing stream · Firebase emulator (USB)'
-                        : 'Testing stream · Firebase emulator',
-                  AppEnvironment.staging => 'Testing stream · Firebase staging',
-                  AppEnvironment.production => 'Production · Cloud Firestore',
-                }),
-              ),
-            ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Open-source licenses'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => showLicensePage(
-                context: context,
-                applicationName: kTrackXTestingStream
-                    ? 'TrackX Testing'
-                    : 'TrackX',
-                applicationIcon: const TrackXLogo(size: 48),
-              ),
-            ),
-            if (kTrackXTestingStream)
+        if (kTrackXTestingStream)
+          _SettingsSection(
+            title: 'Testing diagnostics',
+            children: [
               ListTile(
                 leading: const Icon(Icons.health_and_safety_outlined),
                 title: const Text('Diagnostics'),
                 subtitle: const Text('Sanitized events and breadcrumbs'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  final info = _cachedBuildInfo;
-                  final report = TrackXDiagnostics.instance.exportReport(
-                    environment: widget.environment?.name ?? 'unknown',
-                    version: info.version,
-                    build: info.build,
-                  );
-                  showFinanceSheet<void>(
-                    context: context,
-                    builder: (context) => FinanceSheet(
-                      title: 'Sanitized diagnostics',
-                      body: SelectableText(
-                        report,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: report));
-                            Navigator.of(context).pop();
-                          },
-                          child: const Text('Copy report'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          child: const Text('Close'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                onTap: _showDiagnostics,
               ),
-          ],
-        ),
+            ],
+          ),
         if (kTrackXTestingStream &&
             kDebugMode &&
             (widget.onSeedSampleData != null ||

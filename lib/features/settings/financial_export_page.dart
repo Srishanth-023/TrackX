@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/finance_widgets.dart';
+import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
@@ -16,6 +18,24 @@ enum _Period {
 
   const _Period(this.label);
   final String label;
+}
+
+enum _ReportFormat {
+  csv('CSV', 'Spreadsheet-compatible report'),
+  json('JSON', 'Structured transaction data');
+
+  const _ReportFormat(this.label, this.description);
+  final String label;
+  final String description;
+}
+
+enum _ExportAction {
+  report('Preparing transaction report…'),
+  backup('Preparing encrypted backup…'),
+  inspect('Opening backup…');
+
+  const _ExportAction(this.initialStage);
+  final String initialStage;
 }
 
 class FinancialExportPage extends StatefulWidget {
@@ -35,12 +55,16 @@ class FinancialExportPage extends StatefulWidget {
 class _FinancialExportPageState extends State<FinancialExportPage> {
   static const _files = MethodChannel('trackx/financial-files');
   _Period _period = _Period.all;
-  DateTimeRange? _custom;
+  DateTime? _startDate;
+  DateTime? _endDate;
   EntryKind? _kind;
-  String _format = 'csv';
-  String? _status;
-  bool _busy = false;
-  late final _encryption = _encryptionAvailable();
+  _ReportFormat _format = _ReportFormat.csv;
+  _ExportAction? _action;
+  String? _stage;
+  bool _showProgress = false;
+  ({String message, bool error})? _status;
+  bool get _busy => _stage != null;
+  late final Future<bool> _encryption = _encryptionAvailable();
 
   Future<bool> _encryptionAvailable() async {
     try {
@@ -52,15 +76,30 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     }
   }
 
-  Future<void> _dates() async {
+  Future<void> _pickDate({required bool start}) async {
     final now = reportingTime(DateTime.now());
-    final value = await showDateRangePicker(
+    final today = DateTime(now.year, now.month, now.day);
+    final value = await showDatePicker(
       context: context,
       firstDate: DateTime(1900),
-      lastDate: DateTime(now.year, now.month, now.day),
-      initialDateRange: _custom,
+      lastDate: today,
+      initialDate: start ? _startDate ?? _endDate : _endDate ?? _startDate,
+      currentDate: today,
+      helpText: start ? 'Choose start date' : 'Choose end date',
     );
-    if (mounted && value != null) setState(() => _custom = value);
+    if (!mounted || value == null) return;
+    setState(() {
+      if (start) {
+        _startDate = value;
+      } else {
+        _endDate = value;
+      }
+      _clearReportStatus();
+    });
+  }
+
+  void _clearReportStatus() {
+    if (_action == _ExportAction.report) _status = null;
   }
 
   (DateTime?, DateTime?) _range() {
@@ -79,21 +118,21 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
           reportingDate(now.year + 1, 1, 1),
         );
       case _Period.custom:
-        final selected = _custom;
-        if (selected == null) {
-          throw const ExportFailure('Choose an export date range.');
+        final start = _startDate;
+        final end = _endDate;
+        if (start == null || end == null) {
+          throw const ExportFailure(
+            'Choose both a start date and an end date.',
+          );
+        }
+        if (end.isBefore(start)) {
+          throw const ExportFailure(
+            'The end date must be on or after the start date.',
+          );
         }
         return (
-          reportingDate(
-            selected.start.year,
-            selected.start.month,
-            selected.start.day,
-          ),
-          reportingDate(
-            selected.end.year,
-            selected.end.month,
-            selected.end.day + 1,
-          ),
+          reportingDate(start.year, start.month, start.day),
+          reportingDate(end.year, end.month, end.day + 1),
         );
     }
   }
@@ -101,6 +140,7 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
   Future<bool> _save(Uint8List bytes, String format) async {
     widget.source.checkAccount();
     if (!mounted) return false;
+    _showStage('Choose where to save the file…');
     final selected = await _files.invokeMethod<bool>('chooseDestination', {
       'format': format,
     });
@@ -108,10 +148,16 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     try {
       widget.source.checkAccount();
       if (!mounted) return false;
-      return await _files.invokeMethod<bool>('writeSelected', {
-            'bytes': bytes,
-          }) ??
-          false;
+      _showStage('Saving and verifying the file…', inProgress: true);
+      final written = await _files.invokeMethod<bool>('writeSelected', {
+        'bytes': bytes,
+      });
+      if (written != true) {
+        throw const ExportFailure(
+          'The file could not be verified. Try a different location.',
+        );
+      }
+      return true;
     } finally {
       await _files.invokeMethod<void>('discardDestination');
     }
@@ -128,41 +174,62 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
       })) ??
       (throw const ExportFailure('The encrypted file could not be verified.'));
 
-  Future<void> _run(Future<String?> Function() task) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _status = null;
-    });
-    try {
-      final status = await task();
-      if (mounted) setState(() => _status = status);
-    } on ExportFailure catch (failure) {
-      if (mounted) setState(() => _status = failure.message);
-    } on PlatformException catch (error) {
-      if (mounted) {
-        setState(
-          () => _status =
-              error.message ?? 'Android could not complete the file operation.',
-        );
-      }
-    } on Exception {
-      if (mounted) {
-        setState(
-          () => _status = 'TrackX couldn’t verify the export. Check your connection and try again.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+  void _showStage(String label, {bool inProgress = false}) {
+    if (mounted) {
+      setState(() {
+        _stage = label;
+        _showProgress = inProgress;
+      });
     }
   }
 
-  Future<String?> _report() async {
+  Future<void> _run(
+    _ExportAction action,
+    Future<String> Function() task,
+  ) async {
+    if (_busy) return;
+    setState(() {
+      _action = action;
+      _stage = action.initialStage;
+      _status = null;
+    });
+    String? message;
+    var error = false;
+    try {
+      message = await task();
+    } on ExportFailure catch (failure) {
+      message = failure.message;
+      error = true;
+    } on PlatformException catch (failure) {
+      message =
+          failure.message ??
+          'Android could not complete the file operation. Try again.';
+      error = true;
+    } on MissingPluginException {
+      message = 'The Android file service is unavailable. Reopen TrackX and try again.';
+      error = true;
+    } on Exception {
+      message = 'TrackX couldn’t complete the operation. Check your connection and try again.';
+      error = true;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _stage = null;
+          _showProgress = false;
+          _status = message == null ? null : (message: message, error: error);
+        });
+      }
+    }
+  }
+
+  Future<String> _report() async {
     final (from, to) = _range();
+    _showStage('Review the report privacy warning…');
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Save an unencrypted report?'),
+        scrollable: true,
         content: const Text(
           'This file includes financial amounts and notes. Choose a destination you trust.',
         ),
@@ -178,24 +245,34 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
         ],
       ),
     );
-    if (accepted != true || !mounted) return null;
+    if (accepted != true || !mounted) return 'Report export cancelled.';
+    _showStage('Generating the report…', inProgress: true);
     final bytes = await widget.source.report(
-      csv: _format == 'csv',
+      csv: _format == _ReportFormat.csv,
       appVersion: widget.appVersion,
       start: from,
       end: to,
       kind: _kind,
     );
-    return await _save(bytes, _format) ? 'Report saved and verified.' : null;
+    return await _save(bytes, _format.name)
+        ? 'Report saved and verified.'
+        : 'Report export cancelled.';
   }
 
-  Future<String?> _backup() async {
+  Future<String> _backup() async {
+    _showStage('Set a passphrase for the backup…');
     final passphrase = await showDialog<String>(
       context: context,
       builder: (_) => const _PassphraseDialog(create: true),
     );
-    if (passphrase == null || !mounted) return null;
+    if (passphrase == null || !mounted) return 'Backup creation cancelled.';
+    _showStage(
+      'Collecting wallet balances, transactions, and receipts…',
+      inProgress: true,
+    );
     final plain = await widget.source.backup(widget.appVersion);
+    if (!mounted) return 'Backup creation cancelled.';
+    _showStage('Encrypting and verifying the backup…', inProgress: true);
     final encrypted = await _crypt('seal', plain, passphrase);
     final verified = await _crypt('unseal', encrypted, passphrase);
     if (!listEquals(plain, verified)) {
@@ -203,27 +280,40 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     }
     return await _save(encrypted, 'txbk')
         ? 'Encrypted backup saved and verified.'
-        : null;
+        : 'Backup creation cancelled.';
   }
 
-  Future<String?> _inspect() async {
+  Future<String> _inspect() async {
     widget.source.checkAccount();
+    _showStage('Choose an encrypted backup file…');
     final bytes = await _files.invokeMethod<Uint8List>('chooseBackup');
-    if (bytes == null || !mounted) return null;
+    if (bytes == null || !mounted) return 'Backup inspection cancelled.';
     widget.source.checkAccount();
+    _showStage('Enter the backup passphrase…');
     final passphrase = await showDialog<String>(
       context: context,
       builder: (_) => const _PassphraseDialog(create: false),
     );
-    if (passphrase == null || !mounted) return null;
-    final plain = await _crypt('unseal', bytes, passphrase);
+    if (passphrase == null || !mounted) return 'Backup inspection cancelled.';
+    _showStage('Verifying the encrypted backup…', inProgress: true);
+    final Uint8List plain;
+    try {
+      plain = await _crypt('unseal', bytes, passphrase);
+    } on PlatformException catch (failure) {
+      if (failure.code != 'financial-file') rethrow;
+      throw const ExportFailure(
+        'TrackX couldn’t open this backup. Check the passphrase and select a valid TrackX backup file to try again.',
+      );
+    }
     widget.source.checkAccount();
     final info = inspectBackup(plain, widget.source.identity);
-    if (!mounted) return null;
+    if (!mounted) return 'Backup inspection cancelled.';
+    _showStage('Backup verified.');
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Verified backup'),
+        scrollable: true,
         content: Text(
           '${reportingDateLabel(info.exportedAt)} · IST\n'
           '${info.transactions} transactions · ${info.receipts} receipts\n'
@@ -239,115 +329,469 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
         ],
       ),
     );
-    return null;
+    return 'Backup verified.';
+  }
+
+  Future<void> _selectPeriod() async {
+    final selected = await _choose(
+      title: 'Reporting period',
+      options: {for (final period in _Period.values) period: period.label},
+      current: _period,
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      _period = selected;
+      _clearReportStatus();
+    });
+  }
+
+  Future<void> _selectKind() async {
+    // Wrap the nullable filter so dismissing the sheet leaves it unchanged.
+    final selected = await _choose(
+      title: 'Transaction type',
+      options: {
+        (kind: null as EntryKind?): 'All types',
+        for (final kind in EntryKind.values) (kind: kind): kind.label,
+      },
+      current: (kind: _kind),
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      _kind = selected.kind;
+      _clearReportStatus();
+    });
+  }
+
+  Future<T?> _choose<T extends Object>({
+    required String title,
+    required Map<T, String> options,
+    required T current,
+  }) => showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: 480),
+    backgroundColor: Colors.transparent,
+    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : null,
+    builder: (context) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: TrackXSpace.m),
+        child: Material(
+          elevation: 3,
+          clipBehavior: Clip.antiAlias,
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(TrackXSpace.cardRadius),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(TrackXSpace.s),
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(
+                  TrackXSpace.s,
+                  TrackXSpace.m,
+                  TrackXSpace.s,
+                  TrackXSpace.s,
+                ),
+                child: FinanceHeading(title),
+              ),
+              for (final option in options.entries)
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(
+                      TrackXSpace.fieldRadius,
+                    ),
+                  ),
+                  title: Text(option.value),
+                  selected: option.key == current,
+                  selectedColor: Theme.of(context)
+                      .colorScheme
+                      .onPrimaryContainer,
+                  selectedTileColor: Theme.of(context)
+                      .colorScheme
+                      .primaryContainer,
+                  trailing: option.key == current
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () => Navigator.pop(context, option.key),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _feedback({required bool report}) {
+    if (_action == null || (_action == _ExportAction.report) != report) {
+      return const SizedBox.shrink();
+    }
+    final stage = _stage;
+    final status = _status;
+    if (stage == null && status == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: TrackXSpace.m),
+      child: stage != null
+          ? Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(stage),
+                  if (_showProgress) ...[
+                    const SizedBox(height: TrackXSpace.s),
+                    const LinearProgressIndicator(),
+                  ],
+                ],
+              ),
+            )
+          : _ExportNotice(
+              icon: status!.error ? Icons.error_outline : Icons.info_outline,
+              message: status.message,
+              error: status.error,
+            ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Export and backup')),
-      body: ListView(
-        padding: const EdgeInsets.all(TrackXSpace.gutter),
-        children: [
-          Text(
-            'Transaction report',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const Text(
-            'CSV and JSON reports contain unencrypted transaction data.',
-          ),
-          const SizedBox(height: TrackXSpace.l),
-          DropdownButtonFormField<_Period>(
-            initialValue: _period,
-            decoration: const InputDecoration(labelText: 'Period'),
-            items: [
-              for (final period in _Period.values)
-                DropdownMenuItem(value: period, child: Text(period.label)),
-            ],
-            onChanged: _busy ? null : (v) => setState(() => _period = v!),
-          ),
-          if (_period == _Period.custom)
-            TextButton(
-              onPressed: _busy ? null : _dates,
-              child: Text(switch (_custom) {
-                final range? =>
-                  '${range.start.day}/${range.start.month}/${range.start.year} – ${range.end.day}/${range.end.month}/${range.end.year} · IST',
-                null => 'Choose date range',
-              }),
-            ),
-          const SizedBox(height: TrackXSpace.m),
-          DropdownButtonFormField<EntryKind?>(
-            initialValue: _kind,
-            decoration: const InputDecoration(labelText: 'Transaction type'),
-            items: [
-              const DropdownMenuItem<EntryKind?>(child: Text('All types')),
-              for (final kind in EntryKind.values)
-                DropdownMenuItem(value: kind, child: Text(kind.label)),
-            ],
-            onChanged: _busy ? null : (v) => setState(() => _kind = v),
-          ),
-          const SizedBox(height: TrackXSpace.m),
-          DropdownButtonFormField<String>(
-            initialValue: _format,
-            decoration: const InputDecoration(labelText: 'File format'),
-            items: const [
-              DropdownMenuItem(value: 'csv', child: Text('CSV')),
-              DropdownMenuItem(value: 'json', child: Text('JSON')),
-            ],
-            onChanged: _busy ? null : (v) => setState(() => _format = v!),
-          ),
-          const SizedBox(height: TrackXSpace.m),
-          FilledButton.tonal(
-            onPressed: _busy ? null : () => _run(_report),
-            child: const Text('Save transaction report'),
-          ),
-          const SizedBox(height: TrackXSpace.xl),
-          Text(
-            'Encrypted financial backup',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const Text(
-            'Includes both wallets, transaction history, and receipts. Keep the passphrase to inspect the backup later.',
-          ),
-          FutureBuilder<bool>(
-            future: _encryption,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const SizedBox.shrink();
-              }
-              if (snapshot.data != true) {
-                return const Text(
-                  'Encrypted backups require Android 8 or newer.',
-                );
-              }
-              return Wrap(
-                spacing: TrackXSpace.s,
-                children: [
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run(_backup),
-                    child: const Text('Save encrypted backup'),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 580),
+            child: ListView(
+              padding: const EdgeInsets.all(TrackXSpace.gutter),
+              children: [
+                TrackXHeader(
+                  title: 'Export & backup',
+                  subtitle: 'Manage and protect your financial records.',
+                  leading: IconButton(
+                    icon: const BackButtonIcon(),
+                    tooltip: MaterialLocalizations.of(context)
+                        .backButtonTooltip,
+                    onPressed: _busy ? null : () => Navigator.maybePop(context),
                   ),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run(_inspect),
-                    child: const Text('Inspect backup'),
+                ),
+                const SizedBox(height: TrackXSpace.l),
+                FinancePanel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const _ExportSectionHeading(
+                        icon: Icons.description_outlined,
+                        title: 'Transaction reports',
+                        description: 'Choose which transactions to include and a file format.',
+                      ),
+                      const SizedBox(height: TrackXSpace.l),
+                      _ExportSelection(
+                        label: 'Reporting period',
+                        value: _period.label,
+                        onTap: _busy ? null : _selectPeriod,
+                      ),
+                      if (_period == _Period.custom) ...[
+                        const SizedBox(height: TrackXSpace.s),
+                        _dateControl(
+                          context,
+                          'Start date',
+                          _startDate,
+                          start: true,
+                        ),
+                        const SizedBox(height: TrackXSpace.s),
+                        _dateControl(
+                          context,
+                          'End date',
+                          _endDate,
+                          start: false,
+                        ),
+                      ],
+                      const SizedBox(height: TrackXSpace.m),
+                      _ExportSelection(
+                        label: 'Transaction type',
+                        value: _kind?.label ?? 'All types',
+                        onTap: _busy ? null : _selectKind,
+                      ),
+                      const SizedBox(height: TrackXSpace.l),
+                      Text(
+                        'File format',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: TrackXSpace.s),
+                      _formatOptions(),
+                      const SizedBox(height: TrackXSpace.l),
+                      const _ExportNotice(
+                        icon: Icons.info_outline,
+                        message: 'CSV and JSON contain unencrypted financial amounts and notes.',
+                      ),
+                      const SizedBox(height: TrackXSpace.m),
+                      _feedback(report: true),
+                      FilledButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => _run(_ExportAction.report, _report),
+                        icon: const Icon(Icons.file_download_outlined),
+                        label: const Text('Export transaction report'),
+                      ),
+                    ],
                   ),
-                ],
-              );
-            },
-          ),
-          if (_busy || _status != null)
-            Padding(
-              padding: const EdgeInsets.only(top: TrackXSpace.m),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(_busy ? 'Working on financial file...' : _status!),
-              ),
+                ),
+                const SizedBox(height: TrackXSpace.l),
+                FinancePanel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const _ExportSectionHeading(
+                        icon: Icons.shield_outlined,
+                        title: 'Encrypted backup',
+                        description: 'Save both wallets, transaction history, and receipts. Keep the passphrase to inspect the file later.',
+                      ),
+                      const SizedBox(height: TrackXSpace.l),
+                      _feedback(report: false),
+                      FutureBuilder<bool>(
+                        future: _encryption,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState !=
+                              ConnectionState.done) {
+                            return const LinearProgressIndicator(
+                              semanticsLabel:
+                                  'Checking encrypted backup support',
+                            );
+                          }
+                          if (snapshot.data != true) {
+                            return const _ExportNotice(
+                              icon: Icons.info_outline,
+                              message: 'Encrypted backups require Android 8 or newer.',
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _run(_ExportAction.backup, _backup),
+                                icon: const Icon(Icons.lock_outline),
+                                label: const Text('Create encrypted backup'),
+                              ),
+                              const SizedBox(height: TrackXSpace.s),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () =>
+                                          _run(_ExportAction.inspect, _inspect),
+                                icon: const Icon(Icons.fact_check_outlined),
+                                label: const Text('Inspect backup'),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     ),
   );
+
+  Widget _dateControl(
+    BuildContext context,
+    String label,
+    DateTime? date, {
+    required bool start,
+  }) => _ExportSelection(
+    label: label,
+    value: date == null
+        ? 'Select date'
+        : MaterialLocalizations.of(context).formatMediumDate(date),
+    icon: Icons.calendar_today_outlined,
+    onTap: _busy ? null : () => _pickDate(start: start),
+  );
+
+  Widget _formatOptions() => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final sideBySide = width >= MediaQuery.textScalerOf(context).scale(260);
+      return Wrap(
+        spacing: TrackXSpace.s,
+        runSpacing: TrackXSpace.s,
+        children: [
+          for (final format in _ReportFormat.values)
+            SizedBox(
+              width: sideBySide ? (width - TrackXSpace.s) / 2 : width,
+              child: _ExportSelection(
+                label: format.label,
+                value: format.description,
+                selected: _format == format,
+                icon: _format == format ? Icons.check_circle_outline : null,
+                onTap: _busy
+                    ? null
+                    : () => setState(() {
+                        _format = format;
+                        _clearReportStatus();
+                      }),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class _ExportSectionHeading extends StatelessWidget {
+  const _ExportSectionHeading({
+    required this.icon,
+    required this.title,
+    required this.description,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FinanceIcon(icon),
+        const SizedBox(width: TrackXSpace.m),
+        Expanded(child: FinanceHeading(title, description: description)),
+      ],
+    );
+  }
+}
+
+class _ExportSelection extends StatelessWidget {
+  const _ExportSelection({
+    required this.label,
+    required this.value,
+    required this.onTap,
+    this.icon = Icons.expand_more_rounded,
+    this.selected,
+  });
+
+  final String label;
+  final String value;
+  final IconData? icon;
+  final bool? selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final active = selected == true;
+    final border = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+      side: BorderSide(color: active ? colors.primary : colors.outlineVariant),
+    );
+    final foreground = active ? colors.onPrimaryContainer : colors.onSurface;
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      child: Material(
+        color: active ? colors.primaryContainer : colors.surfaceContainerLow,
+        shape: border,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: TrackXSpace.tap),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: TrackXSpace.m,
+                vertical: TrackXSpace.s,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: foreground,
+                          ),
+                        ),
+                        const SizedBox(height: TrackXSpace.xs),
+                        Text(
+                          value,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: selected != null && !active
+                                ? colors.onSurfaceVariant
+                                : foreground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (icon case final glyph?) ...[
+                    const SizedBox(width: TrackXSpace.s),
+                    Icon(glyph, size: 20, color: foreground),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportNotice extends StatelessWidget {
+  const _ExportNotice({
+    required this.icon,
+    required this.message,
+    this.error = false,
+  });
+
+  final IconData icon;
+  final String message;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = error
+        ? colors.onErrorContainer
+        : colors.onSurfaceVariant;
+    return Semantics(
+      liveRegion: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: error ? colors.errorContainer : colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(TrackXSpace.m),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(width: TrackXSpace.s),
+              Expanded(
+                child: Text(
+                  message,
+                  style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PassphraseDialog extends StatefulWidget {
@@ -373,15 +817,25 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
   Widget _field(
     TextEditingController controller,
     String label,
-    String? Function(String?) validate,
-  ) => TextFormField(
+    String? Function(String?) validate, {
+    required bool next,
+  }) => TextFormField(
     controller: controller,
     obscureText: true,
     autocorrect: false,
     enableSuggestions: false,
+    enableIMEPersonalizedLearning: false,
+    textInputAction: next ? TextInputAction.next : TextInputAction.done,
+    onFieldSubmitted: next ? null : (_) => _submit(),
     decoration: InputDecoration(labelText: label),
     validator: validate,
   );
+
+  void _submit() {
+    if (_form.currentState!.validate()) {
+      Navigator.pop(context, _primary.text);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -394,19 +848,29 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          Text(
+            widget.create
+                ? 'Use 12 to 128 characters and store the passphrase separately from the backup.'
+                : 'Enter the passphrase you used to create this backup.',
+          ),
+          const SizedBox(height: TrackXSpace.m),
           _field(
             _primary,
             'Passphrase',
             (value) => (value?.length ?? 0) < 12 || (value?.length ?? 0) > 128
                 ? 'Enter 12 to 128 characters.'
                 : null,
+            next: widget.create,
           ),
-          if (widget.create)
+          if (widget.create) ...[
+            const SizedBox(height: TrackXSpace.m),
             _field(
               _confirm,
               'Confirm passphrase',
               (value) => value == _primary.text ? null : 'Passphrases differ.',
+              next: false,
             ),
+          ],
         ],
       ),
     ),
@@ -415,14 +879,7 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(
-        onPressed: () {
-          if (_form.currentState!.validate()) {
-            Navigator.pop(context, _primary.text);
-          }
-        },
-        child: const Text('Continue'),
-      ),
+      FilledButton(onPressed: _submit, child: const Text('Continue')),
     ],
   );
 }

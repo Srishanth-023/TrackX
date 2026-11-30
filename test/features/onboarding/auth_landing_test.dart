@@ -8,18 +8,25 @@ import 'package:trackx/features/onboarding/auth_landing.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
 
 void main() {
-  Widget wrap(
-    Widget child, {
-    Size size = const Size(393, 851),
-    double textScale = 1,
-  }) => MediaQuery(
-    data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
-    child: MaterialApp(theme: trackxTheme(Brightness.light), home: child),
+  Widget wrap(Widget child, {double textScale = 1}) => MaterialApp(
+    theme: trackxTheme(Brightness.light),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        disableAnimations: true,
+      ),
+      child: child!,
+    ),
+    home: child,
   );
 
   testWidgets('sign in renders Soft Minimal layout without outer form card', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 851);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(
       wrap(
         AuthLanding(
@@ -46,6 +53,9 @@ void main() {
     expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
     final signInButton = find.widgetWithText(FilledButton, 'Sign in');
     expect(tester.getSize(signInButton).height, greaterThanOrEqualTo(52));
+    expect(tester.getTopLeft(find.byType(TrackXLogo)).dy, greaterThan(120));
+    expect(tester.getCenter(signInButton).dy, lessThan(620));
+    expect(find.text('Open-source licenses'), findsOneWidget);
   });
 
   testWidgets(
@@ -166,10 +176,11 @@ void main() {
   testWidgets(
     'registration and reset fit 320dp at 2.0x text scale without overflow',
     (tester) async {
-      final errors = <FlutterErrorDetails>[];
-      final previousOnError = FlutterError.onError;
-      FlutterError.onError = errors.add;
-      addTearDown(() => FlutterError.onError = previousOnError);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetViewInsets);
 
       await tester.pumpWidget(
         wrap(
@@ -179,12 +190,11 @@ void main() {
             resetPassword: (_) async {},
             connectionHelp: 'Local Firebase test build.',
           ),
-          size: const Size(320, 640),
           textScale: 2.0,
         ),
       );
       await tester.pumpAndSettle();
-      expect(errors, isEmpty);
+      expect(tester.takeException(), isNull);
 
       await tester.ensureVisible(
         find.widgetWithText(TextButton, 'Create account'),
@@ -192,7 +202,31 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Create account'));
       await tester.pumpAndSettle();
       expect(find.text('Create your account.'), findsOneWidget);
-      expect(errors, isEmpty);
+      final email = find.widgetWithText(TextFormField, 'Email');
+      await tester.ensureVisible(email);
+      await tester.enterText(email, 'sam@example.com');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+
+      final action = find.widgetWithText(FilledButton, 'Create account');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      expect(action.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(action).dy, lessThanOrEqualTo(340));
+      expect(find.text('sam@example.com'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      final back = find.text('Back to sign in');
+      await tester.ensureVisible(back);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Forgot password?'));
+      await tester.tap(find.text('Forgot password?'));
+      await tester.pumpAndSettle();
+      expect(find.text('sam@example.com'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

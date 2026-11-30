@@ -2,10 +2,10 @@
 
 ## Export on Android
 
-1. Sign in and open **Settings → Data and storage → Export and backup**. Resolve any unconfirmed transaction first. For a cloud account, connect to the network.
-2. To save a report, choose **Complete history**, **Current month**, **Current year**, or **Custom date range**. Optionally select a transaction type and choose CSV or JSON.
-3. Tap **Save transaction report**. Review the unencrypted-file prompt, then use Android’s file picker to choose where to save it. Android Files can share the saved document. Reports include financial amounts and notes, so choose the destination and recipients carefully.
-4. To make a complete backup, tap **Save encrypted backup** on Android 8 or newer. Enter and confirm a passphrase of 12–128 characters, choose a destination, and wait for **Encrypted backup saved and verified**. Store the file and passphrase separately. Keep dated copies in a location independent of your phone.
+1. Sign in and open **Settings → Data and storage → Export & backup**. Resolve any unconfirmed transaction first. For a cloud account, connect to the network.
+2. To save a report, choose **Complete history**, **Current month**, **Current year**, or **Custom date range**. For a custom period, choose both a start and an end date. Optionally select a transaction type and choose CSV or JSON.
+3. Tap **Export transaction report**. Review the unencrypted-file prompt, then use Android’s file picker to choose where to save it. Android Files can share the saved document. Reports include financial amounts and notes, so choose the destination and recipients carefully.
+4. To make a complete backup, tap **Create encrypted backup** on Android 8 or newer. Enter and confirm a passphrase of 12–128 characters, choose a destination, and wait for **Encrypted backup saved and verified**. Store the file and passphrase separately. Keep dated copies in a location independent of your phone.
 5. Tap **Inspect backup**, choose the saved file, and enter the passphrase. Check the verified transaction and receipt counts, the export date, and the wallet totals. This preview is read-only.
 
 Cloud reports and backups use confirmed server reads. Reporting dates follow Asia/Kolkata. CSV escapes fields and neutralizes spreadsheet formulas. JSON reports are versioned and include the selected transactions. Both report formats omit reusable credentials. Encrypted backup carries the complete supported financial dataset: profile names, owner and environment identifiers, wallet state, current ledger entries and revisions, receipts, and occurrence and receipt timestamps. It omits sign-in credentials and profile email.

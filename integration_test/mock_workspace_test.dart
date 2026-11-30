@@ -202,19 +202,24 @@ void main() {
       expect(find.text('₹50.00'), findsWidgets);
 
       await select('Settings');
-      await setting('Export and backup');
-      expect(find.text('Transaction report'), findsOneWidget);
-      await submit('Save transaction report');
+      await setting('Export & backup');
+      expect(find.text('Transaction reports'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Export transaction report'),
+        160,
+      );
+      await submit('Export transaction report');
       expect(find.text('Save an unencrypted report?'), findsOneWidget);
       await textButton('Cancel');
       final encrypt = find.widgetWithText(
-        OutlinedButton,
-        'Save encrypted backup',
+        FilledButton,
+        'Create encrypted backup',
       );
+      await tester.scrollUntilVisible(encrypt, 160);
       await press(encrypt);
       expect(find.text('Set backup passphrase'), findsOneWidget);
       await textButton('Cancel');
-      await tester.pageBack();
+      expect(await tester.binding.handlePopRoute(), isTrue);
       await tester.pumpAndSettle();
 
       final dark = find.widgetWithText(ChoiceChip, 'Dark');

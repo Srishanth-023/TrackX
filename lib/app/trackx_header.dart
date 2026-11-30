@@ -9,6 +9,7 @@ class TrackXHeader extends StatelessWidget {
     required this.subtitle,
     this.eyebrow,
     this.icon,
+    this.leading,
     this.actions = const [],
     this.child,
     this.active = true,
@@ -18,6 +19,7 @@ class TrackXHeader extends StatelessWidget {
   final String subtitle;
   final Widget? eyebrow;
   final IconData? icon;
+  final Widget? leading;
   final List<Widget> actions;
   final Widget? child;
   final bool active;
@@ -112,8 +114,8 @@ class TrackXHeader extends StatelessWidget {
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (icon case final glyph?) ...[
-                                _HeaderGlyph(icon: glyph),
+                              if (leading != null || icon != null) ...[
+                                leading ?? _HeaderGlyph(icon: icon!),
                                 const SizedBox(width: TrackXSpace.s),
                               ],
                               Expanded(

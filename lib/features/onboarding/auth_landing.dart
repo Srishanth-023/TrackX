@@ -33,6 +33,7 @@ class AuthLanding extends StatefulWidget {
 
 class _AuthLandingState extends State<AuthLanding> {
   final _form = GlobalKey<FormState>();
+  final _scroll = ScrollController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _username = TextEditingController();
@@ -56,6 +57,7 @@ class _AuthLandingState extends State<AuthLanding> {
   @override
   void dispose() {
     _cooldownTimer?.cancel();
+    _scroll.dispose();
     _email.dispose();
     _password.dispose();
     _username.dispose();
@@ -68,6 +70,8 @@ class _AuthLandingState extends State<AuthLanding> {
   }
 
   void _show(_AuthMode mode) {
+    FocusScope.of(context).unfocus();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     _password.clear();
     _cooldownTimer?.cancel();
     setState(() {
@@ -200,6 +204,18 @@ class _AuthLandingState extends State<AuthLanding> {
       ),
     };
 
+    final statusBanner = _status == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: TrackXSpace.m),
+            child: AuthStatusBanner(
+              kind: _statusIsSuccess
+                  ? AuthBannerKind.success
+                  : AuthBannerKind.error,
+              message: _status!,
+            ),
+          );
+
     return PopScope(
       canPop: _mode == _AuthMode.signIn,
       onPopInvokedWithResult: (didPop, _) {
@@ -208,6 +224,7 @@ class _AuthLandingState extends State<AuthLanding> {
       child: OnboardingScaffold(
         title: title,
         description: description,
+        scrollController: _scroll,
         child: AutofillGroup(
           onDisposeAction: _mock
               ? AutofillContextAction.cancel
@@ -233,7 +250,7 @@ class _AuthLandingState extends State<AuthLanding> {
                     nextFocus: _emailFocus,
                     enabled: !_busy,
                   ),
-                  const SizedBox(height: TrackXSpace.l),
+                  const SizedBox(height: TrackXSpace.m),
                 ],
                 AuthField(
                   controller: _email,
@@ -263,7 +280,7 @@ class _AuthLandingState extends State<AuthLanding> {
                           : null),
                 ),
                 if (showsPassword) ...[
-                  const SizedBox(height: TrackXSpace.l),
+                  const SizedBox(height: TrackXSpace.m),
                   AuthPasswordField(
                     controller: _password,
                     focusNode: _passwordFocus,
@@ -294,24 +311,15 @@ class _AuthLandingState extends State<AuthLanding> {
                       child: const Text('Forgot password?'),
                     ),
                   ),
-                AnimatedSize(
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  child: _status == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.only(top: TrackXSpace.m),
-                          child: AuthStatusBanner(
-                            kind: _statusIsSuccess
-                                ? AuthBannerKind.success
-                                : AuthBannerKind.error,
-                            message: _status!,
-                          ),
-                        ),
-                ),
-                const SizedBox(height: TrackXSpace.xl),
+                if (reduceMotion)
+                  statusBanner
+                else
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: statusBanner,
+                  ),
+                const SizedBox(height: TrackXSpace.l),
                 AuthPrimaryButton(
                   label: buttonLabel,
                   loadingLabel: loadingLabel,
@@ -320,7 +328,7 @@ class _AuthLandingState extends State<AuthLanding> {
                       ? null
                       : _submit,
                 ),
-                const SizedBox(height: TrackXSpace.l),
+                const SizedBox(height: TrackXSpace.s),
                 if (_mode == _AuthMode.signIn)
                   Center(
                     child: Wrap(
@@ -349,6 +357,26 @@ class _AuthLandingState extends State<AuthLanding> {
                       child: const Text('Back to sign in'),
                     ),
                   ),
+                if (_mode == _AuthMode.signIn)
+                  Center(
+                    child: TextButton(
+                      key: const ValueKey('auth-licenses'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => showLicensePage(
+                              context: context,
+                              applicationName: 'TrackX',
+                              applicationIcon: const TrackXLogo(size: 48),
+                            ),
+                      child: Text(
+                        'Open-source licenses',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -364,60 +392,86 @@ class OnboardingScaffold extends StatelessWidget {
     required this.title,
     required this.child,
     this.description,
+    this.scrollController,
   });
 
   final String title;
   final Widget child;
   final String? description;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(
-            TrackXSpace.xl,
-            TrackXSpace.xxl,
-            TrackXSpace.xl,
-            TrackXSpace.xl,
-          ),
-          child: Center(
+        child: LayoutBuilder(
+          builder: (context, viewport) => SingleChildScrollView(
+            controller: scrollController,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: TrackXWordmark(),
+              constraints: BoxConstraints(minHeight: viewport.maxHeight),
+              child: Align(
+                alignment: keyboardVisible
+                    ? Alignment.topCenter
+                    : const Alignment(0, -0.12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TrackXSpace.xl,
+                    vertical: TrackXSpace.l,
                   ),
-                  const SizedBox(height: TrackXSpace.xxl),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontSize: 29,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.6,
-                      ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TrackXWordmark(),
+                        ),
+                        const SizedBox(height: TrackXSpace.xl),
+                        AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 150),
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: AlignmentDirectional.topStart,
+                            children: [
+                              for (final old in previous)
+                                ExcludeSemantics(child: old),
+                              ?current,
+                            ],
+                          ),
+                          child: Column(
+                            key: ValueKey(title),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  title,
+                                  style: theme.textTheme.headlineMedium,
+                                ),
+                              ),
+                              if (description != null) ...[
+                                const SizedBox(height: TrackXSpace.s),
+                                Text(
+                                  description!,
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: TrackXSpace.xl),
+                        child,
+                      ],
                     ),
                   ),
-                  if (description != null) ...[
-                    const SizedBox(height: TrackXSpace.s),
-                    Text(
-                      description!,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontSize: 15,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: TrackXSpace.xl),
-                  child,
-                ],
+                ),
               ),
             ),
           ),
@@ -458,7 +512,7 @@ class ProfileFields extends StatelessWidget {
         textInputAction: TextInputAction.next,
         validator: ProfileDraft.validateName,
       ),
-      const SizedBox(height: TrackXSpace.l),
+      const SizedBox(height: TrackXSpace.m),
       AuthField(
         controller: nickname,
         focusNode: nicknameFocus,
