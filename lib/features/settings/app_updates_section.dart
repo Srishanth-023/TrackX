@@ -63,17 +63,20 @@ class AppUpdatesSection extends StatelessWidget {
                       '${localizations.formatMediumDate(release.published.toLocal())}'
                       ' · ${(release.bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
                     ),
-                    const SizedBox(height: TrackXSpace.s),
-                    if (release.notes.isNotEmpty)
+                    const SizedBox(height: TrackXSpace.m),
+                    if (release.notes.isNotEmpty) ...[
                       OutlinedButton(
                         onPressed: () => _showNotes(context, release),
                         child: const Text('What’s new'),
                       ),
+                      const SizedBox(height: TrackXSpace.m),
+                    ],
                     FilledButton.icon(
                       onPressed: () => _showDownload(context, release),
                       icon: const Icon(Icons.download_outlined),
                       label: const Text('Download update'),
                     ),
+                    const SizedBox(height: TrackXSpace.xs),
                   ],
                   TextButton(
                     onPressed: updates.checking

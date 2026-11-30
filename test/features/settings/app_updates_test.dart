@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/app_shell.dart';
+import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 import 'package:trackx/features/settings/app_updates.dart';
@@ -295,6 +296,23 @@ void main() {
       await updates.check();
       await tester.pumpAndSettle();
       expect(find.text('Update available'), findsOneWidget);
+      final notesRect = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'What’s new'),
+      );
+      final downloadRect = tester.getRect(
+        find.widgetWithText(FilledButton, 'Download update'),
+      );
+      final checkRect = tester.getRect(
+        find.widgetWithText(TextButton, 'Check for updates'),
+      );
+      expect(
+        downloadRect.top - notesRect.bottom,
+        greaterThanOrEqualTo(TrackXSpace.s),
+      );
+      expect(
+        checkRect.top - downloadRect.bottom,
+        greaterThanOrEqualTo(TrackXSpace.xs),
+      );
       await tester.tap(find.text('What’s new'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Fixes and improvements.'), findsOneWidget);

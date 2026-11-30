@@ -396,6 +396,7 @@ class FinanceSheet extends StatelessWidget {
             OverflowBar(
               alignment: MainAxisAlignment.end,
               spacing: TrackXSpace.s,
+              overflowSpacing: TrackXSpace.s,
               children: actions,
             ),
           ],
