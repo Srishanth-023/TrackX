@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
@@ -474,138 +477,206 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
       ),
       body: SafeArea(
         top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 580),
-            child: ListView(
-              scrollDirection: Axis.vertical,
-              padding: const EdgeInsets.fromLTRB(
-                TrackXSpace.m,
-                TrackXSpace.xs,
-                TrackXSpace.m,
-                TrackXSpace.m,
-              ),
-              children: [
-                FinancePanel(
-                  padding: const EdgeInsets.all(TrackXSpace.m),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const _ExportSectionHeading(
-                        icon: Icons.description_outlined,
-                        title: 'Transaction reports',
-                      ),
-                      const SizedBox(height: TrackXSpace.s),
-                      _ExportFieldPair(
-                        first: _ExportSelection(
-                          label: 'Reporting period',
-                          value: _period.label,
-                          onTap: _busy ? null : _selectPeriod,
-                        ),
-                        second: _ExportSelection(
-                          label: 'Transaction type',
-                          value: _kind?.label ?? 'All types',
-                          onTap: _busy ? null : _selectKind,
-                        ),
-                      ),
-                      if (_period == _Period.custom) ...[
-                        const SizedBox(height: TrackXSpace.s),
-                        _ExportFieldPair(
-                          first: _dateControl(
-                            context,
-                            'Start date',
-                            _startDate,
-                            start: true,
-                          ),
-                          second: _dateControl(
-                            context,
-                            'End date',
-                            _endDate,
-                            start: false,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: TrackXSpace.s),
-                      Text(
-                        'File format',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: TrackXSpace.xs),
-                      _formatOptions(context),
-                      const SizedBox(height: TrackXSpace.s),
-                      const _ExportNotice(
-                        icon: Icons.info_outline,
-                        message: 'Report files are unencrypted.',
-                      ),
-                      const SizedBox(height: TrackXSpace.s),
-                      _feedback(report: true),
-                      FilledButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _run(_ExportAction.report, _report),
-                        icon: const Icon(Icons.file_download_outlined),
-                        label: const Text('Export transaction report'),
-                      ),
-                    ],
+        child: LayoutBuilder(
+          builder: (context, viewport) {
+            final compact = viewport.maxHeight < 660 || viewport.maxWidth < 360;
+            const outerPadding = EdgeInsets.fromLTRB(
+              TrackXSpace.m,
+              TrackXSpace.xs,
+              TrackXSpace.m,
+              TrackXSpace.m,
+            );
+            final cardPadding = EdgeInsets.all(
+              compact ? TrackXSpace.m : TrackXSpace.l,
+            );
+            final innerGap = compact ? TrackXSpace.s : TrackXSpace.m;
+            final panelContentWidth =
+                (viewport.maxWidth - outerPadding.horizontal).clamp(
+                  0.0,
+                  580.0,
+                ) -
+                cardPadding.horizontal;
+            final sideBySide =
+                panelContentWidth >=
+                MediaQuery.textScalerOf(context).scale(256);
+            final minBodyHeight = (viewport.maxHeight - outerPadding.vertical)
+                .clamp(0.0, double.infinity);
+            return SingleChildScrollView(
+              padding: outerPadding,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 580,
+                    minHeight: minBodyHeight,
                   ),
-                ),
-                const SizedBox(height: TrackXSpace.s),
-                FinancePanel(
-                  padding: const EdgeInsets.all(TrackXSpace.m),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const _ExportSectionHeading(
-                        icon: Icons.shield_outlined,
-                        title: 'Encrypted backup',
+                  child: _ExportSections(
+                    gap: innerGap,
+                    reportShare: 0.74,
+                    report: FinancePanel(
+                      padding: cardPadding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const _ExportSectionHeading(
+                            icon: Icons.description_outlined,
+                            title: 'Transaction reports',
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: TrackXSpace.s),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _ExportFieldPair(
+                                  sideBySide: sideBySide,
+                                  first: _ExportSelection(
+                                    label: 'Reporting period',
+                                    value: _period.label,
+                                    onTap: _busy ? null : _selectPeriod,
+                                  ),
+                                  second: _ExportSelection(
+                                    label: 'Transaction type',
+                                    value: _kind?.label ?? 'All types',
+                                    onTap: _busy ? null : _selectKind,
+                                  ),
+                                ),
+                                if (_period == _Period.custom) ...[
+                                  const SizedBox(height: TrackXSpace.s),
+                                  _ExportFieldPair(
+                                    sideBySide: sideBySide,
+                                    first: _dateControl(
+                                      context,
+                                      'Start date',
+                                      _startDate,
+                                      start: true,
+                                    ),
+                                    second: _dateControl(
+                                      context,
+                                      'End date',
+                                      _endDate,
+                                      start: false,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: TrackXSpace.s),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  'File format',
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                const SizedBox(height: TrackXSpace.xs),
+                                _formatOptions(context),
+                              ],
+                            ),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.only(top: TrackXSpace.s),
+                            child: _ExportNotice(
+                              icon: Icons.info_outline,
+                              message: 'Report files are unencrypted.',
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: TrackXSpace.s),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _feedback(report: true),
+                                FilledButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () =>
+                                            _run(_ExportAction.report, _report),
+                                  icon: const Icon(
+                                    Icons.file_download_outlined,
+                                  ),
+                                  label: const Text(
+                                    'Export transaction report',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: TrackXSpace.s),
-                      _feedback(report: false),
-                      FutureBuilder<bool>(
+                    ),
+                    backup: FinancePanel(
+                      padding: cardPadding,
+                      child: FutureBuilder<bool>(
                         future: _encryption,
                         builder: (context, snapshot) {
-                          if (snapshot.connectionState !=
-                              ConnectionState.done) {
-                            return const LinearProgressIndicator(
+                          final ready =
+                              snapshot.connectionState == ConnectionState.done;
+                          final supported = ready && snapshot.data == true;
+                          final Widget primaryAction;
+                          if (!ready) {
+                            primaryAction = const LinearProgressIndicator(
                               semanticsLabel:
                                   'Checking encrypted backup support',
                             );
-                          }
-                          if (snapshot.data != true) {
-                            return const _ExportNotice(
+                          } else if (!supported) {
+                            primaryAction = const _ExportNotice(
                               icon: Icons.info_outline,
                               message: 'Encrypted backups require Android 8 or newer.',
+                            );
+                          } else {
+                            primaryAction = FilledButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _run(_ExportAction.backup, _backup),
+                              icon: const Icon(Icons.lock_outline),
+                              label: const Text('Create encrypted backup'),
                             );
                           }
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              FilledButton.icon(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _run(_ExportAction.backup, _backup),
-                                icon: const Icon(Icons.lock_outline),
-                                label: const Text('Create encrypted backup'),
+                              const _ExportSectionHeading(
+                                icon: Icons.shield_outlined,
+                                title: 'Encrypted backup',
                               ),
-                              const SizedBox(height: TrackXSpace.s),
-                              OutlinedButton.icon(
-                                onPressed: _busy
-                                    ? null
-                                    : () =>
-                                          _run(_ExportAction.inspect, _inspect),
-                                icon: const Icon(Icons.fact_check_outlined),
-                                label: const Text('Inspect backup'),
+                              Padding(
+                                padding: EdgeInsets.only(top: innerGap),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _feedback(report: false),
+                                    primaryAction,
+                                  ],
+                                ),
                               ),
+                              if (supported)
+                                Padding(
+                                  padding: EdgeInsets.only(top: innerGap),
+                                  child: OutlinedButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _run(
+                                            _ExportAction.inspect,
+                                            _inspect,
+                                          ),
+                                    icon: const Icon(Icons.fact_check_outlined),
+                                    label: const Text('Inspect backup'),
+                                  ),
+                                ),
                             ],
                           );
                         },
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     ),
@@ -666,37 +737,156 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
   }
 }
 
-class _ExportFieldPair extends StatelessWidget {
-  const _ExportFieldPair({required this.first, required this.second});
+class _ExportSections extends MultiChildRenderObjectWidget {
+  /// Places the report and backup cards vertically, distributing any remaining
+  /// viewport height between them without ever shrinking below content size.
+  _ExportSections({
+    required this.gap,
+    required this.reportShare,
+    required Widget report,
+    required Widget backup,
+  }) : super(children: [report, backup]);
 
+  final double gap;
+  final double reportShare;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderExportSections(gap, reportShare);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderExportSections renderObject,
+  ) {
+    renderObject
+      ..gap = gap
+      ..reportShare = reportShare;
+  }
+}
+
+class _ExportSectionsParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderExportSections extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ExportSectionsParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ExportSectionsParentData> {
+  _RenderExportSections(this._gap, this._reportShare);
+
+  double _gap;
+  set gap(double value) {
+    if (_gap == value) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  double _reportShare;
+  set reportShare(double value) {
+    if (_reportShare == value) return;
+    _reportShare = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ExportSectionsParentData) {
+      child.parentData = _ExportSectionsParentData();
+    }
+  }
+
+  ({double width, double reportHeight, double backupHeight, double totalHeight})
+  _measure(BoxConstraints constraints) {
+    final width = constraints.hasBoundedWidth ? constraints.maxWidth : 580.0;
+    final loose = BoxConstraints.tightFor(width: width);
+    final report = firstChild!;
+    final backup = lastChild!;
+    final reportNatural = report.getDryLayout(loose).height;
+    final backupNatural = backup.getDryLayout(loose).height;
+    final naturalTotal = reportNatural + _gap + backupNatural;
+    final targetTotal = math.max(constraints.minHeight, naturalTotal);
+    final surplus = math.max(0.0, targetTotal - naturalTotal);
+    final reportHeight = reportNatural + surplus * _reportShare;
+    final backupHeight = backupNatural + surplus * (1.0 - _reportShare);
+    return (
+      width: width,
+      reportHeight: reportHeight,
+      backupHeight: backupHeight,
+      totalHeight: reportHeight + _gap + backupHeight,
+    );
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final layout = _measure(constraints);
+    return constraints.constrain(Size(layout.width, layout.totalHeight));
+  }
+
+  @override
+  void performLayout() {
+    final layout = _measure(constraints);
+    final report = firstChild!;
+    final backup = lastChild!;
+    report.layout(
+      BoxConstraints.tightFor(width: layout.width, height: layout.reportHeight),
+      parentUsesSize: true,
+    );
+    backup.layout(
+      BoxConstraints.tightFor(width: layout.width, height: layout.backupHeight),
+      parentUsesSize: true,
+    );
+    (report.parentData as _ExportSectionsParentData).offset = Offset.zero;
+    (backup.parentData as _ExportSectionsParentData).offset = Offset(
+      0,
+      report.size.height + _gap,
+    );
+    size = constraints.constrain(
+      Size(layout.width, report.size.height + _gap + backup.size.height),
+    );
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+}
+
+class _ExportFieldPair extends StatelessWidget {
+  const _ExportFieldPair({
+    required this.sideBySide,
+    required this.first,
+    required this.second,
+  });
+
+  final bool sideBySide;
   final Widget first;
   final Widget second;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      if (constraints.maxWidth >= MediaQuery.textScalerOf(context).scale(256)) {
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: first),
-              const SizedBox(width: TrackXSpace.s),
-              Expanded(child: second),
-            ],
-          ),
-        );
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          first,
-          const SizedBox(height: TrackXSpace.s),
-          second,
-        ],
+  Widget build(BuildContext context) {
+    if (sideBySide) {
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: TrackXSpace.s),
+            Expanded(child: second),
+          ],
+        ),
       );
-    },
-  );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        first,
+        const SizedBox(height: TrackXSpace.s),
+        second,
+      ],
+    );
+  }
 }
 
 class _ExportSectionHeading extends StatelessWidget {

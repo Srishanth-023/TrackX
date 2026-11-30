@@ -149,6 +149,30 @@ void main() {
     tester.view.physicalSize = const Size(320, 640);
     await tester.pumpAndSettle();
     expectSingleScreen();
+
+    tester.view.physicalSize = const Size(393, 851);
+    await tester.pumpAndSettle();
+    expectSingleScreen();
+    final cards = find.byType(Card);
+    expect(cards, findsNWidgets(2));
+    final reportRect = tester.getRect(cards.at(0));
+    final backupRect = tester.getRect(cards.at(1));
+    expect(backupRect.bottom, closeTo(851 - 24 - TrackXSpace.m, 1.0));
+    expect(reportRect.height, greaterThan(400));
+    expect(backupRect.height, greaterThan(190));
+    final exportBtn = find.widgetWithText(
+      FilledButton,
+      'Export transaction report',
+    );
+    expect(
+      tester.getRect(exportBtn).bottom,
+      closeTo(reportRect.bottom - TrackXSpace.l, 2.0),
+    );
+    final inspectBtn = find.widgetWithText(OutlinedButton, 'Inspect backup');
+    expect(
+      tester.getRect(inspectBtn).bottom,
+      closeTo(backupRect.bottom - TrackXSpace.l, 2.0),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -235,7 +259,7 @@ void main() {
       );
       expect(pickerCalls, 0);
 
-      await tester.drag(find.byType(ListView).first, const Offset(0, 700));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 700));
       await tester.pumpAndSettle();
       await tap(tester, 'Custom date range');
       await tap(tester, 'Current year');
