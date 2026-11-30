@@ -165,6 +165,8 @@ service cloud.firestore {
 
       match /operations/{id} {
         allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int &&
+          request.query.limit >= 1 && request.query.limit <= 100;
         allow create: if isOwner(uid) && validLedgerMutation(uid, id, null);
       }
     }

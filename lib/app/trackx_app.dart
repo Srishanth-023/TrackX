@@ -293,6 +293,7 @@ class _TrackXAppState extends State<TrackXApp> {
                               home: home,
                               hasSampleData: false,
                               environment: dependencies.environment,
+                              exportFor: dependencies.exportFor,
                               mockFaults: dependencies.mockFaults,
                               seedSampleData: dependencies.seedSampleData,
                               resetMockWorkspace:

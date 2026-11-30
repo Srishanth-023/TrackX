@@ -13,7 +13,7 @@ Debug mode (`flutter run`) now defaults to **TrackX Testing** (`dev` flavor via 
 
 ## TrackX Testing (Mock) on a phone or AVD
 
-1. From the repository root, run `.\scripts\build_testing.ps1 -Environment mock` in PowerShell. The [Testing manifest](../../releases/testing/latest/manifest.json) gives the APK path under `configurations.mock`.
+1. From the repository root, run `.\scripts\trackx-build.ps1 -Environment mock` in PowerShell. The [Testing manifest](../../releases/testing/latest/manifest.json) gives the APK path under `configurations.mock`.
 2. Install that APK and open **TrackX Testing** (visually marked with an amber `TEST` badge; coexists safely alongside **TrackX**). If using ADB, select your phone or AVD with `adb -s <device-id> install -r <apk-path>`.
 3. Sign in directly with the pre-seeded mock account `demo@example.test` and password `TrackX@1234` (which opens the `Demo` profile with starter sample entries), or choose **Create account** with any disposable `@example.test` address and a 6+ character password (which starts both wallets at ₹0.00).
 4. Credit either wallet, then try Debit, both balance edits, and **Transfer** under the wallet cards. The transfer preview shows both projected balances and the unchanged total. Logs treats it as one item. Analytics reports it separately from credits and debits.
@@ -54,7 +54,7 @@ Mock mode works in airplane mode. Firebase Emulator and cloud builds use separat
    & $adb -s $device reverse --list
    ```
 
-4. From the repository root, read the current USB APK path and install it. If the APK is absent, build it first with `.\scripts\build_testing.ps1 -Environment emulator -Usb`.
+4. From the repository root, read the current USB APK path and install it. If the APK is absent, build it first with `.\scripts\trackx-build.ps1 -Environment emulator -Usb`.
 
    ```powershell
    $manifest = Get-Content releases/testing/latest/manifest.json -Raw | ConvertFrom-Json

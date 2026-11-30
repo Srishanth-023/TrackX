@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 
@@ -139,6 +141,97 @@ void main() {
         previous: edited.entry,
       ),
       throwsA(isA<LedgerFailure>()),
+    );
+  });
+  test('seeded mutations and edits match an independent integer journal', () {
+    final random = Random(85322);
+    final balances = [0, 0];
+    final journal = <String, (int, int)>{};
+    final entries = <String, LedgerEntry>{};
+    final date = DateTime.utc(2024, 2, 29);
+    var accepted = 0;
+    var rejected = 0;
+    for (var step = 0; step < 1600; step++) {
+      final candidates = entries.values
+          .where((entry) => entry.kind != EntryKind.adjustment)
+          .toList();
+      final prior = candidates.isNotEmpty && random.nextInt(3) == 0
+          ? candidates[random.nextInt(candidates.length)]
+          : null;
+      final kind =
+          prior?.kind ??
+          EntryKind.values[random.nextInt(EntryKind.values.length)];
+      final source = random.nextInt(2);
+      final target = 1 - source;
+      final amount = step % 13 == 0
+          ? maxWalletPaise + 1
+          : 1 + random.nextInt(maxWalletPaise);
+      final intent = LedgerIntent(
+        operationId: (step + 1).toRadixString(16).padLeft(32, '0'),
+        kind: kind,
+        wallet: WalletKind.values[source],
+        destination: kind == EntryKind.transfer
+            ? WalletKind.values[target]
+            : null,
+        amountPaise: amount,
+        note: '',
+        occurredAt: date,
+        entryId: prior?.id,
+        expectedRevision: prior?.revision,
+      );
+      final previous = journal[prior?.id] ?? (0, 0);
+      final effect = [0, 0];
+      effect[source] = switch (kind) {
+        EntryKind.credit => amount,
+        EntryKind.debit || EntryKind.transfer => -amount,
+        EntryKind.adjustment => amount - balances[source],
+      };
+      if (kind == EntryKind.transfer) effect[target] = amount;
+      final next = [
+        balances[0] - previous.$1 + effect[0],
+        balances[1] - previous.$2 + effect[1],
+      ];
+      final valid =
+          amount <= maxWalletPaise &&
+          next.every((value) => value >= 0 && value <= maxWalletPaise) &&
+          (kind != EntryKind.adjustment || effect[source] != 0);
+
+      ({LedgerEntry entry, int cashDelta, int digitalDelta}) apply() {
+        intent.validate();
+        return planLedgerMutation(
+          intent,
+          cashPaise: balances[0],
+          digitalPaise: balances[1],
+          previous: prior,
+        );
+      }
+
+      if (!valid) {
+        expect(apply, throwsA(isA<LedgerFailure>()), reason: 'step $step');
+        rejected++;
+        continue;
+      }
+      final result = apply();
+      expect(balances[0] + result.cashDelta, next[0], reason: 'step $step');
+      expect(balances[1] + result.digitalDelta, next[1], reason: 'step $step');
+      if (kind == EntryKind.transfer) {
+        expect(result.cashDelta + result.digitalDelta, 0);
+      }
+      expect(result.entry.revision, (prior?.revision ?? -1) + 1);
+      balances.setAll(0, next);
+      journal[result.entry.id] = (effect[0], effect[1]);
+      entries[result.entry.id] = result.entry;
+      accepted++;
+    }
+    expect(accepted, greaterThan(300));
+    expect(rejected, greaterThan(300));
+    expect(
+      reconcileLedgerEntries(
+        entries.values,
+        cashPaise: balances[0],
+        digitalPaise: balances[1],
+      ).matches,
+      isTrue,
     );
   });
 }

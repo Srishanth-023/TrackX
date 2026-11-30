@@ -65,9 +65,9 @@ jobs:
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'trackx-production-releases'
-          ./trackx-build.ps1 -Version 0.1.0 -Yes -UnsignedVerification -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Version 0.1.0 -Yes -UnsignedVerification -ReleaseDirectory $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./trackx-build.ps1 -Verify -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Verify -ReleaseDirectory $archive
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b546f89ed2e173502a0500a5b # v4
         with:

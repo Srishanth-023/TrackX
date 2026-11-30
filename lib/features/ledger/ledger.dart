@@ -103,7 +103,9 @@ class LedgerIntent {
     );
   }
 
-  void validate() {
+  void validate() => validateAt(DateTime.now());
+
+  void validateAt(DateTime referenceTime) {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(operationId)) {
       throw const LedgerFailure('TrackX couldn’t identify this operation.');
     }
@@ -119,7 +121,7 @@ class LedgerIntent {
           kind == EntryKind.adjustment) {
         throw const LedgerFailure('TrackX couldn’t identify this edit.');
       }
-      if (occurredAt.isAfter(DateTime.now())) {
+      if (occurredAt.isAfter(referenceTime)) {
         throw const LedgerFailure(
           'Choose a date and time that has already occurred.',
         );

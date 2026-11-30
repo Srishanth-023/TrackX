@@ -1,12 +1,12 @@
 package com.srishanth.trackx
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
-import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
@@ -16,6 +16,19 @@ class MainActivity : FlutterActivity() {
 
     private var splashExited = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
     private var launchHandoff: MethodChannel.Result? = null
+    private val financialFiles by lazy { FinancialFiles(this) }
+
+    @Deprecated("Receives the Android system document picker result.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!financialFiles.onResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onDestroy() {
+        financialFiles.close()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,7 +42,7 @@ class MainActivity : FlutterActivity() {
                         .putInt("consecutive_failures", failures + 1)
                         .putString(
                             "last_native_crash",
-                            "${throwable.javaClass.simpleName} @ ${Instant.now()}"
+                            "${throwable.javaClass.simpleName} @ ${System.currentTimeMillis()}"
                         )
                         .commit()
                 } catch (_: Exception) {
@@ -51,6 +64,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        financialFiles.register(messenger)
         registerDevelopmentWorkspace(messenger)
         MethodChannel(messenger, "trackx/launch").setMethodCallHandler { call, result ->
             when {

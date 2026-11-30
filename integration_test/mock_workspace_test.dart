@@ -1,12 +1,50 @@
+import 'dart:convert';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/main.dart' as app;
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // The tests explicitly pump UI transitions while hosted work runs separately.
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+
+  testWidgets('Android backup authenticates data and rejects tampering', (
+    _,
+  ) async {
+    const files = MethodChannel('trackx/financial-files');
+    final bytes = Uint8List.fromList(
+      utf8.encode('synthetic-financial-archive'),
+    );
+    const password = 'device-only test passphrase';
+    expect(await files.invokeMethod<bool>('encryptionAvailable'), isTrue);
+    Future<Uint8List> invoke(
+      String action,
+      Uint8List input,
+      String key,
+    ) async => (await files.invokeMethod<Uint8List>(action, {
+      'bytes': input,
+      'password': key,
+    }))!;
+    final first = await invoke('seal', bytes, password);
+    final second = await invoke('seal', bytes, password);
+    expect(first, isNot(orderedEquals(second)));
+    expect(await invoke('unseal', first, password), orderedEquals(bytes));
+    await expectLater(
+      invoke('unseal', first, 'a different passphrase'),
+      throwsA(isA<PlatformException>()),
+    );
+    final tampered = Uint8List.fromList(first);
+    tampered[tampered.length - 1] ^= 1;
+    await expectLater(
+      invoke('unseal', tampered, password),
+      throwsA(isA<PlatformException>()),
+    );
+  });
 
   testWidgets(
     'Android mock is offline, interactive, persistent and account scoped',
@@ -164,6 +202,21 @@ void main() {
       expect(find.text('₹50.00'), findsWidgets);
 
       await select('Settings');
+      await setting('Export and backup');
+      expect(find.text('Transaction report'), findsOneWidget);
+      await submit('Save transaction report');
+      expect(find.text('Save an unencrypted report?'), findsOneWidget);
+      await textButton('Cancel');
+      final encrypt = find.widgetWithText(
+        OutlinedButton,
+        'Save encrypted backup',
+      );
+      await press(encrypt);
+      expect(find.text('Set backup passphrase'), findsOneWidget);
+      await textButton('Cancel');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
       final dark = find.widgetWithText(ChoiceChip, 'Dark');
       if (dark.evaluate().isEmpty) {
         await tester.scrollUntilVisible(
@@ -172,7 +225,9 @@ void main() {
           scrollable: settingsScroll(),
         );
       }
-      await press(dark);
+      await Scrollable.ensureVisible(tester.element(dark), alignment: .35);
+      await tester.pumpAndSettle();
+      await press(dark.hitTestable());
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.dark,

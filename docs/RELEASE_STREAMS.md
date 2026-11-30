@@ -3,7 +3,7 @@
 ## 1. Overview
 TrackX maintains one shared Flutter/Dart and Android codebase serving two strictly separated release streams:
 
-- **Testing Stream (`com.srishanth.trackx.testing`, label `TrackX Testing`)**: continuous development, interactive offline mock testing (`demo@example.test`), local Firebase Emulators, isolated Firebase staging (`trackx-23`), development diagnostics, synthetic data tools, and fault injection.
+- **Testing Stream (`com.srishanth.trackx.testing`, label `TrackX Testing`)**: continuous development, interactive offline mock testing (`demo@example.test`), local Firebase Emulators, isolated Firebase staging when a separate project is configured, development diagnostics, synthetic data tools, and fault injection.
 - **Production Stream (`com.srishanth.trackx`, label `TrackX`)**: verified personal financial releases connecting solely to the approved production Firebase project with App Check (Play Integrity) and all testing tools removed at compile and native build time.
 
 Both applications install side-by-side on the same Android device without overwriting each other and display distinct launcher icons (**TrackX Testing** includes an amber `TEST` badge; **TrackX** keeps the clean official monogram).
@@ -44,16 +44,16 @@ Historical phase branches (`phase/01`–`phase/07`) and pre-stream archive artif
 |---|---|---|---|---|---|
 | **Testing** | `mock` (`debug`) | On-device `MockWorkspace` (`demo@example.test` / `TrackX@1234`, or `@example.test`) | N/A | Local atomic JSON only | `com.srishanth.trackx.testing` `noBackupFilesDir/trackx-local-mock-v1.json` |
 | **Testing** | `emulator` (`debug`) | Local Auth `:9099` + Firestore `:8180` (`demo-trackx`) | Disabled | Emulator only | Scoped `(demo-trackx, uid)` |
-| **Testing** | `staging` (`release`/`profile`) | Approved staging Firebase project (e.g. `trackx-23`) | Play Integrity | Staging only | Scoped `(stagingProjectId, uid)` |
-| **Production** | `production` (`release`) | Approved production Firebase project (Spark Mumbai) | Play Integrity | Production only | Scoped `(prodProjectId, uid)` |
+| **Testing** | `staging` (`release`/`profile`) | Separately approved staging Firebase project | Play Integrity | Staging only | Scoped `(stagingProjectId, uid)` |
+| **Production** | `production` (`release`) | `trackx-23` (Spark, Mumbai) | Play Integrity | Production only | Scoped `(prodProjectId, uid)` |
 
-Cloud database reset script ([scripts/flush_database.py](../scripts/flush_database.py)) refuses `FIRESTORE_EMULATOR_HOST`, refuses any project matching `TRACKX_PRODUCTION_PROJECT_ID`, and targets `trackx-23` only with interactive `DELETE trackx-23 (default)` confirmation.
+The [cloud database reset script](../scripts/flush_database.py) blocks `trackx-23` and any project set in `TRACKX_PRODUCTION_PROJECT_ID`. It requires a separate `TRACKX_STAGING_PROJECT_ID` that matches the SDK-resolved project, along with interactive confirmation. The Testing cloud build also rejects `trackx-23`.
 
 ## 5. Versioning & Archive Policy
 
 - Independent versioning:
   - [releases/testing/version.json](../releases/testing/version.json): Semantic Pre-Release (`0.2.0-alpha.1` + monotonically increasing Android `buildNumber` starting at `2`).
-  - **Production Stream (`.\trackx-build.ps1`)**: Prompts for `MAJOR.MINOR.PATCH` version (`0.1.0` default) and automatically computes the next monotonic Android `buildNumber` from verified local archive entries under `/releases/production/` and Git `v*` release tags. Passes `--build-name` and `--build-number` directly to Flutter without mutating `pubspec.yaml` or Testing versions.
+  - **Production Stream (`.\scripts\trackx-build.ps1`)**: Prompts for `MAJOR.MINOR.PATCH` version (`0.1.0` default) and computes the next monotonic Android `buildNumber` from the [verified historical floor](../releases/production-build-floor.json), local archive entries under `/releases/production/`, and Git `v*` release tags. The floor records the observed signed `0.1.1+3` APK and its SHA-256 without changing either stream’s current version. Passes `--build-name` and `--build-number` directly to Flutter without mutating `pubspec.yaml` or Testing versions.
 - **No-Overwrite Rule & Local Production Archive**: Production builds are archived locally under `/releases/production/v<ver>/build-<num>/` (`TrackX-v<ver>.apk`, `metadata.json`, `RELEASE_NOTES.md`, `SHA256SUMS.txt`) with `releases/production/latest.json` updated only after SHA-256 and isolation checks pass. `/releases/production/` is ignored by Git in `.gitignore` so artifacts survive `flutter clean` and never pollute commits. Previous builds in `releases/archive/v0.1.0+1/` remain untouched.
 
 ## 6. Development & Build Commands
@@ -67,16 +67,16 @@ flutter run --dart-define=TRACKX_ENV=emulator
 flutter run --dart-define=TRACKX_ENV=emulator --dart-define=TRACKX_EMULATOR_USB=true
 
 # Testing Stream APK archival (TrackX Testing - com.srishanth.trackx.testing)
-.\scripts\build_testing.ps1 -Environment mock
-.\scripts\build_testing.ps1 -Environment emulator
-.\scripts\build_testing.ps1 -Environment emulator -Usb
-.\scripts\build_testing.ps1 -Environment staging -Unsigned
-.\scripts\build_testing.ps1 -Environment staging -ClientOptions 'path\to\staging-options.json'
+.\scripts\trackx-build.ps1 -Environment mock
+.\scripts\trackx-build.ps1 -Environment emulator
+.\scripts\trackx-build.ps1 -Environment emulator -Usb
+.\scripts\trackx-build.ps1 -Environment staging -Unsigned
+.\scripts\trackx-build.ps1 -Environment staging -ClientOptions 'path\to\staging-options.json'
 
 # Production Stream Release Builder (TrackX - com.srishanth.trackx)
-.\trackx-build.ps1                         # Interactive version/build confirmation + signed archive
-.\trackx-build.ps1 -UnsignedVerification   # Isolation check only (never writes latest.json)
-.\trackx-build.ps1 -Verify                 # Verify legacy, Testing, and Production archives
+.\scripts\trackx-build.ps1                         # Interactive version/build confirmation + signed archive
+.\scripts\trackx-build.ps1 -UnsignedVerification   # Isolation check only (never writes latest.json)
+.\scripts\trackx-build.ps1 -Verify                 # Verify legacy, Testing, and Production archives
 ```
 
 ## 7. Testing-to-Production Promotion Workflow
@@ -95,5 +95,5 @@ Every production promotion updates [releases/RELEASE_TRACKER.md](../releases/REL
 ## 8. Production Hotfix Workflow
 
 1. Create `hotfix/<issue>` from `main`.
-2. Fix the defect, run unit/rules/isolation checks and `build_testing.ps1` / `.\trackx-build.ps1 -UnsignedVerification` checks.
-3. Obtain explicit owner approval, promote to `main`, build the signed Production release with a new `MAJOR.MINOR.PATCH` version and monotonically incremented build number via `.\trackx-build.ps1`, then **immediately cherry-pick or merge `main` back into `dev`** so Testing and Production never diverge.
+2. Fix the defect, run unit, Rules, and isolation checks, then run `.\scripts\trackx-build.ps1 -Environment mock` and `.\scripts\trackx-build.ps1 -UnsignedVerification`.
+3. Obtain explicit owner approval, promote to `main`, build the signed Production release with a new `MAJOR.MINOR.PATCH` version and monotonically incremented build number via `.\scripts\trackx-build.ps1`, then **immediately cherry-pick or merge `main` back into `dev`** so Testing and Production never diverge.

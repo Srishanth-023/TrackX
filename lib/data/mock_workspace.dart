@@ -7,6 +7,7 @@ import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
+import '../features/settings/financial_export.dart';
 
 abstract interface class MockStorage {
   Future<String?> read();
@@ -32,6 +33,33 @@ class AndroidMockStorage implements MockStorage {
 }
 
 class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
+  FinancialExport exportFor(String uid) => FinancialExport(
+    identity: (realm: 'mock', uid: uid),
+    isCurrentAccount: () => _state.uid == uid,
+    ledger: ledgerFor(uid),
+    readState: () async {
+      final account = _state.accountFor(uid);
+      final profile = account.profile;
+      if (profile == null) {
+        throw const ExportFailure('Your profile is unavailable.');
+      }
+      return (
+        username: profile.username,
+        nickname: profile.nickname,
+        cashPaise: account.cashPaise,
+        digitalPaise: account.digitalPaise,
+        revision: account.receipts.length,
+        lastOperationId: account.receipts.keys.lastOrNull ?? '',
+        profileStamp: '',
+        walletStamp: '',
+      );
+    },
+    readReceipts: () async => [
+      for (final payload in _state.accountFor(uid).receipts.values)
+        Map<String, Object?>.from(jsonDecode(payload) as Map),
+    ],
+  );
+
   MockWorkspace._(this._storage, this._state);
 
   /// Built-in local credential seeded once per mock workspace installation.

@@ -2,12 +2,134 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/retry.dart';
 import '../features/ledger/ledger.dart';
+import '../features/settings/financial_export.dart';
 
 class FirebaseLedgerRepository implements LedgerRepository {
   FirebaseLedgerRepository(FirebaseFirestore firestore, String uid)
     : _user = firestore.collection('users').doc(uid);
 
   final DocumentReference<Map<String, dynamic>> _user;
+
+  FinancialExport exportFor(
+    bool Function() isCurrentAccount, {
+    required String environment,
+  }) => FinancialExport(
+    identity: (
+      realm: 'firebase:$environment:${_user.firestore.app.options.projectId}',
+      uid: _user.id,
+    ),
+    isCurrentAccount: isCurrentAccount,
+    ledger: this,
+    readState: _readExportState,
+    readReceipts: _readExportReceipts,
+  );
+
+  Future<ExportState> _readExportState() async {
+    const server = GetOptions(source: Source.server);
+    final (profileSnapshot, walletSnapshot) = await (
+      _user.get(server),
+      _user.collection('wallets').doc('current').get(server),
+    ).wait;
+    final profile = profileSnapshot.data();
+    final wallet = walletSnapshot.data();
+    final profileTime = profile?['updatedAt'];
+    final walletTime = wallet?['updatedAt'];
+    if (profile == null ||
+        wallet == null ||
+        profileSnapshot.metadata.hasPendingWrites ||
+        walletSnapshot.metadata.hasPendingWrites ||
+        profile['schemaVersion'] is! int ||
+        profile['schemaVersion'] != 1 ||
+        profile['currency'] != 'INR' ||
+        wallet['schemaVersion'] is! int ||
+        wallet['schemaVersion'] != 1 ||
+        profile['username'] is! String ||
+        profile['nickname'] is! String ||
+        wallet['cashPaise'] is! int ||
+        wallet['digitalPaise'] is! int ||
+        wallet['revision'] is! int ||
+        wallet['lastOperationId'] is! String ||
+        profileTime is! Timestamp ||
+        walletTime is! Timestamp) {
+      throw const ExportFailure(
+        'TrackX couldn’t verify the account for export.',
+      );
+    }
+    final cash = wallet['cashPaise'] as int;
+    final digital = wallet['digitalPaise'] as int;
+    verifyWalletInvariant(cash, digital);
+    return (
+      username: profile['username'] as String,
+      nickname: profile['nickname'] as String,
+      cashPaise: cash,
+      digitalPaise: digital,
+      revision: wallet['revision'] as int,
+      lastOperationId: wallet['lastOperationId'] as String,
+      profileStamp: '${profileTime.seconds}:${profileTime.nanoseconds}',
+      walletStamp: '${walletTime.seconds}:${walletTime.nanoseconds}',
+    );
+  }
+
+  Future<List<Map<String, Object?>>> _readExportReceipts() async {
+    final ordered = _user
+        .collection('operations')
+        .orderBy(FieldPath.documentId);
+    final receipts = <Map<String, Object?>>[];
+    QueryDocumentSnapshot<Map<String, dynamic>>? last;
+    while (true) {
+      final source = last == null ? ordered : ordered.startAfterDocument(last);
+      final page = await source
+          .limit(100)
+          .get(const GetOptions(source: Source.server));
+      if (page.metadata.hasPendingWrites) {
+        throw const ExportFailure('Wait for pending changes before exporting.');
+      }
+      for (final document in page.docs) {
+        final data = document.data();
+        final expected = data['expectedRevision'];
+        final occurs = data['occurredAt'];
+        final created = data['createdAt'];
+        final adjusted = data['kind'] == EntryKind.adjustment.name;
+        if (expected is! int ||
+            expected < -1 ||
+            data['resultRevision'] is! int ||
+            data['resultRevision'] != expected + 1 ||
+            occurs is! Timestamp ||
+            created is! Timestamp ||
+            data['action'] !=
+                (expected >= 0 ? 'edit' : (adjusted ? 'adjust' : 'create')) ||
+            (expected == -1 && data['entryId'] != document.id)) {
+          throw const ExportFailure(
+            'A saved operation receipt could not be verified.',
+          );
+        }
+        receipts.add({
+          'version': 1,
+          'operationId': document.id,
+          'kind': data['kind'],
+          'wallet': data['wallet'],
+          if (data.containsKey('destination'))
+            'destination': data['destination'],
+          'amountPaise': data['amountPaise'],
+          'note': data['note'],
+          'occurredAt': occurs.millisecondsSinceEpoch,
+          'entryId': expected >= 0 ? data['entryId'] : null,
+          'expectedRevision': expected >= 0 ? expected : null,
+          'serverCreatedAt': {
+            'seconds': created.seconds,
+            'nanoseconds': created.nanoseconds,
+          },
+        });
+        if (receipts.length > maxExportRecords) {
+          throw const ExportFailure(
+            'This account exceeds 10,000 backup operations.',
+          );
+        }
+      }
+      if (page.size < 100) return receipts;
+      last = page.docs.last;
+    }
+  }
 
   @override
   Future<LedgerPage> fetchPage({
@@ -68,7 +190,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
     final occurrence = data['occurredAt'];
     final revision = data['revision'];
     final direction = data['adjustmentDirection'];
-    if (kind == null ||
+    if (data['schemaVersion'] is! int ||
+        data['schemaVersion'] != 1 ||
+        kind == null ||
         wallet == null ||
         (kind == EntryKind.transfer
             ? destination != wallet.other

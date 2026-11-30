@@ -1,4 +1,4 @@
-"""Permanently remove document data from the configured TrackX Firestore."""
+"""Permanently clear cloud Firestore in a separately approved TrackX staging project."""
 
 import argparse
 import os
@@ -7,7 +7,8 @@ import sys
 from itertools import islice
 
 
-TRACKX_PROJECT_ID = "trackx-23"
+LIVE_PROJECT_ID = "trackx-23"
+PROJECT_ID_PATTERN = r"[a-z][a-z0-9-]{4,28}[a-z0-9]"
 DATABASE_ID = "(default)"
 BATCH_SIZE = 100
 RPC_TIMEOUT = 60
@@ -17,11 +18,21 @@ class ConfigurationError(Exception):
     """A safe message about a missing or mismatched local configuration."""
 
 
+def assert_staging_project(project_id):
+    if project_id in (LIVE_PROJECT_ID, os.environ.get("TRACKX_PRODUCTION_PROJECT_ID", "").strip()):
+        raise ConfigurationError(f"Refusing reset of the live Firebase project {project_id}.")
+
+
 def load_database():
     if "FIRESTORE_EMULATOR_HOST" in os.environ:
         raise ConfigurationError("Unset FIRESTORE_EMULATOR_HOST before using this cloud script.")
-    if os.environ.get("TRACKX_PRODUCTION_PROJECT_ID") == TRACKX_PROJECT_ID:
-        raise ConfigurationError("Refusing reset because project matches TRACKX_PRODUCTION_PROJECT_ID.")
+
+    staging_project = os.environ.get("TRACKX_STAGING_PROJECT_ID", "").strip()
+    if not staging_project:
+        raise ConfigurationError("Set TRACKX_STAGING_PROJECT_ID to an approved separate staging project.")
+    assert_staging_project(staging_project)
+    if not re.fullmatch(PROJECT_ID_PATTERN, staging_project) or staging_project.startswith("demo-"):
+        raise ConfigurationError("Provide a valid staging cloud project ID.")
 
     try:
         import firebase_admin
@@ -35,15 +46,14 @@ def load_database():
     # allowlist is only a validation check; it never supplies a fallback target.
     app = firebase_admin.initialize_app()
     project_id = app.project_id
-    if not isinstance(project_id, str) or not re.fullmatch(
-        r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project_id
-    ):
+    if not isinstance(project_id, str) or not re.fullmatch(PROJECT_ID_PATTERN, project_id):
         raise ConfigurationError("Firebase Admin could not resolve a valid project ID.")
     print(f"Configured Firebase project: {project_id}")
-    if project_id != TRACKX_PROJECT_ID:
-        raise ConfigurationError(f"This script only permits TrackX ({TRACKX_PROJECT_ID}).")
+    assert_staging_project(project_id)
+    if project_id != staging_project:
+        raise ConfigurationError("The SDK-resolved project does not match TRACKX_STAGING_PROJECT_ID.")
 
-    return firestore.client(app=app, database_id=DATABASE_ID)
+    return firestore.client(app=app, database_id=DATABASE_ID), project_id
 
 
 def document_batches(references):
@@ -94,12 +104,12 @@ def main():
     phase = "configuration"
     confirmed = 0
     try:
-        database = load_database()
+        database, project_id = load_database()
         print(f"Firestore database: {DATABASE_ID}")
         print("WARNING: This permanently deletes every Firestore document, including nested data.")
         print("Authentication accounts, Security Rules, indexes, and project settings are preserved.")
         print("Stop all writers before continuing. Committed batches cannot be undone.")
-        expected = f"DELETE {TRACKX_PROJECT_ID} {DATABASE_ID}"
+        expected = f"DELETE {project_id} {DATABASE_ID}"
         try:
             answer = input(f"Type {expected} to confirm: ")
         except EOFError:

@@ -3,6 +3,7 @@ import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
+import '../features/settings/financial_export.dart';
 import 'app_environment.dart';
 
 class AppDependencies {
@@ -11,6 +12,7 @@ class AppDependencies {
     required this.hasSampleData,
     this.onboarding,
     this.ledgerFor,
+    this.exportFor,
     this.environment,
     this.resetMockPassword,
     this.mockFaults,
@@ -23,6 +25,7 @@ class AppDependencies {
     required ({AuthSessionRepository sessions, AccountSetupRepository accounts})
     onboarding,
     required LedgerRepository Function(String uid) ledgerFor,
+    FinancialExport Function(String uid)? exportFor,
     Future<void> Function(String, String)? resetMockPassword,
     Object? mockFaults,
     Future<int> Function()? seedSampleData,
@@ -36,6 +39,7 @@ class AppDependencies {
       hasSampleData: false,
       onboarding: onboarding,
       ledgerFor: ledgerFor,
+      exportFor: exportFor,
       environment: environment,
       resetMockPassword: resetMockPassword,
       mockFaults: mockFaults,
@@ -49,6 +53,7 @@ class AppDependencies {
   final ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
   onboarding;
   final LedgerRepository Function(String uid)? ledgerFor;
+  final FinancialExport Function(String uid)? exportFor;
   final AppEnvironment? environment;
   final Future<void> Function(String, String)? resetMockPassword;
   final Object? mockFaults;

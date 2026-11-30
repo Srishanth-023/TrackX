@@ -30,16 +30,26 @@ class FirebaseBuildOptions {
     );
     return switch (environment) {
       AppEnvironment.staging => staging.options(
+        environment: environment,
         otherProjectId: production.projectId,
       ),
       AppEnvironment.production => production.options(
+        environment: environment,
         otherProjectId: staging.projectId,
       ),
       _ => throw StateError('Cloud options require a cloud environment.'),
     };
   }
 
-  FirebaseOptions options({required String otherProjectId}) {
+  FirebaseOptions options({
+    required AppEnvironment environment,
+    required String otherProjectId,
+  }) {
+    if (environment == AppEnvironment.staging && projectId == 'trackx-23') {
+      throw const BuildConfigurationFailure(
+        'TrackX Testing cannot use the live Firebase project trackx-23.',
+      );
+    }
     if (!RegExp(r'^[a-z][a-z0-9-]{4,28}[a-z0-9]$').hasMatch(projectId) ||
         projectId.startsWith('demo-') ||
         projectId == otherProjectId ||

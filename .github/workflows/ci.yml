@@ -39,15 +39,15 @@ jobs:
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'trackx-releases'
-          ./scripts/build_testing.ps1 -Environment mock -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Environment mock -ReleaseDirectory $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/build_testing.ps1 -Environment emulator -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Environment emulator -ReleaseDirectory $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/build_testing.ps1 -Environment emulator -Usb -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Environment emulator -Usb -ReleaseDirectory $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/build_testing.ps1 -Environment staging -Unsigned -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Environment staging -Unsigned -ReleaseDirectory $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/build_testing.ps1 -Verify -ReleaseDirectory $archive
+          ./scripts/trackx-build.ps1 -Verify -ReleaseDirectory $archive
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b546f89ed2e173502a0500a5b # v4
         if: always()

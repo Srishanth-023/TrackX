@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/data/mock_workspace.dart';
@@ -5,6 +7,7 @@ import 'package:trackx/features/analytics/cash_flow.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
+import 'package:trackx/features/settings/financial_export.dart';
 
 class _MemoryStorage implements MockStorage {
   String? payload;
@@ -29,6 +32,134 @@ void main() {
   const password = 'mock-password-27';
   final onboardingFailure = throwsA(isA<OnboardingFailure>());
   final ledgerFailure = throwsA(isA<LedgerFailure>());
+
+  test(
+    'backup reconciles an edited transfer and rejects foreign or changed data',
+    () async {
+      final workspace = await MockWorkspace.open(_MemoryStorage());
+      final uid = await workspace.createAccount(email, password);
+      await workspace.initialize(uid, ProfileDraft('alex', 'Alex'));
+      final source = workspace.exportFor(uid);
+      final when = DateTime.utc(2025, 3, 15, 12);
+      final credit = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.cash,
+        amountPaise: 12345,
+        note: '  =SUM(1,2) "quote"\nnext',
+        occurredAt: when,
+      );
+      final transfer = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.transfer,
+        wallet: WalletKind.cash,
+        destination: WalletKind.digital,
+        amountPaise: 2345,
+        note: '',
+        occurredAt: when,
+      );
+      await source.ledger.commit(credit);
+      await source.ledger.commit(transfer);
+      await source.ledger.commit(
+        LedgerIntent(
+          operationId: LedgerIntent.newOperationId(),
+          kind: EntryKind.transfer,
+          wallet: WalletKind.cash,
+          destination: WalletKind.digital,
+          amountPaise: 3456,
+          note: 'edited',
+          occurredAt: when,
+          entryId: transfer.operationId,
+          expectedRevision: 0,
+        ),
+      );
+      final csv = utf8.decode(
+        await source.report(
+          csv: true,
+          appVersion: 'qa',
+          kind: EntryKind.credit,
+        ),
+      );
+      expect(csv, contains('123.45'));
+      expect(csv, contains('"\'  =SUM(1,2) ""quote""\nnext"'));
+      expect(csv, isNot(contains(transfer.operationId)));
+      final report = jsonDecode(
+        utf8.decode(
+          await source.report(
+            csv: false,
+            appVersion: 'qa',
+            start: when,
+            end: when.add(const Duration(days: 1)),
+          ),
+        ),
+      ) as Map<String, dynamic>;
+      expect(report['transactions'], hasLength(2));
+      expect(report.containsKey('owner'), isFalse);
+
+      final bytes = await source.backup('qa');
+      final preview = inspectBackup(bytes, source.identity);
+      expect(
+        (
+          preview.transactions,
+          preview.receipts,
+          preview.cashPaise,
+          preview.digitalPaise,
+        ),
+        (2, 3, 8889, 3456),
+      );
+      expect(
+        () => inspectBackup(bytes, (realm: 'mock', uid: 'other')),
+        throwsA(isA<ExportFailure>()),
+      );
+      expect(utf8.decode(bytes), isNot(contains(password)));
+      for (final mutate in <void Function(Map<String, dynamic>)>[
+        (data) => data['version'] = 2,
+        (data) => (data['wallet'] as Map)['cashPaise'] = 8888,
+        (data) => (data['wallet'] as Map)['digitalPaise'] = 3456.0,
+        (data) => (data['transactions'] as List).add(
+          (data['transactions'] as List).first,
+        ),
+        (data) =>
+            (data['receipts'] as List)[1] = (data['receipts'] as List).first,
+      ]) {
+        final parsed = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        mutate(parsed);
+        expect(
+          () => inspectBackup(
+            Uint8List.fromList(utf8.encode(jsonEncode(parsed))),
+            source.identity,
+          ),
+          throwsA(isA<ExportFailure>()),
+        );
+      }
+      final racingSource = FinancialExport(
+        identity: source.identity,
+        isCurrentAccount: source.isCurrentAccount,
+        ledger: source.ledger,
+        readState: source.readState,
+        readReceipts: () async {
+          final receipts = await source.readReceipts();
+          await source.ledger.commit(
+            LedgerIntent(
+              operationId: LedgerIntent.newOperationId(),
+              kind: EntryKind.credit,
+              wallet: WalletKind.cash,
+              amountPaise: 1,
+              note: '',
+              occurredAt: when,
+            ),
+          );
+          return receipts;
+        },
+      );
+      await expectLater(
+        racingSource.backup('qa'),
+        throwsA(isA<ExportFailure>()),
+      );
+      await workspace.signOut();
+      await expectLater(source.backup('qa'), throwsA(isA<ExportFailure>()));
+    },
+  );
 
   test('mock login persists sessions, isolates accounts and resets the password locally', () async {
     final storage = _MemoryStorage();

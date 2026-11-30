@@ -99,6 +99,7 @@ Future<AppDependencies> _initialize() async {
       ),
       ledgerFor: (uid) =>
           FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
+      exportFor: workspace.exportFor,
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
       seedSampleData: workspace.seedSampleEntriesForCurrent,
@@ -118,5 +119,10 @@ Future<AppDependencies> _initialize() async {
       FirebaseLedgerRepository(firebase.firestore, uid),
       AndroidPendingLedgerStore(firebase.firestore.app.options.projectId, uid),
     ),
+    exportFor: (uid) =>
+        FirebaseLedgerRepository(firebase.firestore, uid).exportFor(
+          () => firebase.auth.currentUser?.uid == uid,
+          environment: environment.name,
+        ),
   );
 }

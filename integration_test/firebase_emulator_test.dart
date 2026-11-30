@@ -17,6 +17,7 @@ import 'package:trackx/data/recoverable_ledger.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
+import 'package:trackx/features/settings/financial_export.dart';
 import 'package:trackx/main.dart' as app;
 
 class _LostResponse implements LedgerRepository {
@@ -40,7 +41,9 @@ class _LostResponse implements LedgerRepository {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // The tests explicitly pump UI transitions while hosted work runs separately.
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
 
   testWidgets('Android creates zero wallets and restores them on sign-in', (
     tester,
@@ -678,6 +681,20 @@ void main() {
     await ledger.commit(incoming);
     await ledger.commit(incoming);
     await checkTransferred(cashBefore, digitalBefore);
+
+    final source = ledger.exportFor(
+      () => auth.currentUser?.uid == uid,
+      environment: 'emulator',
+    );
+    final backup = inspectBackup(
+      await source.backup('integration'),
+      source.identity,
+    );
+    final authoritative = await source.readState();
+    expect(backup.cashPaise, authoritative.cashPaise);
+    expect(backup.digitalPaise, authoritative.digitalPaise);
+    expect(backup.receipts, authoritative.revision);
+    expect(backup.transactions, greaterThan(0));
 
     if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
       final processFixture = LedgerIntent(

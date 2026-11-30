@@ -5,11 +5,11 @@
 | `android/`, `lib/`, `assets/` | Android platform and flavor resources, shared Flutter app, branding masters, and licensed fonts |
 | `test/`, `integration_test/`, `rules-tests/` | Flutter checks, Android device scenarios, and Firebase Emulator tests |
 | `firebase.json`, `.firebaserc`, `firestore.rules`, `firestore.indexes.json` | Firebase configuration, access controls, and indexes |
-| `.github/workflows/`, `trackx-build.ps1`, `scripts/` | CI, the Production build entry point, Testing builds, and development utilities |
+| `.github/workflows/`, `scripts/` | CI, the shared Android build entry point, and development utilities |
 | `docs/`, `docs/audit/` | Current guides and historical reports |
 | `releases/testing/`, `releases/production/`, `releases/archive/`, `releases/recovered/` | Testing catalog, local Production archive, pre-stream releases, and local recovery copies |
 
-Plain `flutter run` launches **TrackX Testing**. The root `trackx-build.ps1` builds **TrackX** for Production and defaults its version prompt to `0.1.0`. [Release streams](RELEASE_STREAMS.md)
+Plain `flutter run` launches **TrackX Testing**. `scripts/trackx-build.ps1` builds **TrackX** for Production by default and prompts for a version starting at `0.1.0`. Pass `-Environment` to build a Testing configuration. [Release streams](RELEASE_STREAMS.md)
 
 Flutter normally generates files in `build/` and `.dart_tool/`. Before cleaning generated outputs, inventory the APKs, AABs, and native symbols and preserve any unique release evidence with SHA-256 checksums. Gradle's project caches live inside `android/`. Local SDKs, dependency installations, IDE settings, release archives, credentials, and emulator data have different retention needs. [Build archive guide](../releases/README.md)
 

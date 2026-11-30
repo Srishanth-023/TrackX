@@ -26,7 +26,7 @@ See [RELEASE_STREAMS.md](../docs/RELEASE_STREAMS.md) for flavor, branching, vers
 | `staging-unsigned` | `staging` (release) | `arm64-v8a` | `unsigned` | 21,838,170 | `archive/v0.2.0-alpha.1+2/staging/trackx-testing-v0.2.0-alpha.1+2-staging-unsigned-dba65575acad.apk` | `dba65575acad` | `artifact-checks-passed` |
 
 ### Production Stream (`releases/production/`, git-ignored local archive)
-Verified signed production builds created via `.\trackx-build.ps1` are stored locally under:
+Verified signed production builds created via `.\scripts\trackx-build.ps1` are stored locally under:
 - `releases/production/v<ver>/build-<num>/TrackX-v<ver>.apk`
 - `releases/production/v<ver>/build-<num>/metadata.json`
 - `releases/production/v<ver>/build-<num>/RELEASE_NOTES.md`

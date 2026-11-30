@@ -20,7 +20,7 @@ Permanent branches `main` (stable production-ready code) and `dev` (Testing stre
 See [RELEASE_STREAMS.md](RELEASE_STREAMS.md) for flavor separation (`testing` vs `production`), independent version tracking, archive manifests, and build automation:
 
 - **Default Development Flow:** Plain `flutter run` automatically launches **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, package `com.srishanth.trackx.testing`) in interactive local `mock` mode with hot reload and DevTools preserved. Pass `--dart-define=TRACKX_ENV=emulator` to target the local Firebase Emulators instead.
-- **Production Releases:** Execute `.\trackx-build.ps1` from the repository root to build exclusively **TrackX Production** (`com.srishanth.trackx`), enforce signing + production Firebase configuration, prompt cleanly for `MAJOR.MINOR.PATCH` version with monotonic build numbers, verify the APK, and archive artifacts locally under git-ignored `/releases/production/v<ver>/build-<num>/`.
+- **Android Releases:** Run `.\scripts\trackx-build.ps1` from the repository root to build **TrackX Production** by default (`com.srishanth.trackx`), enforce signing + production Firebase configuration, prompt cleanly for `MAJOR.MINOR.PATCH` version with monotonic build numbers, verify the APK, and archive artifacts locally under git-ignored `/releases/production/v<ver>/build-<num>/`. Select Testing with `-Environment mock`, `-Environment emulator`, or `-Environment staging`.
 
 | Phase / branch | Deliverables | Acceptance gate |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Set up TrackX in Firebase on Windows
 
-Use your existing Firebase project **TrackX** (Project ID **`trackx-23`**) for staging. Staging is where you test sign-in and record sample transactions. **Firebase Authentication** handles sign-in and password resets. **Cloud Firestore** stores the profile, wallet balances, and transactions. **App Check** verifies that requests come from your Android app.
+Use your existing Firebase project **TrackX** (Project ID **`trackx-23`**) for the signed release. For local testing, plain `flutter run` launches TrackX Testing with its own on-device data. **Firebase Authentication** handles sign-in and password resets. **Cloud Firestore** stores the profile, wallet balances, and transactions. **App Check** verifies that requests come from your Android app.
 
 Complete **Part A** first. You can set up the Firebase project and database before you have a signed APK. **Part B** connects the signed app and checks that it can save a real test transaction.
 
@@ -21,7 +21,7 @@ Complete **Part A** first. You can set up the Firebase project and database befo
 1. With **TrackX (`trackx-23`)** selected, open **Firestore** or **Firestore Database**. If its default database already exists, confirm it is in **Mumbai (`asia-south1`)** and continue to step 3. Otherwise, click **Create database**.
 2. Choose **Standard** if asked for an edition. Keep the database ID as **`(default)`**.
 3. Choose **Mumbai (`asia-south1`)**. Check the region before continuing because you cannot change the location of that database after creation.
-4. Select **Start in production mode**, then click **Create**. Here, “production mode” means the database starts locked. Your project is still staging.
+4. Select **Start in production mode**, then click **Create**. Here, “production mode” means the database starts locked. The database stays locked until you apply the TrackX Rules.
 5. Wait for the **Data** tab. An empty database is expected. TrackX creates the documents after you sign in and record transactions.
 
 **You’re done when** the default database opens and its location is Mumbai.
@@ -38,14 +38,14 @@ Complete **Part A** first. You can set up the Firebase project and database befo
 
 [Firebase email and password setup](https://firebase.google.com/docs/auth/android/password-auth)
 
-### 4. Register TrackX Testing as an Android app
+### 4. Register TrackX as an Android app
 
 1. Go to **Project settings → General → Your apps**. Click **Add app**, then choose the **Android** icon.
-2. In **Android package name**, enter **`com.srishanth.trackx.testing`**. Use **TrackX Testing** as the optional nickname. If the project already lists a different package, add this one as a separate Android app. Leave the certificate fingerprint blank for now if you do not have it yet.
+2. In **Android package name**, enter **`com.srishanth.trackx`**. Use **TrackX** as the optional nickname. If the project already lists a different package, add this one as a separate Android app. Leave the certificate fingerprint blank for now if you do not have it yet.
 3. Click **Register app**. Click **Download google-services.json** and save it in Downloads or another folder outside the TrackX repository.
 4. Finish the registration wizard and return to the Console. TrackX already includes the Firebase libraries and uses a build-time configuration file. Keep the downloaded file handy for Part B.
 
-**You’re done when** **Your apps** lists `com.srishanth.trackx.testing` and you have the JSON downloaded from that app's registration.
+**You’re done when** **Your apps** lists `com.srishanth.trackx` and you have the JSON downloaded from that app's registration.
 
 [Register an Android app](https://firebase.google.com/docs/android/setup#register-app)
 
@@ -90,113 +90,178 @@ Complete **Part A** first. You can set up the Firebase project and database befo
 
 [Firebase CLI reference](https://firebase.google.com/docs/cli) · [Firestore Security Rules](https://firebase.google.com/docs/firestore/security/get-started)
 
-## Part B — Connect and verify the Android app
+## Part B — Publish TrackX on GitHub Releases
 
-### 6. Make TrackX’s configuration file
+Use **TrackX (`com.srishanth.trackx`)** for the signed APK. Start at Step 6 and use that package throughout.
 
-Run this in PowerShell from the repository root. When prompted, paste the full path to the `google-services.json` you downloaded in step 4. In File Explorer, right-click the file and choose **Copy as path**. The command reads the Android registration and creates `trackx-staging.json` beside the download.
+### 6. Prepare the Firebase configuration for the release
+
+1. Use **TrackX (`trackx-23`)** as the live Firebase project on Spark. The reset script refuses this project. If you already applied the Rules and indexes in step 5, continue with the Android registration below.
+2. In the approved live project, open **Project settings → General → Your apps**. Use the existing Android registration for **`com.srishanth.trackx`** if it is listed. Otherwise, register that exact package. Download its **google-services.json** and save it outside the repository. Reuse your existing download if it came from that same project and registration.
+3. Paste the entire block below into PowerShell. When prompted, paste the full path to your existing `google-services.json`. If you saved it in `D:\Dev\Projects\Expense Tracker`, copy the file’s full path from that folder. If you already have the generated `trackx-production.json` from this setup, proceed to step 7 with that file. This creates `trackx-production.json` beside the download with the fields the Production builder expects.
 
 ```powershell
-$download = (Read-Host '"D:\Dev\Projects\Expense Tracker\google-services.json"').Trim('"')
-$config = Get-Content -LiteralPath $download -Raw -ErrorAction Stop | ConvertFrom-Json
-$package = 'com.srishanth.trackx.testing'
-$app = @($config.client | Where-Object {
-    $_.client_info.android_client_info.package_name -eq $package
-})
-if ($app.Count -ne 1) { throw "Expected one Android registration for $package." }
+& {
+    $ErrorActionPreference = 'Stop'
+    $liveProjectId = 'trackx-23'
+    $download = (Read-Host 'Full path to the Production google-services.json').Trim().Trim('"')
+    if (!$download -or !(Test-Path -LiteralPath $download -PathType Leaf)) {
+        throw 'Enter the full path to the JSON downloaded from the live app registration.'
+    }
 
-$clientOptions = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $download).Path) 'trackx-staging.json'
-$values = [ordered]@{
-    TRACKX_STAGING_PROJECT_ID = [string]$config.project_info.project_id
-    TRACKX_STAGING_APP_ID     = [string]$app[0].client_info.mobilesdk_app_id
-    TRACKX_STAGING_API_KEY    = [string]$app[0].api_key[0].current_key
-    TRACKX_STAGING_SENDER_ID  = [string]$config.project_info.project_number
+    $inputFile = Get-Item -LiteralPath $download
+    $config = Get-Content -LiteralPath $inputFile.FullName -Raw | ConvertFrom-Json
+    if ($config.project_info.project_id -ne $liveProjectId) {
+        throw 'The downloaded JSON belongs to a different Firebase project.'
+    }
+
+    $package = 'com.srishanth.trackx'
+    $app = @($config.client | Where-Object {
+        $_.client_info.android_client_info.package_name -eq $package
+    })
+    if ($app.Count -ne 1) { throw "Download the JSON for package $package." }
+
+    $clientOptions = Join-Path $inputFile.DirectoryName 'trackx-production.json'
+    $values = [ordered]@{
+        TRACKX_PRODUCTION_PROJECT_ID = [string]$config.project_info.project_id
+        TRACKX_PRODUCTION_APP_ID     = [string]$app[0].client_info.mobilesdk_app_id
+        TRACKX_PRODUCTION_API_KEY    = [string]$app[0].api_key[0].current_key
+        TRACKX_PRODUCTION_SENDER_ID  = [string]$config.project_info.project_number
+    }
+    if ($values.Values -contains '') { throw 'The download is missing a required Firebase field.' }
+    if (Test-Path -LiteralPath $clientOptions) { throw 'trackx-production.json already exists. Check the existing file before retrying.' }
+    [IO.File]::WriteAllText($clientOptions, ($values | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    "Created $clientOptions for project $liveProjectId"
 }
-if ($values.Values -contains '') { throw 'The downloaded configuration is missing a required field.' }
-if ($values.TRACKX_STAGING_PROJECT_ID -ne 'trackx-23') {
-    throw 'This download belongs to a different project. Download it again from TrackX (trackx-23).'
-}
-if (Test-Path -LiteralPath $clientOptions) { throw "File already exists. Check or rename it before retrying." }
-[IO.File]::WriteAllText($clientOptions, ($values | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-"Created $clientOptions for project $($values.TRACKX_STAGING_PROJECT_ID)"
 ```
 
-**You’re done when** the printed Project ID is `trackx-23`. Keep the file outside the repository. It holds four Android client settings. Signing passwords and service-account keys belong outside this file. [Firebase client API keys](https://firebase.google.com/docs/projects/api-keys)
+**You’re done when** PowerShell prints the path to `trackx-production.json` and the approved live Project ID. Keep the JSON files outside the repository. [Firebase Android client settings](https://firebase.google.com/docs/projects/api-keys)
 
-### 7. Register the staging signing certificate and App Check
+### 7. Register your signing key and configure App Check
 
-This step needs an approved staging **keystore**, the file that holds the key used to sign the app, and its **key alias**, the name of that key. If you are waiting for the key or Play Console access, your database setup is complete through step 5. Continue here once you have those inputs.
-
-1. For an APK you will sign and install yourself, run `keytool` with your keystore path and alias. It prompts for the password. Copy the fingerprint next to **SHA256**. If the build will be installed from Google Play, get the **app signing certificate** SHA-256 from Play Console → **App integrity** instead. The fingerprint must match the copy you will install on the phone.
+1. If you already have the signing key for your TrackX APKs, use that same **keystore** file and **key alias**. Android uses the signing key to identify updates to the installed app. If this is your first signed TrackX build and you need a key, run this in PowerShell with JDK 21. Choose a strong password when prompted and keep a secure backup of the file and password. [Android app signing](https://developer.android.com/studio/publish/app-signing#generate-key)
 
    ```powershell
-   $keystore = (Read-Host 'Full path to your approved staging keystore').Trim('"')
-   $keyAlias = Read-Host 'Staging key alias'
-   keytool -list -v -keystore $keystore -alias $keyAlias
+   & {
+       $keyFolder = Join-Path $env:USERPROFILE 'TrackX Signing'
+       $keystore = Join-Path $keyFolder 'trackx-production.p12'
+       New-Item -ItemType Directory -Path $keyFolder -Force | Out-Null
+       if (Test-Path -LiteralPath $keystore) { throw 'This keystore already exists. Use the existing file.' }
+       keytool -genkeypair -keystore $keystore -storetype PKCS12 -alias trackx-production -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=TrackX'
+       if ($LASTEXITCODE -ne 0) { throw 'Keystore creation failed.' }
+       $keystore
+   }
    ```
 
-2. In Firebase, open **Project settings → General → Your apps** and choose `com.srishanth.trackx.testing`. Click **Add fingerprint**, paste the SHA-256 fingerprint, and save.
-3. In **Play Console → App integrity → Play Integrity API**, link the Firebase project `trackx-23` as directed in the official setup. In **Firebase Console → App Check → Apps**, register the same Android app using **Play Integrity**. Use the settings for how you will install the app. A direct install and a Google Play install can receive different integrity verdicts.
-4. Leave **Enforce** off while you test. After step 9, look for valid requests in **App Check → APIs** before considering enforcement.
+2. Run the next block with the keystore and alias you will use to sign the APK. If you just made the key, the alias is **`trackx-production`**. Enter the keystore password when prompted. Paste the whole block, then answer each prompt. Copy the fingerprint next to **SHA256**.
 
-[Play Integrity setup and install options](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
+   ```powershell
+   & {
+       $keystore = (Read-Host 'Full path to the Production keystore').Trim().Trim('"')
+       $keyAlias = Read-Host 'Production key alias'
+       keytool -list -v -keystore $keystore -alias $keyAlias
+   }
+   ```
 
-### 8. Build the signed staging APK
+3. In Firebase, open **Project settings → General → Your apps** and select **`com.srishanth.trackx`**. Click **Add fingerprint**, paste the SHA-256, and save.
+4. In Google Cloud Console, select the approved live project from step 6, open **APIs & Services → Library**, and enable **Play Integrity API**. Google’s API setup supports enabling it in Cloud Console. Firebase’s Android guide also shows the Play Console linking route. For the GitHub path, verify your setup by checking for valid requests from the sideloaded APK in step 9. Keep the project on Spark. [Play Integrity API setup](https://developer.android.com/google/play/integrity/setup#enable-play-integrity-api) · [Firebase provider setup](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
+5. In Firebase, go to **App Check → Apps**, select **TrackX**, and register it with **Play Integrity** using the same SHA-256. In that app’s advanced settings, use the values for an APK distributed exclusively outside Google Play. Keep the default token lifetime. [Firebase’s off-Play settings](https://firebase.google.com/docs/app-check/android/play-integrity-provider#configure_advanced_settings_optional)
 
-Use the pinned Flutter and Android tools from the [TrackX README](../README.md#run-trackx-locally). Open a dedicated PowerShell window in the repository root. Run the following. Prompts ask for the file paths, alias, and passwords. The passwords are hidden as you type and cleared from the environment at the end.
+   | Setting | Choose |
+   | --- | --- |
+   | Require `PLAY_RECOGNIZED` | Off |
+   | Require `LICENSED` | Off |
+   | Minimum device integrity | **Device integrity** (`MEETS_DEVICE_INTEGRITY`) |
+
+6. Leave App Check in monitoring mode during the first test if enforcement is currently off. If enforcement is already on, keep it in place and resolve any failed checks using step 9. [App Check metrics and enforcement](https://firebase.google.com/docs/app-check/android/play-integrity-provider#monitor-metrics-and-enable-enforcement)
+
+### 8. Build and install the signed TrackX APK
+
+Open a dedicated PowerShell window. Use the keystore from step 7 and the `trackx-production.json` from step 6. Paste the whole block to use the Flutter SDK in the local `.trackx-tooling` folder. On a fresh checkout, install the pinned Flutter SDK and replace the `$flutter` assignment with the full path to its `flutter.bat`. Answer the signing prompts after dependency setup succeeds. The password prompts hide your input. For a new PKCS12 file created above, enter the same password at both prompts. Enter your release version and confirm when the builder prompts you. This block clears the signing environment variables when it exits. [TrackX toolchain](../README.md#run-trackx-locally)
 
 ```powershell
-$clientOptions = (Read-Host 'Full path to trackx-staging.json').Trim('"')
-try {
-    $env:TRACKX_KEYSTORE_FILE = (Read-Host 'Full path to your staging keystore').Trim('"')
-    $env:TRACKX_KEY_ALIAS = Read-Host 'Staging key alias'
-    $env:TRACKX_KEYSTORE_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Keystore password' -AsSecureString)).Password
-    $env:TRACKX_KEY_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Key password' -AsSecureString)).Password
-    $env:TRACKX_SIGN_RELEASE = 'true'
+& {
+    Set-Location 'D:\Dev\Projects\Expense Tracker\TrackX' -ErrorAction Stop
+    $flutter = (Resolve-Path -LiteralPath '.trackx-tooling\flutter\bin\flutter.bat' -ErrorAction Stop).Path
+    $previousPubCache = $env:PUB_CACHE
+    try {
+        if (Test-Path -LiteralPath '.pub-cache' -PathType Container) {
+            $env:PUB_CACHE = (Resolve-Path -LiteralPath '.pub-cache').Path
+        }
+        & $flutter pub get --enforce-lockfile
+        if ($LASTEXITCODE -ne 0) { throw 'The bundled Flutter SDK could not fetch dependencies.' }
 
-    flutter pub get --enforce-lockfile
-    if ($LASTEXITCODE -ne 0) { throw 'Flutter could not fetch dependencies.' }
-    .\scripts\build_testing.ps1 -Environment staging -ClientOptions $clientOptions
-    if ($LASTEXITCODE -ne 0) { throw 'The signed staging build failed. Check the message above.' }
-} finally {
-    Remove-Item Env:TRACKX_SIGN_RELEASE, Env:TRACKX_KEYSTORE_FILE, Env:TRACKX_KEY_ALIAS,
-        Env:TRACKX_KEYSTORE_PASSWORD, Env:TRACKX_KEY_PASSWORD -ErrorAction SilentlyContinue
+        $clientOptions = (Read-Host 'Full path to trackx-production.json').Trim().Trim('"')
+        $env:TRACKX_KEYSTORE_FILE = (Read-Host 'Full path to the Production keystore').Trim().Trim('"')
+        $env:TRACKX_KEY_ALIAS = Read-Host 'Production key alias'
+        $env:TRACKX_KEYSTORE_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Keystore password' -AsSecureString)).Password
+        $env:TRACKX_KEY_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Key password' -AsSecureString)).Password
+        $env:TRACKX_SIGN_RELEASE = 'true'
+
+        .\scripts\trackx-build.ps1 -ClientOptions $clientOptions -Flutter $flutter
+        if ($LASTEXITCODE -ne 0) { throw 'The signed Production build failed. Check the message above.' }
+    } finally {
+        $env:PUB_CACHE = $previousPubCache
+        Remove-Item Env:TRACKX_SIGN_RELEASE, Env:TRACKX_KEYSTORE_FILE, Env:TRACKX_KEY_ALIAS,
+            Env:TRACKX_KEYSTORE_PASSWORD, Env:TRACKX_KEY_PASSWORD -ErrorAction SilentlyContinue
+    }
 }
 ```
 
-**You’re done when** the script reports a verified APK. Run this to find its exact path.
+Run this from the repository root to find the signed APK and confirm its SHA-256. The printed paths are the files you will use in step 10.
 
 ```powershell
-$latest = Get-Content .\releases\testing\latest\manifest.json -Raw | ConvertFrom-Json
-$apk = Join-Path (Resolve-Path .\releases\testing).Path $latest.configurations.staging.path
-$apk
+$productionRoot = (Resolve-Path .\releases\production).Path
+$release = Get-Content -LiteralPath (Join-Path $productionRoot 'latest.json') -Raw | ConvertFrom-Json
+if ($release.signing -ne 'signed' -or $release.applicationId -ne 'com.srishanth.trackx' -or
+    $release.verification -ne 'artifact-checks-passed') {
+    throw 'Complete the signed Production build above.'
+}
+$apk = Join-Path $productionRoot $release.artifactPath
+$checksums = Join-Path $productionRoot $release.checksumsPath
+$notes = Join-Path $productionRoot $release.releaseNotesPath
+if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ine $release.sha256) {
+    throw 'The APK checksum differs from the build manifest.'
+}
+"Tag: $($release.suggestedTag)"
+"APK: $apk"
+"Checksum file: $checksums"
+"Release notes: $notes"
 ```
 
-**If you set up direct installation in step 7**, open **Settings → About phone** on your test phone and tap **Build number** seven times to unlock **Developer options**. In **Developer options**, turn on **USB debugging**. Plug the phone into your PC and accept the debugging prompt on the phone. Run the first two lines below. When the device list shows your phone as `device`, run the last two lines and enter its serial number. If the device shows `unauthorized`, unlock the phone and approve the prompt. If Android reports a signature conflict, use a clean test device to preserve any data on the original device.
+On a physical Android phone, open **Settings → About phone** and tap **Build number** seven times to unlock **Developer options**. Turn on **USB debugging**, connect the USB cable, unlock the phone, and approve the prompt. Run these commands and enter the serial number of the phone marked `device`. If you see `unauthorized`, approve the prompt on the phone first. If Android reports a signing conflict, keep the existing app and check that you used its original signing key. [Android USB debugging](https://developer.android.com/studio/debug/dev-options#debugging)
 
 ```powershell
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-& $adb devices
-$serial = Read-Host 'Serial number of your test phone from the first column'
-& $adb -s $serial install -r $apk
+& {
+    $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+    & $adb devices
+    $serial = Read-Host 'Serial number from the first column'
+    & $adb -s $serial install -r $apk
+}
 ```
 
-If Android Studio uses a different SDK folder, use the path to its `platform-tools\adb.exe`. For a **Google Play test install**, follow the [signed App Bundle instructions](RELEASE.md#configure-an-approved-target) and install through the approved Play test track. [Android USB debugging](https://developer.android.com/studio/debug/dev-options#debugging)
+**You’re done when** ADB prints **Success** and the phone shows **TrackX**. If your Android SDK lives elsewhere, point `$adb` to its `platform-tools\adb.exe`.
 
-### 9. Confirm your phone and Firebase agree
+### 9. Confirm Firebase and App Check work from the phone
 
-1. Open **TrackX Testing** on the test phone and create a test account with an email address you can access.
-2. Open **Home** and confirm Cash and Digital start at **₹0.00**.
-3. Use **Credit** to add **₹10.00** to Cash. Use **Debit** to subtract **₹3.00** from Cash. The total and Cash should both show **₹7.00**.
-4. In the Firebase Console, open **Authentication → Users**. Find the test email and copy its **UID**, the account’s unique identifier.
-5. Open **Firestore → Data → users → the UID you copied**. Open **wallets → current** and confirm `cashPaise` is **700**. Firestore keeps integer paise, so ₹7.00 is 700 paise. The `transactions` and `operations` subcollections should each have two documents for this test.
-6. Sign out and back in. Confirm the total stays at **₹7.00**. Then try **Forgot password?** and check that the reset email arrives.
+1. Open **TrackX** on the physical phone and create a new test account using an email address you can access.
+2. In **Home**, confirm both wallets start at **₹0.00**. Credit Cash with **₹10.00**, then debit **₹3.00**. Cash and Total should both show **₹7.00**.
+3. In Firebase Console for the live project from step 6, find that email in **Authentication → Users** and copy its **UID**. In **Firestore → Data → users → your UID → wallets → current**, verify that `cashPaise` is **700**. Check for two test records each under **transactions** and **operations**.
+4. Sign out, sign back in, and confirm the total is still **₹7.00**. Use **Forgot password?** and check that the email arrives.
+5. In **App Check → APIs → Cloud Firestore**, check that the phone’s traffic appears as verified. Check Authentication too if its metrics are shown. Metrics may take time to appear. A successful write with enforcement off confirms Firebase works. Verified requests confirm app attestation. Review all registered apps and their traffic before enforcing App Check for a Firebase service. [Monitor App Check requests](https://firebase.google.com/docs/app-check/monitor-metrics)
 
 | If you get stuck | What to check first |
 | --- | --- |
-| The project is missing from `projects:list` | Run `& $firebase login:list` and check that the active account is the same one that can open TrackX (`trackx-23`) in the Console. |
-| TrackX will not start | Check that you installed the signed staging build from step 8 and created its JSON from the matching Android registration. |
-| Sign-in works but TrackX cannot save a transaction | Check that the Rules were deployed to `trackx-23`. Then review App Check metrics for the installed app and signing certificate. |
-| The reset email does not arrive | Confirm the test email appears under **Authentication → Users** in staging, then check its spam folder and the password-reset template. |
+| TrackX cannot connect | Confirm the APK is the signed Production build and its configuration came from the `com.srishanth.trackx` registration in the live project. |
+| You can sign in but the transaction fails | Check that the Rules were deployed to the live project selected in step 6. If App Check enforcement is active, review its metrics. |
+| App Check shows missing or invalid requests | Compare the APK’s signing SHA-256 to step 7, confirm Play Integrity API is enabled in the live project, and verify the off-Play app settings. Test on a Play Protect-certified phone with current Google Play services. A required project link or continuing token errors leave attestation pending. If enforcement is off, wait for verified requests before enabling it. |
+| The reset email does not arrive | Confirm the address in **Authentication → Users**, then check spam and the reset-email template. |
 
-Once staging works, use the [release readiness checklist](audit/RELEASE_READINESS.md) before configuring a separate production project.
+### 10. Publish the APK on GitHub Releases
+
+1. Complete the [release checks](RELEASE.md#stage-and-release) and confirm the installed APK generated verified App Check requests in step 9. In the APK folder, open `metadata.json` and confirm `workingTreeClean` is `true` and `gitCommit` identifies the reviewed source commit on GitHub. If the build included uncommitted changes, commit the reviewed source and rebuild from that commit before publishing.
+2. On GitHub, open the TrackX repository and select **Releases → Draft a new release**. Use the tag shown as **Tag** in step 8 and point it to the reviewed commit used to build the APK. Name the release **TrackX** plus the version.
+3. Paste the contents of the release notes file printed in step 8 into the release description. Attach the printed **`.apk`** and **`SHA256SUMS.txt`** files. Store your signing key, passwords, and Firebase configuration files privately.
+4. Click **Publish release**. On your phone, open that release, tap the APK under **Assets**, and open the download. If Android asks for permission to install from your browser or file manager, allow it for the install and then turn it off again. Sign in and confirm your test balance is still **₹7.00**. [Create a GitHub release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository#creating-a-release) · [Install apps from outside Google Play](https://support.google.com/android/answer/9457058)
+
+Use the same Android signing key and a higher build number for each update so users can install it over the existing app. [Android app signing](https://developer.android.com/studio/publish/app-signing)

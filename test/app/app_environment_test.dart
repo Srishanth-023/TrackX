@@ -64,26 +64,42 @@ void main() {
       );
       expect(
         config('trackx-stage-fixture')
-            .options(otherProjectId: 'trackx-prod-fixture')
+            .options(
+              environment: AppEnvironment.staging,
+              otherProjectId: 'trackx-prod-fixture',
+            )
             .projectId,
         'trackx-stage-fixture',
       );
       expect(
-        () =>
-            config('trackx-stage-fixture')
-                .options(otherProjectId: 'trackx-stage-fixture'),
+        () => config('trackx-stage-fixture').options(
+          environment: AppEnvironment.staging,
+          otherProjectId: 'trackx-stage-fixture',
+        ),
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
-        () => config('demo-trackx').options(otherProjectId: ''),
+        () => config('demo-trackx')
+            .options(environment: AppEnvironment.staging, otherProjectId: ''),
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
         () => config(
           'trackx-stage-fixture',
           appId: '1:456:android:abc',
-        ).options(otherProjectId: ''),
+        ).options(environment: AppEnvironment.staging, otherProjectId: ''),
         throwsA(isA<BuildConfigurationFailure>()),
+      );
+      expect(
+        () => config('trackx-23')
+            .options(environment: AppEnvironment.staging, otherProjectId: ''),
+        throwsA(isA<BuildConfigurationFailure>()),
+      );
+      expect(
+        config('trackx-23')
+            .options(environment: AppEnvironment.production, otherProjectId: '')
+            .projectId,
+        'trackx-23',
       );
       expect(
         () => FirebaseBuildOptions.cloud(AppEnvironment.staging),

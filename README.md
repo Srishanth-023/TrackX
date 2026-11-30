@@ -52,9 +52,9 @@ Follow the [USB installation and backend steps](docs/development/functional-andr
 Build and verify Testing or Production APKs with PowerShell:
 
 ```powershell
-.\scripts\build_testing.ps1 -Environment mock
-.\trackx-build.ps1                         # Interactive Production APK release
-.\trackx-build.ps1 -Verify                 # Verify release archives
+.\scripts\trackx-build.ps1 -Environment mock
+.\scripts\trackx-build.ps1                         # Interactive Production APK release
+.\scripts\trackx-build.ps1 -Verify                 # Verify release archives
 ```
 
 See the [build archive guide](releases/README.md) for configuration names and the [Android release runbook](docs/RELEASE.md) for staging, release checks, and rollback.

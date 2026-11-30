@@ -179,6 +179,9 @@ class _AppShellState extends State<AppShell> {
                   : () => _select(_Destination.home),
             ),
             SettingsPage(
+              financialExport: widget.uid == null
+                  ? null
+                  : widget.dependencies.exportFor?.call(widget.uid!),
               active: _selected == _Destination.settings,
               readProfile: widget.readProfile,
               saveProfile: widget.saveProfile == null

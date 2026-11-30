@@ -162,7 +162,7 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing uses immutable operation receipts. Deletion and reversal are disabled in v1. Approved 2026-11-29. Transfer amount, direction, note, and date can be edited. |
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
 | D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
-| D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. |
+| D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. Owner designated `trackx-23` for Production on 2026-11-30. Local Testing uses mock or `demo-trackx`, and cloud staging requires a separate project. |
 
 The owner supplied the TrackX logo in PNG and SVG. The source files are stored together under assets/branding/. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
 

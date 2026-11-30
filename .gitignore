@@ -59,13 +59,16 @@ key.properties
 /releases/**/*.tmp
 /releases/**/*.backup
 
-# Local production releases and recovered build evidence
+# Local releases and build evidence
 /releases/production/
 /releases/recovered/
+/releases/verification/
 
 # Local Firebase tooling and credentials
 /.trackx-production.json
 /.trackx-staging.json
+/trackx-production.json
+/trackx-staging.json
 /android/production-client-options.json
 /android/staging-client-options.json
 node_modules/

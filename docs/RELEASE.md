@@ -2,7 +2,7 @@
 
 ## Release status
 
-Use the [release tracker](../releases/RELEASE_TRACKER.md) to find the current Testing catalog, the local Production archive, and open release gates. Earlier candidate results and recovery evidence are in the [historical audits](audit/README.md).
+Use the [release tracker](../releases/RELEASE_TRACKER.md) to find the current Testing catalog, the local Production archive, and open release gates. See the [final hardening audit](final-audit/FINAL_AUDIT_REPORT.md) and [backup and upgrade guide](final-audit/BACKUP_RESTORE.md) for this candidate. Earlier results are in the [historical audits](audit/README.md).
 
 ## Local checks
 
@@ -11,26 +11,26 @@ Use the pinned Flutter, Node, and Java versions in the [setup guide](../README.m
 Build and archive **Testing Stream** builds (**TrackX Testing**, `com.srishanth.trackx.testing`):
 
 ```powershell
-.\scripts\build_testing.ps1 -Environment mock
-.\scripts\build_testing.ps1 -Environment emulator
-.\scripts\build_testing.ps1 -Environment emulator -Usb
-.\scripts\build_testing.ps1 -Environment staging -Unsigned
+.\scripts\trackx-build.ps1 -Environment mock
+.\scripts\trackx-build.ps1 -Environment emulator
+.\scripts\trackx-build.ps1 -Environment emulator -Usb
+.\scripts\trackx-build.ps1 -Environment staging -Unsigned
 ```
 
 Build and verify the **Production Stream** release (**TrackX**, `com.srishanth.trackx`):
 
 ```powershell
 flutter pub get --enforce-lockfile
-.\trackx-build.ps1                         # Interactive signed Production release into git-ignored releases/production/
-.\trackx-build.ps1 -UnsignedVerification   # Isolation verification only (never updates releases/production/latest.json)
-.\trackx-build.ps1 -Verify                 # Verify archives across legacy, Testing, and Production catalogs
+.\scripts\trackx-build.ps1                         # Interactive signed Production release into git-ignored releases/production/
+.\scripts\trackx-build.ps1 -UnsignedVerification   # Isolation verification only (never updates releases/production/latest.json)
+.\scripts\trackx-build.ps1 -Verify                 # Verify archives across legacy, Testing, and Production catalogs
 ```
 
 See [releases/README.md](../releases/README.md) and [releases/RELEASE_TRACKER.md](../releases/RELEASE_TRACKER.md) for stream manifests, promotion status, and preserved pre-stream `0.1.0+1` historical archives.
 
 ## Configure an approved target
 
-Use separate staging and production Firebase projects. Register the final Android application ID and the correct signing certificate in each project. Enable email and password sign-in. Create the approved Firestore database in Mumbai on Spark. Register each signed Android app for Play Integrity and review App Check metrics before enabling enforcement. [Flutter App Check](https://firebase.google.com/docs/app-check/flutter/default-providers) and [Android Play Integrity configuration](https://firebase.google.com/docs/app-check/android/play-integrity-provider).
+Use `trackx-23` for Production. Cloud staging requires its own Firebase project. Register the final Android application ID and the correct signing certificate in each project. Enable email and password sign-in. Create the approved Firestore database in Mumbai on Spark. Register each signed Android app for Play Integrity and review App Check metrics before enabling enforcement. [Flutter App Check](https://firebase.google.com/docs/app-check/flutter/default-providers) and [Android Play Integrity configuration](https://firebase.google.com/docs/app-check/android/play-integrity-provider).
 
 Supply the public Firebase Android client options through a Dart define file on the build machine. Use the prefix `TRACKX_STAGING_` for staging or `TRACKX_PRODUCTION_` for production.
 
@@ -41,11 +41,11 @@ Supply the public Firebase Android client options through a Dart define file on 
 | `API_KEY` | Firebase client API key |
 | `SENDER_ID` | Firebase project number |
 
-Set `TRACKX_PRODUCTION_OPTIONS` (or pass `-ClientOptions`, or create an ignored `.trackx-production.json` / `android/production-client-options.json`) for Production builds, or pass `-ClientOptions` to `scripts\build_testing.ps1 -Environment staging`. For Android release signing, configure ignored `android/key.properties` or set `TRACKX_SIGN_RELEASE=true`, `TRACKX_KEYSTORE_FILE`, `TRACKX_KEYSTORE_PASSWORD`, `TRACKX_KEY_ALIAS`, and `TRACKX_KEY_PASSWORD` through the approved signing environment. The Android staging client configuration and signing credentials use separate inputs.
+Set `TRACKX_PRODUCTION_OPTIONS` (or pass `-ClientOptions`, or create an ignored `.trackx-production.json` / `android/production-client-options.json`) for Production builds, or pass `-ClientOptions` to `scripts/trackx-build.ps1 -Environment staging`. For Android release signing, configure ignored `android/key.properties` or set `TRACKX_SIGN_RELEASE=true`, `TRACKX_KEYSTORE_FILE`, `TRACKX_KEYSTORE_PASSWORD`, `TRACKX_KEY_ALIAS`, and `TRACKX_KEY_PASSWORD` through the approved signing environment. The Android staging client configuration and signing credentials use separate inputs.
 
 ```powershell
-.\scripts\build_testing.ps1 -Environment staging -ClientOptions 'path to staging client options.json'
-.\trackx-build.ps1 -ClientOptions 'path to production client options.json'
+.\scripts\trackx-build.ps1 -Environment staging -ClientOptions 'path to staging client options.json'
+.\scripts\trackx-build.ps1 -ClientOptions 'path to production client options.json'
 ```
 
 For Google Play, build the signed Production AAB with Flutter and retain it through the approved distribution process:

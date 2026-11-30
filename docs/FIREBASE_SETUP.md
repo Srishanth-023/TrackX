@@ -87,19 +87,21 @@ Clear Data requires confirmation, clears temporary app state, and signs out of F
 
 ### Clear all documents from TrackX staging
 
-Use [flush_database.py](../scripts/flush_database.py) only for an approved staging reset. It deletes every document in the **TrackX (`trackx-23`) `(default)` Firestore database**, including nested data below already-deleted parent documents. It preserves Firebase Authentication accounts, Rules, indexes, and project settings. The Firestore profiles, balances, transactions, and receipts are deleted. Existing users can still sign in and may be asked to set up a new profile and empty wallets.
+Use [flush_database.py](../scripts/flush_database.py) only for an approved staging reset. Set `TRACKX_STAGING_PROJECT_ID` to your separately approved staging project. The script rejects the live project `trackx-23`. It deletes every document in the selected staging project’s `(default)` Firestore database, including nested data below already-deleted parent documents. It preserves Firebase Authentication accounts, Rules, indexes, and project settings. The Firestore profiles, balances, transactions, and receipts are deleted. Existing users can still sign in and may be asked to set up a new profile and empty wallets.
 
 1. Verify the project ID and database in Firebase Console. Stop all apps and jobs that write to that database for the duration of the reset. Proceed only if the records can be permanently discarded.
 2. Open an interactive PowerShell window at the TrackX repository root. Use Python 3.11 or newer with the Google Cloud CLI installed. Sign in for Application Default Credentials using an authorized Google account with Firestore document list, read and delete access. The standard `roles/datastore.user` role supplies data access. User ADC may also require the Service Usage Consumer role on the quota project. Firebase CLI sign-in does not supply ADC. [Firestore authentication](https://docs.cloud.google.com/firestore/native/docs/authentication) · [Firestore IAM](https://docs.cloud.google.com/iam/docs/roles-permissions/firestore) · [ADC troubleshooting](https://docs.cloud.google.com/docs/authentication/troubleshoot-adc)
 
    ```powershell
    python -m pip install 'firebase-admin>=7,<8'
-   gcloud auth application-default login --project trackx-23
-   $env:GOOGLE_CLOUD_PROJECT = 'trackx-23'
+   # Replace this value with your approved staging Project ID.
+   $env:TRACKX_STAGING_PROJECT_ID = 'your-staging-project-id'
+   $env:GOOGLE_CLOUD_PROJECT = $env:TRACKX_STAGING_PROJECT_ID
+   gcloud auth application-default login --project $env:TRACKX_STAGING_PROJECT_ID
    python scripts/flush_database.py
    ```
 
-3. Check the printed project and database. Type `DELETE trackx-23 (default)` exactly to confirm, or enter anything else to cancel. The script validates the SDK-resolved project independently of the local `demo-trackx` CLI alias. Close any shell using `FIRESTORE_EMULATOR_HOST` before running this cloud tool. If `FIREBASE_CONFIG` specifies a different project, use a clean shell and repeat the setup. Keep credentials outside the repository and prefer ADC with short-lived credentials.
+3. Check the printed project and database. Type the exact `DELETE <staging-project-id> (default)` phrase shown to confirm, or enter anything else to cancel. The script validates the SDK-resolved project independently of the local `demo-trackx` CLI alias. Close any shell using `FIRESTORE_EMULATOR_HOST` before running this cloud tool. If `FIREBASE_CONFIG` specifies a different project, use a clean shell and repeat the setup. Keep credentials outside the repository and prefer ADC with short-lived credentials.
 4. Wait for `Verification: database is empty.` The script counts acknowledged deletions and verifies with a fresh scan. Quota, access, concurrent changes, or network errors may leave a partial reset. Review the printed error category and keep writers stopped before retrying. Rerunning requires a new confirmation. An unacknowledged batch may have committed.
 
 The script uses standard Firestore reads and batched document deletes on Spark. The free quota can limit how much data can be cleared in one run. It does not use managed bulk deletion, managed exports, or changes to billing. [Firestore document deletion](https://firebase.google.com/docs/firestore/manage-data/delete-data) · [Firestore quotas](https://firebase.google.com/docs/firestore/quotas)

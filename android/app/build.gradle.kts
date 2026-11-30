@@ -122,6 +122,18 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withFlavor("stream" to "production")) { variant ->
+        // A dependency-only ABI would advertise support without a Flutter engine.
+        variant.packaging.jniLibs.excludes.addAll(
+            "**/armeabi-v7a/**",
+            "**/x86/**",
+            "**/x86_64/**",
+            "**/riscv64/**",
+        )
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

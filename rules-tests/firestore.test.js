@@ -346,6 +346,23 @@ test('only the matching owner can query a bounded ledger page', async () => {
   await assertFails(getDocsFromServer(query(collection(other, path), limit(100))));
 });
 
+test('backup lists only bounded owner receipts and leaves them immutable', async () => {
+  const uid = 'backup-owner';
+  const owner = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(owner, uid));
+  const created = ledgerDocuments(owner, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(owner), created).commit());
+  const operations = collection(owner, 'users', uid, 'operations');
+  const rows = await assertSucceeds(getDocsFromServer(query(operations, orderBy(documentId()), limit(100))));
+  assert.equal(rows.docs[0].id, created.id);
+  await assertFails(getDocsFromServer(operations));
+  await assertFails(getDocsFromServer(query(operations, limit(101))));
+  for (const client of [environment.unauthenticatedContext(), environment.authenticatedContext('another-user')]) {
+    await assertFails(getDocsFromServer(query(collection(client.firestore(), 'users', uid, 'operations'), limit(100))));
+  }
+  await assertFails(deleteDoc(created.operation));
+});
+
 test('cursor keeps equal occurrence timestamps in deterministic document order', async () => {
   const firestore = environment.authenticatedContext('ledger-user').firestore();
   const ledger = collection(firestore, 'users/ledger-user/transactions');

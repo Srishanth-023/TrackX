@@ -20,15 +20,15 @@ Use PowerShell 5.1+ on Windows or PowerShell 7 in CI (`pwsh`), with the pinned F
 
 ```powershell
 # Interactive Production Release Builder (TrackX - com.srishanth.trackx)
-.\trackx-build.ps1                         # Interactive SemVer prompt, signing + Firebase checks, archive to releases/production/
-.\trackx-build.ps1 -UnsignedVerification   # Isolation check only (never updates latest.json)
-.\trackx-build.ps1 -Verify                 # Verify legacy, Testing, and Production archives
+.\scripts\trackx-build.ps1                         # Interactive SemVer prompt, signing + Firebase checks, archive to releases/production/
+.\scripts\trackx-build.ps1 -UnsignedVerification   # Isolation check only (never updates latest.json)
+.\scripts\trackx-build.ps1 -Verify                 # Verify legacy, Testing, and Production archives
 
 # Build Testing APKs (TrackX Testing - com.srishanth.trackx.testing)
-.\scripts\build_testing.ps1 -Environment mock
-.\scripts\build_testing.ps1 -Environment emulator
-.\scripts\build_testing.ps1 -Environment emulator -Usb
-.\scripts\build_testing.ps1 -Environment staging -Unsigned
+.\scripts\trackx-build.ps1 -Environment mock
+.\scripts\trackx-build.ps1 -Environment emulator
+.\scripts\trackx-build.ps1 -Environment emulator -Usb
+.\scripts\trackx-build.ps1 -Environment staging -Unsigned
 ```
 
-Both build scripts validate flavor isolation, manifest flags, debug/signing state, and scan release `libapp.so` and `classes*.dex` binaries for mock or emulator markers. Content-addressed filenames (`trackx-<stream>-v<ver>+<build>-<config>-<sha12>.apk`) prevent overwriting historical binaries, and failed builds never modify `latest/manifest.json`. See [docs/RELEASE_STREAMS.md](../docs/RELEASE_STREAMS.md) for the complete branching, versioning, and promotion workflow.
+The build script checks flavor isolation, manifest flags, and signing and debug state. It scans release `libapp.so` and `classes*.dex` binaries for mock or emulator markers. Content-addressed filenames (`trackx-<stream>-v<ver>+<build>-<config>-<sha12>.apk`) prevent overwriting historical binaries, and failed builds never modify `latest/manifest.json`. See [docs/RELEASE_STREAMS.md](../docs/RELEASE_STREAMS.md) for the complete branching, versioning, and promotion workflow.

@@ -13,6 +13,8 @@ import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
 import '../onboarding/session_gate.dart';
+import 'financial_export.dart';
+import 'financial_export_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -32,6 +34,7 @@ class SettingsPage extends StatefulWidget {
     this.mockFaults,
     this.onSeedSampleData,
     this.onResetMockWorkspace,
+    this.financialExport,
   });
 
   final bool active;
@@ -49,6 +52,7 @@ class SettingsPage extends StatefulWidget {
   final Object? mockFaults;
   final Future<int> Function()? onSeedSampleData;
   final Future<void> Function()? onResetMockWorkspace;
+  final FinancialExport? financialExport;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -398,10 +402,36 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        if (widget.clearCache != null || widget.signOut != null)
+        if (widget.clearCache != null ||
+            widget.signOut != null ||
+            widget.financialExport != null)
           _SettingsSection(
             title: 'Data and storage',
             children: [
+              if (widget.financialExport case final source?)
+                ListTile(
+                  leading: const Icon(Icons.file_download_outlined),
+                  title: const Text('Export and backup'),
+                  subtitle: const Text(
+                    'Transaction reports and encrypted backups',
+                  ),
+                  onTap: widget.hasUnconfirmedOperation
+                      ? null
+                      : () async {
+                          final info = await _buildInfo;
+                          if (!context.mounted) return;
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => FinancialExportPage(
+                                source: source,
+                                appVersion: info.version == null
+                                    ? 'unknown'
+                                    : '${info.version}+${info.build ?? 'unknown'}',
+                              ),
+                            ),
+                          );
+                        },
+                ),
               if (widget.clearCache != null)
                 ListTile(
                   leading: const Icon(Icons.cached),
