@@ -149,6 +149,9 @@ void main() {
     final journal = <String, (int, int)>{};
     final entries = <String, LedgerEntry>{};
     final date = DateTime.utc(2024, 2, 29);
+    final originalKinds = EntryKind.values
+        .where((kind) => kind != EntryKind.reversal)
+        .toList();
     var accepted = 0;
     var rejected = 0;
     for (var step = 0; step < 1600; step++) {
@@ -159,8 +162,7 @@ void main() {
           ? candidates[random.nextInt(candidates.length)]
           : null;
       final kind =
-          prior?.kind ??
-          EntryKind.values[random.nextInt(EntryKind.values.length)];
+          prior?.kind ?? originalKinds[random.nextInt(originalKinds.length)];
       final source = random.nextInt(2);
       final target = 1 - source;
       final amount = step % 13 == 0
@@ -185,6 +187,9 @@ void main() {
         EntryKind.credit => amount,
         EntryKind.debit || EntryKind.transfer => -amount,
         EntryKind.adjustment => amount - balances[source],
+        EntryKind.reversal => throw StateError(
+          'Reversals use a separate journal test.',
+        ),
       };
       if (kind == EntryKind.transfer) effect[target] = amount;
       final next = [
@@ -196,7 +201,13 @@ void main() {
           next.every((value) => value >= 0 && value <= maxWalletPaise) &&
           (kind != EntryKind.adjustment || effect[source] != 0);
 
-      ({LedgerEntry entry, int cashDelta, int digitalDelta}) apply() {
+      ({
+        LedgerEntry entry,
+        LedgerEntry? reversedOriginal,
+        int cashDelta,
+        int digitalDelta,
+      })
+      apply() {
         intent.validate();
         return planLedgerMutation(
           intent,

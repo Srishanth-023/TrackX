@@ -17,10 +17,13 @@ enum EntryKind {
   credit('Credit'),
   debit('Debit'),
   adjustment('Balance adjustment'),
-  transfer('Internal transfer');
+  transfer('Internal transfer'),
+  reversal('Reversal');
 
   const EntryKind(this.label);
   final String label;
+
+  bool get canReverse => this == credit || this == debit;
 }
 
 class LedgerFailure implements Exception {
@@ -55,7 +58,21 @@ class LedgerIntent {
   final DateTime occurredAt;
   final String? entryId;
   final int? expectedRevision;
-  bool get isEdit => entryId != null;
+  bool get isReversal => kind == EntryKind.reversal;
+  bool get isEdit => entryId != null && !isReversal;
+  String get resultEntryId => isEdit ? entryId! : operationId;
+  int get resultRevision => isEdit ? expectedRevision! + 1 : 0;
+
+  factory LedgerIntent.reverse(LedgerEntry entry) => LedgerIntent(
+    operationId: newOperationId(),
+    kind: EntryKind.reversal,
+    wallet: entry.wallet,
+    amountPaise: entry.amountPaise,
+    note: '',
+    occurredAt: DateTime.now(),
+    entryId: entry.id,
+    expectedRevision: entry.revision,
+  );
 
   static String newOperationId() {
     final random = Random.secure();
@@ -109,7 +126,7 @@ class LedgerIntent {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(operationId)) {
       throw const LedgerFailure('TrackX couldn’t identify this operation.');
     }
-    if (isEdit) {
+    if (isEdit || isReversal) {
       final id = entryId;
       final revision = expectedRevision;
       if (id == null ||
@@ -119,7 +136,9 @@ class LedgerIntent {
           revision < 0 ||
           revision >= 2147483647 ||
           kind == EntryKind.adjustment) {
-        throw const LedgerFailure('TrackX couldn’t identify this edit.');
+        throw const LedgerFailure(
+          'TrackX couldn’t identify the original transaction.',
+        );
       }
       if (occurredAt.isAfter(referenceTime)) {
         throw const LedgerFailure(
@@ -139,7 +158,7 @@ class LedgerIntent {
       throw const LedgerFailure('The amount is outside the allowed range.');
     }
     if (note.runes.length > maxNoteLength ||
-        (kind == EntryKind.adjustment && note.isNotEmpty)) {
+        ((kind == EntryKind.adjustment || isReversal) && note.isNotEmpty)) {
       throw const LedgerFailure('Check the note and try again.');
     }
   }
@@ -163,6 +182,9 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
     EntryKind.credit => intent.amountPaise,
     EntryKind.debit || EntryKind.transfer => -intent.amountPaise,
     EntryKind.adjustment => intent.amountPaise - currentPaise,
+    EntryKind.reversal => throw const LedgerFailure(
+      'A reversal needs the original transaction.',
+    ),
   };
   if (delta == 0) {
     throw const LedgerFailure('This wallet already has that balance.');
@@ -171,21 +193,38 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
   return delta;
 }
 
-({LedgerEntry entry, int cashDelta, int digitalDelta}) planLedgerMutation(
+({
+  LedgerEntry entry,
+  LedgerEntry? reversedOriginal,
+  int cashDelta,
+  int digitalDelta,
+})
+planLedgerMutation(
   LedgerIntent intent, {
   required int cashPaise,
   required int digitalPaise,
   LedgerEntry? previous,
 }) {
-  if (intent.isEdit != (previous != null)) {
+  if ((intent.isEdit || intent.isReversal) != (previous != null)) {
     throw const LedgerFailure('TrackX couldn’t verify this operation.');
+  }
+  if (previous?.reversedByEntryId != null) {
+    throw const LedgerFailure('This transaction has already been reversed.');
   }
   if (previous != null &&
       (previous.id != intent.entryId ||
           previous.revision != intent.expectedRevision ||
-          previous.kind != intent.kind)) {
+          (!intent.isReversal && previous.kind != intent.kind))) {
     throw const LedgerFailure(
-      'This transaction changed. Reload it before editing.',
+      'This transaction changed. Reload it and try again.',
+    );
+  }
+  if (intent.isReversal &&
+      (!previous!.kind.canReverse ||
+          previous.wallet != intent.wallet ||
+          previous.amountPaise != intent.amountPaise)) {
+    throw const LedgerFailure(
+      'TrackX couldn’t verify the original transaction.',
     );
   }
   final adjustment = intent.kind == EntryKind.adjustment
@@ -195,29 +234,40 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
         )
       : 0;
   final entry = LedgerEntry(
-    id: intent.entryId ?? intent.operationId,
+    id: intent.resultEntryId,
     kind: intent.kind,
     wallet: intent.wallet,
     destination: intent.destination,
     amountPaise: adjustment == 0 ? intent.amountPaise : adjustment.abs(),
     note: intent.note,
     occurredAt: intent.occurredAt,
-    revision: (intent.expectedRevision ?? -1) + 1,
-    adjustmentDirection: adjustment.sign,
+    revision: intent.resultRevision,
+    adjustmentDirection: intent.isReversal
+        ? -previous!.signedPaise.sign
+        : adjustment.sign,
+    reversesEntryId: intent.isReversal ? previous!.id : null,
   );
+  final replaced = intent.isEdit ? previous : null;
   final cashDelta =
       entry.contributionTo(WalletKind.cash) -
-      (previous?.contributionTo(WalletKind.cash) ?? 0);
+      (replaced?.contributionTo(WalletKind.cash) ?? 0);
   final digitalDelta =
       entry.contributionTo(WalletKind.digital) -
-      (previous?.contributionTo(WalletKind.digital) ?? 0);
+      (replaced?.contributionTo(WalletKind.digital) ?? 0);
   // Check the source first so an unaffordable transfer reports insufficient funds.
   if (entry.kind == EntryKind.transfer && entry.wallet == WalletKind.digital) {
     validateWalletBalance(digitalPaise + digitalDelta);
   }
   validateWalletBalance(cashPaise + cashDelta);
   validateWalletBalance(digitalPaise + digitalDelta);
-  return (entry: entry, cashDelta: cashDelta, digitalDelta: digitalDelta);
+  return (
+    entry: entry,
+    reversedOriginal: intent.isReversal
+        ? previous!.markReversed(entry.id)
+        : null,
+    cashDelta: cashDelta,
+    digitalDelta: digitalDelta,
+  );
 }
 
 void validateWalletBalance(int balancePaise) {
@@ -279,6 +329,8 @@ class LedgerEntry {
     required this.revision,
     required this.adjustmentDirection,
     this.destination,
+    this.reversesEntryId,
+    this.reversedByEntryId,
   });
 
   final String id;
@@ -290,6 +342,21 @@ class LedgerEntry {
   final DateTime occurredAt;
   final int revision;
   final int adjustmentDirection;
+  final String? reversesEntryId;
+  final String? reversedByEntryId;
+
+  LedgerEntry markReversed(String reversalId) => LedgerEntry(
+    id: id,
+    kind: kind,
+    wallet: wallet,
+    destination: destination,
+    amountPaise: amountPaise,
+    note: note,
+    occurredAt: occurredAt,
+    revision: revision,
+    adjustmentDirection: adjustmentDirection,
+    reversedByEntryId: reversalId,
+  );
 
   String get walletLabel => switch (destination) {
     final target? => '${wallet.label} → ${target.label}',
@@ -299,7 +366,8 @@ class LedgerEntry {
   int get signedPaise => switch (kind) {
     EntryKind.credit => amountPaise,
     EntryKind.debit || EntryKind.transfer => -amountPaise,
-    EntryKind.adjustment => amountPaise * adjustmentDirection,
+    EntryKind.adjustment ||
+    EntryKind.reversal => amountPaise * adjustmentDirection,
   };
 
   int contributionTo(WalletKind target) {

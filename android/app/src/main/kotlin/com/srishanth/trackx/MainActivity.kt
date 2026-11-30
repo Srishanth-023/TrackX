@@ -1,12 +1,16 @@
 package com.srishanth.trackx
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
@@ -61,6 +65,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun installedUpdateInfo(): Map<String, Any?> {
+        val modern = Build.VERSION.SDK_INT >= 28
+        val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = packageManager.getPackageInfo(packageName, flags)
+        val signatures = if (modern) info.signingInfo?.apkContentsSigners else info.signatures
+        val certificate = signatures?.singleOrNull()?.let { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        }
+        return mapOf(
+            "applicationId" to packageName,
+            "version" to info.versionName,
+            "build" to if (modern) info.longVersionCode else info.versionCode.toLong(),
+            "sdk" to Build.VERSION.SDK_INT,
+            "abis" to Build.SUPPORTED_ABIS.toList(),
+            "certificate" to certificate
+        )
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -80,6 +104,29 @@ class MainActivity : FlutterActivity() {
                 @Suppress("DEPRECATION")
                 val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
                 result.success(mapOf("version" to info.versionName, "build" to build.toString()))
+            } else if (call.method == "installedUpdateInfo" && packageName == "com.srishanth.trackx") {
+                try {
+                    result.success(installedUpdateInfo())
+                } catch (_: Exception) {
+                    result.error("package_info", "Installed package metadata is unavailable.", null)
+                }
+            } else if (call.method == "openReleaseDownload" && packageName == "com.srishanth.trackx") {
+                val url = call.arguments as? String
+                val approved = Regex(
+                    """https://github\.com/Srishanth-023/TrackX/releases/download/v?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""
+                )
+                if (url == null || !approved.matches(url)) {
+                    result.error("update_url", "Unknown release download.", null)
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(null)
+                    } catch (_: ActivityNotFoundException) {
+                        result.error("no_browser", "No browser is available.", null)
+                    } catch (_: SecurityException) {
+                        result.error("browser_blocked", "Android prevented opening the download.", null)
+                    }
+                }
             } else {
                 result.notImplemented()
             }

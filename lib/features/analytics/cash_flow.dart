@@ -157,7 +157,11 @@ CashFlowReport summarize(
   );
 
   for (final entry in entries) {
-    if (!window.contains(entry.occurredAt)) continue;
+    if (!window.contains(entry.occurredAt) ||
+        entry.kind == EntryKind.reversal ||
+        entry.reversedByEntryId != null) {
+      continue;
+    }
     final bucket = _bucketIndex(
       bucketMicros,
       entry.occurredAt.millisecondsSinceEpoch,

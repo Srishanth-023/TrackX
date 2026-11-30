@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../core/firestore_requests.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
+import '../ledger/reversal_sheet.dart';
 
 class LogsPage extends StatefulWidget {
   const LogsPage({
@@ -38,6 +40,8 @@ class LogsPage extends StatefulWidget {
   State<LogsPage> createState() => _LogsPageState();
 }
 
+enum _DetailAction { edit, reverse }
+
 class _LogsPageState extends State<LogsPage> {
   List<LedgerEntry> _entries = const [];
   List<LedgerEntry> _visible = const [];
@@ -50,6 +54,8 @@ class _LogsPageState extends State<LogsPage> {
   WalletKind? _wallet;
   DateTimeRange? _range;
   bool _filterOpen = false;
+  bool _detailsOpen = false;
+  bool _mutationOpen = false;
   bool _loading = false;
   bool _loaded = false;
   String? _error;
@@ -59,9 +65,15 @@ class _LogsPageState extends State<LogsPage> {
     if (entriesChanged) {
       _searchIndex.clear();
       for (final entry in _entries) {
-        _searchIndex[entry.id] =
-            '${entry.note} ${entry.kind.label} ${entry.walletLabel}'
-                .toLowerCase();
+        _searchIndex[entry.id] = [
+          entry.note,
+          entry.kind.label,
+          entry.walletLabel,
+          entry.id,
+          if (entry.reversedByEntryId case final reversal?)
+            'Reversed $reversal',
+          ?entry.reversesEntryId,
+        ].join(' ').toLowerCase();
       }
     }
     final query = _search.text.trim().toLowerCase();
@@ -116,7 +128,7 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   Future<void> _load({required bool refresh}) async {
-    if (_loading && !refresh) return;
+    if (_loading) return;
     final request = ++_request;
     final range = _range;
     setState(() {
@@ -152,10 +164,14 @@ class _LogsPageState extends State<LogsPage> {
         _loaded = true;
         _loading = false;
       });
-    } on Exception {
+    } on Exception catch (error) {
       if (!mounted || request != _request) return;
       setState(() {
-        _error = 'TrackX couldn’t load transactions. Try again.';
+        _error = switch (error) {
+          FirestoreFailure(:final message) ||
+          LedgerFailure(:final message) => message,
+          _ => 'TrackX couldn’t load transactions. Try again.',
+        };
         _loading = false;
       });
     }
@@ -164,6 +180,7 @@ class _LogsPageState extends State<LogsPage> {
   void _setRange(DateTimeRange? value) {
     setState(() {
       _range = value;
+      _loading = false;
       _entries = const [];
       _visible = const [];
       _dayLabels = const [];
@@ -188,70 +205,143 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   Future<void> _details(LedgerEntry entry) async {
+    if (_detailsOpen) return;
+    _detailsOpen = true;
     final transfer = entry.kind == EntryKind.transfer;
-    final edit = await showFinanceSheet<bool>(
-      context: context,
-      builder: (context) => FinanceSheet(
-        title: entry.kind.label,
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FinanceAmount(
-              transfer ? entry.amountPaise : entry.signedPaise,
-              signed: !transfer,
-              style: Theme.of(context).textTheme.headlineLarge,
+    final reversed = entry.reversedByEntryId != null;
+    final canMutate =
+        !_loading &&
+        _error == null &&
+        !reversed &&
+        entry.kind != EntryKind.adjustment &&
+        entry.kind != EntryKind.reversal &&
+        _unconfirmed == null &&
+        !widget.blockedByOtherOperation;
+    try {
+      final action = await showFinanceSheet<_DetailAction>(
+        context: context,
+        builder: (context) => FinanceSheet(
+          title: reversed ? '${entry.kind.label} · Reversed' : entry.kind.label,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FinanceAmount(
+                transfer ? entry.amountPaise : entry.signedPaise,
+                signed: !transfer,
+                style: Theme.of(context).textTheme.headlineLarge,
+              ),
+              const SizedBox(height: TrackXSpace.s),
+              Text(
+                '${entry.walletLabel} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
+              ),
+              if (entry.kind != EntryKind.reversal) ...[
+                const SizedBox(height: TrackXSpace.m),
+                Text(entry.note.isEmpty ? 'No note' : entry.note),
+              ],
+              if (entry.reversedByEntryId case final reversal?) ...[
+                const SizedBox(height: TrackXSpace.m),
+                SelectableText('Reversed by $reversal'),
+              ],
+              if (entry.reversesEntryId case final original?) ...[
+                const SizedBox(height: TrackXSpace.m),
+                SelectableText('Reversal of $original'),
+              ],
+              if (entry.kind.canReverse ||
+                  entry.kind == EntryKind.reversal) ...[
+                const SizedBox(height: TrackXSpace.s),
+                SelectableText('Transaction reference: ${entry.id}'),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
             ),
-            const SizedBox(height: TrackXSpace.s),
-            Text(
-              '${entry.walletLabel} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
-            ),
-            const SizedBox(height: TrackXSpace.m),
-            Text(entry.note.isEmpty ? 'No note' : entry.note),
+            if (canMutate && entry.kind.canReverse)
+              TextButton(
+                onPressed: () =>
+                    Navigator.of(context).pop(_DetailAction.reverse),
+                child: const Text('Reverse transaction'),
+              ),
+            if (canMutate)
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(_DetailAction.edit),
+                child: const Text('Edit transaction'),
+              ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
-          ),
-          if (entry.kind != EntryKind.adjustment &&
-              _unconfirmed == null &&
-              !widget.blockedByOtherOperation)
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Edit transaction'),
-            ),
-        ],
-      ),
-    );
-    if (edit == true && mounted) await _edit(entry);
+      );
+      if (!mounted) return;
+      switch (action) {
+        case _DetailAction.reverse:
+          await _reverse(LedgerIntent.reverse(entry), original: entry);
+        case _DetailAction.edit:
+          await _edit(entry);
+        case null:
+          break;
+      }
+    } finally {
+      _detailsOpen = false;
+    }
   }
+
+  void _setUnconfirmed(LedgerIntent? intent) {
+    if (!mounted) return;
+    widget.onUnconfirmed(intent != null);
+    setState(() => _unconfirmed = intent);
+  }
+
+  Future<void> _reverse(LedgerIntent intent, {LedgerEntry? original}) =>
+      _mutate(
+        'Transaction reversed.',
+        (_) => ReversalSheet(
+          intent: intent,
+          repository: widget.ledger,
+          original: original,
+          readBalance: widget.readBalance,
+          onUnconfirmed: _setUnconfirmed,
+        ),
+      );
 
   Future<void> _edit(LedgerEntry? entry) async {
     final retry = _unconfirmed;
+    if (retry?.isReversal == true) {
+      await _reverse(retry!);
+      return;
+    }
     final kind = retry?.kind ?? entry?.kind;
     if (kind == null) return;
-    final saved = await showFinanceSheet<bool>(
-      context: context,
-      protectInput: true,
-      builder: (context) => LedgerDialog(
+    await _mutate(
+      'Transaction updated.',
+      (_) => LedgerDialog(
         kind: kind,
         repository: widget.ledger,
         entry: entry,
         retry: retry,
         readBalance: widget.readBalance,
-        onUnconfirmed: (intent) {
-          if (!mounted) return;
-          widget.onUnconfirmed(intent != null);
-          setState(() => _unconfirmed = intent);
-        },
+        onUnconfirmed: _setUnconfirmed,
       ),
     );
-    if (saved == true && mounted) {
-      widget.onLedgerChanged();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Transaction updated.')));
-      await _load(refresh: true);
+  }
+
+  Future<void> _mutate(String success, WidgetBuilder builder) async {
+    if (_mutationOpen || widget.blockedByOtherOperation) return;
+    _mutationOpen = true;
+    try {
+      final saved = await showFinanceSheet<bool>(
+        context: context,
+        protectInput: true,
+        builder: builder,
+      );
+      if (saved == true && mounted) {
+        widget.onLedgerChanged();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(success)));
+        await _load(refresh: true);
+      }
+    } finally {
+      _mutationOpen = false;
     }
   }
 

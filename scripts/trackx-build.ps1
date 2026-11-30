@@ -190,6 +190,7 @@ function Inspect-TrackXApk($File, $Tools) {
     return [pscustomobject]@{
         applicationId = $identity.Groups[1].Value
         appLabel = $appLabel
+        minimumSdk = [int]([regex]::Match($badging.Text, "(?m)^sdkVersion:'(\d+)'").Groups[1].Value)
         buildNumber = $identity.Groups[2].Value
         version = $identity.Groups[3].Value
         architectures = @($abis)
@@ -487,6 +488,23 @@ function Verify-TrackXProductionBuildFolder([string]$BuildFolder, [string]$Versi
     if ($meta.emulatorNetworkConfig -or $meta.emulatorMarkersInAot -or $meta.mockImplementationPresent -or $meta.debuggable) {
         throw "Archived production build '$apkName' in $BuildFolder failed isolation flags."
     }
+    $updatePath = Join-Path $BuildFolder 'trackx-update.json'
+    if ($meta.PSObject.Properties['minimumSdk'] -or (Test-Path -LiteralPath $updatePath)) {
+        $update = Get-Content -LiteralPath $updatePath -Raw | ConvertFrom-Json
+        if ($update.schemaVersion -ne 1 -or $update.releaseStream -cne 'production' -or
+            $update.minimumSdk -lt 1 -or $update.workingTreeClean -isnot [bool]) {
+            throw "Invalid public update manifest at '$updatePath'."
+        }
+        foreach ($field in @('applicationId', 'version', 'buildNumber', 'gitCommit',
+                'workingTreeClean', 'artifactFile', 'minimumSdk', 'certificateSha256', 'sizeBytes', 'sha256')) {
+            if ($update.$field -cne $meta.$field) {
+                throw "The public update manifest disagrees with archive metadata for '$field'."
+            }
+        }
+        if (($update.architectures -join ',') -cne ($meta.architectures -join ',')) {
+            throw "The public update manifest disagrees with the archived APK architectures."
+        }
+    }
     return $meta
 }
 
@@ -526,6 +544,7 @@ function Get-NextTrackXProductionBuildNumber([string]$ProductionRoot, [string]$G
     $floor = Get-Content -LiteralPath $floorPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     if ($floor.applicationId -cne 'com.srishanth.trackx' -or
         $floor.version -notmatch '^\d+\.\d+\.\d+$' -or $floor.apkSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $floor.certificateSha256 -cnotmatch '^[0-9a-f]{64}$' -or
         ($floor.buildNumber -isnot [int] -and $floor.buildNumber -isnot [long]) -or
         $floor.buildNumber -lt 1 -or $floor.buildNumber -ge [int]::MaxValue) {
         throw "The verified Production build floor in '$floorPath' is invalid."
@@ -904,7 +923,7 @@ function New-TrackXProductionReleaseNotes {
         '',
         "1. Ensure verified commits are promoted to ``main`` with owner approval.",
         "2. Create annotated tag ``$suggestedTag`` after review.",
-        "3. Upload ``$ArtifactName``, ``SHA256SUMS.txt``, and ``metadata.json`` to GitHub Releases with these notes."
+        "3. Upload ``$ArtifactName``, ``SHA256SUMS.txt``, and ``trackx-update.json`` from the same clean build to GitHub Releases with these notes."
     )
     return ($notes -join "`n")
 }
@@ -1248,9 +1267,14 @@ try {
             throw "Expected unsigned isolation check APK, found '$($info.signing)'."
         }
     } else {
+        $signingBaseline = Get-Content -LiteralPath (Join-Path $root 'releases/production-build-floor.json') -Raw | ConvertFrom-Json
         if ($info.signing -cne 'signed' -or !$info.certificateSha256) {
             throw "Production release APK must be properly signed (found signing state '$($info.signing)'). Refusing to classify an unsigned or debug APK as a verified production release."
         }
+        if ($info.certificateSha256 -cne $signingBaseline.certificateSha256) {
+            throw 'The signing certificate does not match published TrackX APKs. Use the original Production keystore and alias.'
+        }
+        if ($info.minimumSdk -lt 1) { throw 'Cannot read the minimum Android SDK from the APK.' }
     }
 
     Write-Host '[5/5] Archiving release...'
@@ -1350,6 +1374,7 @@ try {
             appLabel = $info.appLabel
             firebaseEnvironment = 'production'
             firebaseClientConfigured = $clientConfigured
+            minimumSdk = $info.minimumSdk
             architectures = @($info.architectures)
             debuggable = $false
             signing = $info.signing
@@ -1368,6 +1393,23 @@ try {
             buildTimestampUtc = $finishedUtc
         }
         Write-TrackXText (Join-Path $stagingBuildFolder 'metadata.json') (ConvertTo-Json -Depth 6 -InputObject $metadataObj)
+
+        $updateManifest = [ordered]@{
+            schemaVersion = 1
+            releaseStream = 'production'
+            applicationId = $info.applicationId
+            version = $Version
+            buildNumber = $buildNumber
+            gitCommit = $gitCommit
+            workingTreeClean = $workingTreeClean
+            artifactFile = $artifactName
+            architectures = @($info.architectures)
+            minimumSdk = $info.minimumSdk
+            certificateSha256 = $info.certificateSha256
+            sizeBytes = $builtApk.Length
+            sha256 = $sourceHash
+        }
+        Write-TrackXText (Join-Path $stagingBuildFolder 'trackx-update.json') (ConvertTo-Json -Depth 5 -InputObject $updateManifest)
 
         $null = Verify-TrackXProductionBuildFolder $stagingBuildFolder "v$Version"
 
@@ -1408,6 +1450,7 @@ try {
     Write-TrackXText (Join-Path $productionRoot 'latest.json') (ConvertTo-Json -Depth 6 -InputObject $latestObj)
 
     $displayArtifact = "releases/production/$relArtifactPath"
+    $displayUpdate = "releases/production/v$Version/build-$buildNumber/trackx-update.json"
     Write-Host ''
     Write-Host '========================================'
     Write-Host '          BUILD SUCCESSFUL'
@@ -1417,6 +1460,8 @@ try {
     Write-Host "Build    : $buildNumber"
     Write-Host "Artifact : $displayArtifact"
     Write-Host "Tag      : $suggestedTag"
+    Write-Host "Update   : $displayUpdate"
+    if (!$workingTreeClean) { Write-Host 'Rebuild from a clean reviewed commit before publishing the update.' }
     Write-Host 'Status   : Ready for release review'
 
     $exitCode = 0

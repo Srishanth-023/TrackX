@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +12,7 @@ import '../features/onboarding/auth_session.dart';
 import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
+import '../features/settings/app_updates.dart';
 import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
@@ -33,7 +36,8 @@ class TrackXApp extends StatefulWidget {
   State<TrackXApp> createState() => _TrackXAppState();
 }
 
-class _TrackXAppState extends State<TrackXApp> {
+class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
+  AppUpdates? _updates;
   Future<AppDependencies>? _dependencies;
   StartupGuardState? _guardState;
   bool _checkingGuard = false;
@@ -48,9 +52,10 @@ class _TrackXAppState extends State<TrackXApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restoreAppearance();
     if (widget.recoveryStore == null) {
-      _dependencies = widget.initialize();
+      _dependencies = _initialize();
     } else {
       _checkingGuard = true;
       _checkStartupGuard();
@@ -76,7 +81,7 @@ class _TrackXAppState extends State<TrackXApp> {
       setState(() {
         _guardState = state;
         _checkingGuard = false;
-        _dependencies = widget.initialize();
+        _dependencies = _initialize();
       });
     }
   }
@@ -86,7 +91,7 @@ class _TrackXAppState extends State<TrackXApp> {
     setState(() {
       _inRecoveryMode = false;
       _markedHealthy = false;
-      _dependencies = widget.initialize();
+      _dependencies = _initialize();
     });
   }
 
@@ -99,8 +104,27 @@ class _TrackXAppState extends State<TrackXApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _updates?.dispose();
     _appearance.dispose();
     super.dispose();
+  }
+
+  Future<AppDependencies> _initialize() async {
+    final dependencies = await widget.initialize();
+    if (mounted &&
+        !kTrackXTestingStream &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        dependencies.environment == AppEnvironment.production) {
+      final updates = _updates ??= AppUpdates();
+      unawaited(updates.check());
+    }
+    return dependencies;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_updates?.check());
   }
 
   Future<void> _restoreAppearance() async {
@@ -152,6 +176,7 @@ class _TrackXAppState extends State<TrackXApp> {
               valueListenable: _appearance,
               builder: (context, mode, child) => SettingsPage(
                 active: true,
+                updates: _updates,
                 hasUnconfirmedOperation: false,
                 environment: environment,
                 appearance: mode,
@@ -323,6 +348,7 @@ class _TrackXAppState extends State<TrackXApp> {
                                   ),
                             ledger: ledger,
                             initialPending: pending,
+                            updates: _updates,
                             appearance: appearance,
                             onAppearance: _setAppearance,
                           ),
@@ -331,6 +357,7 @@ class _TrackXAppState extends State<TrackXApp> {
                     }
                     return AppShell(
                       dependencies: dependencies,
+                      updates: _updates,
                       appearance: appearance,
                       onAppearance: _setAppearance,
                     );

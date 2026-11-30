@@ -61,7 +61,8 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
 
   OnboardingFailure _failure(String code) => OnboardingFailure(switch (code) {
     'network-request-failed' => 'No internet connection. Please try again.',
-    'too-many-requests' => 'Too many attempts. Please try again later.',
+    'too-many-requests' ||
+    'quota-exceeded' => 'Too many attempts. Please try again later.',
     'invalid-email' => 'Enter a valid email address.',
     'weak-password' => 'Use at least 6 characters.',
     'email-already-in-use' => 'Try signing in or resetting your password.',

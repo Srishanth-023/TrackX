@@ -27,6 +27,9 @@ jobs:
           channel: stable
           flutter-version: '3.47.8'
           cache: true
+      - name: Verify pinned SDKs
+        shell: pwsh
+        run: ./scripts/trackx-maintenance.ps1
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed lib test integration_test
       - run: flutter analyze --no-pub
@@ -49,7 +52,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/trackx-build.ps1 -Verify -ReleaseDirectory $archive
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@ea165f8d65b6e75b546f89ed2e173502a0500a5b # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: testing-stream-metadata

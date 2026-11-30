@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,10 +9,13 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
+import '../../core/firestore_requests.dart';
 import '../../data/mock_faults.dart';
 import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
+import 'app_updates.dart';
+import 'app_updates_section.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 
@@ -33,6 +38,7 @@ class SettingsPage extends StatefulWidget {
     this.onSeedSampleData,
     this.onResetMockWorkspace,
     this.financialExport,
+    this.updates,
   });
 
   final bool active;
@@ -51,6 +57,7 @@ class SettingsPage extends StatefulWidget {
   final Future<int> Function()? onSeedSampleData;
   final Future<void> Function()? onResetMockWorkspace;
   final FinancialExport? financialExport;
+  final AppUpdates? updates;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -103,7 +110,10 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     if (kTrackXTestingStream) _buildInfo;
-    if (widget.active) _profile = widget.readProfile?.call();
+    if (widget.active) {
+      _profile = widget.readProfile?.call();
+      _checkUpdatesAfterFrame();
+    }
   }
 
   @override
@@ -112,11 +122,22 @@ class _SettingsPageState extends State<SettingsPage> {
     if (widget.active && _profile == null) {
       _profile = widget.readProfile?.call();
     }
+    if (widget.active &&
+        (!oldWidget.active || widget.updates != oldWidget.updates)) {
+      _checkUpdatesAfterFrame();
+    }
     if (widget.profileRevision != oldWidget.profileRevision) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
       });
     }
+  }
+
+  void _checkUpdatesAfterFrame() {
+    if (widget.updates == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.active) unawaited(widget.updates?.check());
+    });
   }
 
   @override
@@ -182,15 +203,13 @@ class _SettingsPageState extends State<SettingsPage> {
           : 'If an account exists, look for a password reset email.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
-    } on Exception {
+    } on Exception catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Couldn’t request a reset. Check your connection and try again.',
-            ),
-          ),
-        );
+        final message = error is OnboardingFailure
+            ? error.message
+            : 'Couldn’t request a reset. Check your connection and try again.';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _sendingReset = false);
@@ -420,7 +439,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (widget.email case final email?) Text(email),
-                        const Text('Profile unavailable'),
+                        Text(switch (snapshot.error) {
+                          FirestoreFailure(:final message) => message,
+                          _ => 'Profile unavailable',
+                        }),
                         TextButton.icon(
                           icon: const Icon(Icons.refresh),
                           label: const Text('Retry profile'),
@@ -572,6 +594,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
+        if (widget.updates case final updates?) ...[
+          const SizedBox(height: TrackXSpace.l),
+          AppUpdatesSection(updates: updates),
+        ],
         if (kTrackXTestingStream)
           _SettingsSection(
             title: 'Testing diagnostics',
@@ -810,6 +836,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       await widget.save(draft);
       if (mounted) Navigator.of(context).pop(draft);
     } on OnboardingFailure catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on FirestoreFailure catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
       if (mounted) {

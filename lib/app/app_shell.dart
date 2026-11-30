@@ -8,6 +8,7 @@ import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
 import '../features/onboarding/account_setup.dart';
+import '../features/settings/app_updates.dart';
 import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
@@ -41,6 +42,7 @@ class AppShell extends StatefulWidget {
     this.recoveryStore,
     this.initialTabIndex,
     this.initialReportPeriod,
+    this.updates,
   });
 
   final AppDependencies dependencies;
@@ -57,6 +59,7 @@ class AppShell extends StatefulWidget {
   final RecoveryStore? recoveryStore;
   final int? initialTabIndex;
   final String? initialReportPeriod;
+  final AppUpdates? updates;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -65,6 +68,8 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   late _Destination _selected = _unconfirmedLog
       ? _Destination.logs
+      : _unconfirmedHome
+      ? _Destination.home
       : _Destination.values[(widget.initialTabIndex ?? 0).clamp(0, 3)];
   late String? _reportPeriod = widget.initialReportPeriod;
   int _homeRevision = 0;
@@ -97,6 +102,11 @@ class _AppShellState extends State<AppShell> {
   void _select(_Destination selected, {bool profile = false}) {
     if (_selected == selected && !profile) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_selected != selected) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..removeCurrentSnackBar();
+    }
     TrackXDiagnostics.instance.breadcrumb('nav.${selected.name}');
     setState(() {
       _selected = selected;
@@ -112,6 +122,28 @@ class _AppShellState extends State<AppShell> {
       if (logs) _logsRevision++;
       _analyticsRevision++;
     });
+  }
+
+  Widget _destinationIcon(_Destination destination, {required bool selected}) {
+    final icon = Icon(
+      selected ? destination.selectedIcon : destination.icon,
+      size: 23,
+    );
+    final updates = widget.updates;
+    if (destination != _Destination.settings || updates == null) return icon;
+    return ListenableBuilder(
+      listenable: updates,
+      builder: (context, child) {
+        final hasUpdate = updates.failure == null && updates.release != null;
+        return Badge(
+          isLabelVisible: hasUpdate,
+          child: hasUpdate
+              ? Semantics(label: 'Update available', child: child)
+              : child,
+        );
+      },
+      child: icon,
+    );
   }
 
   @override
@@ -179,6 +211,7 @@ class _AppShellState extends State<AppShell> {
                   : () => _select(_Destination.home),
             ),
             SettingsPage(
+              updates: widget.updates,
               financialExport: widget.uid == null
                   ? null
                   : widget.dependencies.exportFor?.call(widget.uid!),
@@ -247,8 +280,8 @@ class _AppShellState extends State<AppShell> {
               destinations: [
                 for (final destination in _Destination.values)
                   NavigationDestination(
-                    icon: Icon(destination.icon, size: 23),
-                    selectedIcon: Icon(destination.selectedIcon, size: 23),
+                    icon: _destinationIcon(destination, selected: false),
+                    selectedIcon: _destinationIcon(destination, selected: true),
                     label: destination.label,
                   ),
               ],

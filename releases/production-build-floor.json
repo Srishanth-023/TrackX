@@ -1,6 +1,7 @@
 {
   "applicationId": "com.srishanth.trackx",
   "version": "0.1.1",
-  "buildNumber": 3,
-  "apkSha256": "9c3fbd0f1f34d52e11dbb3f37eb9b1d9eb5b16c98c092c4cc26ab8f8b355746a"
+  "buildNumber": 5,
+  "apkSha256": "e01f1a00ff121af5e7a49a959605b84242799df967325b8f25464409255910e3",
+  "certificateSha256": "6f969926b01e21d124a005dec0e2ab41245beb4c6eb0808f60c3fd6f5d3e04ab"
 }

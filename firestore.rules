@@ -60,12 +60,14 @@ service cloud.firestore {
 
     function validEntry(entry) {
       return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'amountPaise', 'adjustmentDirection', 'note',
-        'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion', 'lastOperationId']) &&
+        'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion', 'lastOperationId', 'reversesEntryId']) &&
         validWallets(entry) &&
-        entry.kind in ['credit', 'debit', 'adjustment', 'transfer'] &&
+        entry.kind in ['credit', 'debit', 'adjustment', 'transfer', 'reversal'] &&
+        (entry.kind == 'reversal' ? entry.reversesEntryId is string :
+          !entry.keys().hasAny(['reversesEntryId'])) &&
         validAmount(entry.amountPaise, 1) &&
         entry.adjustmentDirection is int &&
-        (entry.kind == 'adjustment' ? entry.adjustmentDirection in [-1, 1] : entry.adjustmentDirection == 0) &&
+        (entry.kind in ['adjustment', 'reversal'] ? entry.adjustmentDirection in [-1, 1] : entry.adjustmentDirection == 0) &&
         entry.note is string && entry.note.size() <= 200 &&
         entry.occurredAt is timestamp && entry.createdAt is timestamp && entry.updatedAt == request.time &&
         entry.revision is int && entry.schemaVersion is int && entry.schemaVersion == 1;
@@ -73,18 +75,22 @@ service cloud.firestore {
 
     function validReceipt(receipt, id) {
       return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination', 'amountPaise', 'note',
-        'occurredAt', 'expectedRevision', 'resultRevision', 'createdAt']) &&
+        'occurredAt', 'expectedRevision', 'resultRevision', 'createdAt', 'reversesEntryId']) &&
         receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') && validWallets(receipt) &&
-        receipt.action in ['create', 'adjust', 'edit'] &&
+        receipt.action in ['create', 'adjust', 'edit', 'reverse'] &&
+        (receipt.action == 'reverse'
+          ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
+            receipt.reversesEntryId != id && receipt.expectedRevision >= 0
+          : !receipt.keys().hasAny(['reversesEntryId'])) &&
         (receipt.action == 'edit' ? receipt.entryId != id : receipt.entryId == id) &&
         receipt.expectedRevision is int && receipt.expectedRevision >= -1 &&
         receipt.resultRevision is int && receipt.resultRevision <= 2147483647 &&
-        receipt.resultRevision == receipt.expectedRevision + 1 &&
+        receipt.resultRevision == (receipt.action == 'reverse' ? 0 : receipt.expectedRevision + 1) &&
         receipt.createdAt == request.time;
     }
 
     function signedAmount(entry) {
-      return entry.kind == 'adjustment' ? entry.adjustmentDirection * entry.amountPaise :
+      return entry.kind in ['adjustment', 'reversal'] ? entry.adjustmentDirection * entry.amountPaise :
         (entry.kind == 'credit' ? entry.amountPaise : -entry.amountPaise);
     }
 
@@ -99,9 +105,31 @@ service cloud.firestore {
 
     function matchesEdit(before, after, receipt) {
       return before.kind in ['credit', 'debit', 'transfer'] && after.kind == before.kind &&
+        !before.keys().hasAny(['reversedByEntryId']) &&
         receipt.expectedRevision == before.revision && after.createdAt == before.createdAt &&
         after.occurredAt <= request.time &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == after.amountPaise;
+    }
+
+    function matchesReversal(uid, entry, receipt, id) {
+      let path = entryPath(uid, receipt.reversesEntryId);
+      let original = get(path).data;
+      let marked = getAfter(path).data;
+      return entry.kind == 'reversal' && entry.reversesEntryId == receipt.reversesEntryId &&
+        original.kind in ['credit', 'debit'] && original.revision == receipt.expectedRevision &&
+        !original.keys().hasAny(['reversedByEntryId']) &&
+        marked.diff(original).affectedKeys().hasOnly(['reversedByEntryId']) &&
+        marked.reversedByEntryId == id &&
+        entry.wallet == original.wallet && entry.amountPaise == original.amountPaise &&
+        signedAmount(entry) == -signedAmount(original) &&
+        validAmount(receipt.amountPaise, 1) && receipt.amountPaise == entry.amountPaise && receipt.note == '' &&
+        entry.createdAt == request.time && entry.occurredAt <= request.time;
+    }
+
+    function validReversalMark(uid, originalId, id) {
+      let receipt = getAfter(operationPath(uid, id)).data;
+      return receipt.action == 'reverse' && receipt.reversesEntryId == originalId &&
+        validLedgerMutation(uid, id, null);
     }
 
     function contribution(entry, wallet) {
@@ -133,7 +161,9 @@ service cloud.firestore {
         receipt.get('destination', '') == entry.get('destination', '') &&
         receipt.note == entry.note && receipt.occurredAt == entry.occurredAt &&
         (editing ? matchesEdit(previous, entry, receipt) :
-          !exists(entryPath(uid, receipt.entryId)) && matchesCreation(entry, receipt, before)) &&
+          !exists(entryPath(uid, receipt.entryId)) &&
+            (receipt.action == 'reverse' ? matchesReversal(uid, entry, receipt, id) :
+              matchesCreation(entry, receipt, before))) &&
         walletMatches(before, after, id,
           contribution(entry, 'cash') - contribution(previous, 'cash'),
           contribution(entry, 'digital') - contribution(previous, 'digital'));
@@ -160,7 +190,11 @@ service cloud.firestore {
       match /transactions/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create, update: if isOwner(uid) && validLedgerMutation(uid, request.resource.data.lastOperationId, id);
+        allow create: if isOwner(uid) && validLedgerMutation(uid, request.resource.data.lastOperationId, id);
+        allow update: if isOwner(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
+          (request.resource.data.keys().hasAny(['reversedByEntryId'])
+            ? validReversalMark(uid, id, request.resource.data.reversedByEntryId)
+            : validLedgerMutation(uid, request.resource.data.lastOperationId, id));
       }
 
       match /operations/{id} {

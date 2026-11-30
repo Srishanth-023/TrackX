@@ -16,6 +16,7 @@ class LedgerDialog extends StatefulWidget {
     required this.kind,
     required this.repository,
     required this.onUnconfirmed,
+    this.onCommitted,
     this.wallet = WalletKind.cash,
     this.balancePaise,
     this.cashPaise,
@@ -28,6 +29,7 @@ class LedgerDialog extends StatefulWidget {
   final EntryKind kind;
   final LedgerRepository repository;
   final ValueChanged<LedgerIntent?> onUnconfirmed;
+  final ValueChanged<LedgerIntent>? onCommitted;
   final WalletKind wallet;
   final int? balancePaise;
   final int? cashPaise;
@@ -138,6 +140,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
     try {
       await widget.repository.commit(intent);
       widget.onUnconfirmed(null);
+      if (mounted) widget.onCommitted?.call(intent);
       if (mounted) {
         if (!MediaQuery.disableAnimationsOf(context)) {
           HapticFeedback.selectionClick();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 class WalletBalance {
   const WalletBalance({required this.cashPaise, required this.digitalPaise});
 
@@ -29,10 +31,18 @@ class HomeViewModel {
   final ProfileRepository profile;
 
   Future<HomeSnapshot> load() async {
-    final (balance, nickname) = await (
-      wallet.readBalance(),
-      profile.readNickname(),
-    ).wait;
-    return HomeSnapshot(balance: balance, nickname: nickname);
+    try {
+      final (balance, nickname) = await (
+        wallet.readBalance(),
+        profile.readNickname(),
+      ).wait;
+      return HomeSnapshot(balance: balance, nickname: nickname);
+    } on ParallelWaitError<
+      (WalletBalance?, String?),
+      (AsyncError?, AsyncError?)
+    > catch (failure) {
+      final cause = (failure.errors.$1 ?? failure.errors.$2)!;
+      Error.throwWithStackTrace(cause.error, cause.stackTrace);
+    }
   }
 }

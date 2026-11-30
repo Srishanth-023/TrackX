@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../core/firestore_requests.dart';
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
+import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../analytics/cash_flow.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
+import '../ledger/reversal_sheet.dart';
 import 'home_view_model.dart';
 
 class HomePage extends StatefulWidget {
@@ -53,6 +56,8 @@ class _HomePageState extends State<HomePage> {
   bool _showBalance = true;
   bool _editing = false;
   bool _saved = false;
+  ScaffoldMessengerState? _undoMessenger;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _undoNotice;
 
   @override
   void initState() {
@@ -75,12 +80,31 @@ class _HomePageState extends State<HomePage> {
     if (widget.active && _snapshot == null) _load();
   }
 
+  @override
+  void dispose() {
+    _dismissUndoAfterFrame();
+    super.dispose();
+  }
+
+  void _dismissUndoAfterFrame() {
+    final messenger = _undoMessenger;
+    final notice = _undoNotice;
+    if (messenger == null || notice == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (messenger.mounted && identical(_undoNotice, notice)) {
+        messenger
+          ..clearSnackBars()
+          ..removeCurrentSnackBar();
+      }
+    });
+  }
+
   void _load() {
     final generation = ++_generation;
     _snapshot = widget.viewModel.load().then((snapshot) {
       if (mounted && generation == _generation) _lastConfirmed = snapshot;
       return snapshot;
-    });
+    })..ignore();
     _recent = _readRecent();
   }
 
@@ -102,18 +126,30 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  void _setUnconfirmed(LedgerIntent? intent) {
+    if (!mounted) return;
+    widget.onUnconfirmed?.call(intent != null);
+    setState(() => _unconfirmed = intent);
+  }
+
   Future<void> _open(
     EntryKind kind, {
     WalletKind wallet = WalletKind.cash,
     WalletBalance? balance,
   }) async {
     final ledger = widget.ledger;
-    if (ledger == null || _editing) return;
-    _editing = true;
-    if (_saved) setState(() => _saved = false);
+    if (ledger == null || _editing || widget.blockedByOtherOperation) return;
     final pending = _unconfirmed;
+    if (pending?.isReversal == true) {
+      await _reverse(pending!);
+      return;
+    }
+    _editing = true;
+    if (_undoNotice != null) ScaffoldMessenger.of(context).clearSnackBars();
+    if (_saved) setState(() => _saved = false);
+    LedgerIntent? committed;
     try {
-      final saved = await showFinanceSheet<bool>(
+      await showFinanceSheet<bool>(
         context: context,
         protectInput: true,
         builder: (context) => LedgerDialog(
@@ -127,21 +163,101 @@ class _HomePageState extends State<HomePage> {
           readBalance: widget.viewModel.wallet.readBalance,
           retry: pending,
           repository: ledger,
-          onUnconfirmed: (intent) {
-            if (!mounted) return;
-            widget.onUnconfirmed?.call(intent != null);
-            setState(() => _unconfirmed = intent);
-          },
+          onUnconfirmed: _setUnconfirmed,
+          onCommitted: (intent) => committed = intent,
         ),
       );
-      if (saved == true && mounted) {
-        widget.onLedgerChanged?.call();
-        setState(() => _saved = true);
-        await _refresh();
-      }
     } finally {
       _editing = false;
     }
+    final intent = committed;
+    if (!mounted || intent == null) return;
+    widget.onLedgerChanged?.call();
+    setState(() => _saved = true);
+    if (intent.kind.canReverse) _offerUndo(intent);
+    await _refresh();
+  }
+
+  void _offerUndo(LedgerIntent saved) {
+    final label = saved.kind == EntryKind.credit ? 'Credited' : 'Debited';
+    final direction = saved.kind == EntryKind.credit ? 'to' : 'from';
+    final amount = _showBalance ? ' ${formatRupees(saved.amountPaise)}' : '';
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    final notice = messenger.showSnackBar(
+      SnackBar(
+        content: Text('$label$amount $direction ${saved.wallet.label}.'),
+        duration: const Duration(seconds: 9),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(
+          TrackXSpace.gutter,
+          0,
+          TrackXSpace.gutter,
+          TrackXSpace.tap + TrackXSpace.l,
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => _reverse(
+            LedgerIntent(
+              operationId: LedgerIntent.newOperationId(),
+              kind: EntryKind.reversal,
+              wallet: saved.wallet,
+              amountPaise: saved.amountPaise,
+              note: '',
+              occurredAt: DateTime.now(),
+              entryId: saved.resultEntryId,
+              expectedRevision: saved.resultRevision,
+            ),
+          ),
+        ),
+      ),
+    );
+    _undoMessenger = messenger;
+    _undoNotice = notice;
+    notice.closed.then((_) {
+      if (identical(_undoNotice, notice)) _undoNotice = null;
+    });
+  }
+
+  Future<void> _reverse(LedgerIntent intent) async {
+    if (!mounted) return;
+    final ledger = widget.ledger;
+    if (ledger == null ||
+        _editing ||
+        widget.blockedByOtherOperation ||
+        (_unconfirmed != null &&
+            _unconfirmed?.operationId != intent.operationId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Finish the pending transaction, then reverse this entry from Logs.',
+          ),
+        ),
+      );
+      return;
+    }
+    _editing = true;
+    bool? saved;
+    try {
+      saved = await showFinanceSheet<bool>(
+        context: context,
+        protectInput: true,
+        builder: (_) => ReversalSheet(
+          intent: intent,
+          repository: ledger,
+          onUnconfirmed: _setUnconfirmed,
+          showAmount: _showBalance,
+        ),
+      );
+    } finally {
+      _editing = false;
+    }
+    if (!mounted || saved != true) return;
+    widget.onLedgerChanged?.call();
+    setState(() => _saved = false);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Transaction reversed.')));
+    await _refresh();
   }
 
   @override
@@ -220,10 +336,11 @@ class _HomePageState extends State<HomePage> {
                     if (snapshot.hasError) ...[
                       FinanceState(
                         icon: Icons.cloud_off_outlined,
-                        title: 'Balances are unavailable.',
-                        detail: balance == null
-                            ? 'Check your connection and refresh.'
-                            : 'Showing your last confirmed balances. Refresh to continue recording.',
+                        title: switch (snapshot.error) {
+                          FirestoreFailure(:final message) => message,
+                          _ => 'Balances are unavailable.',
+                        },
+                        detail: balance == null ? null : 'Showing your last confirmed balances. Refresh to continue recording.',
                         action: FilledButton.tonal(
                           onPressed: _refresh,
                           child: const Text('Try again'),
@@ -245,8 +362,14 @@ class _HomePageState extends State<HomePage> {
                         child: _HeroBalance(
                           balance: balance,
                           visible: _showBalance,
-                          onVisibilityChanged: () =>
-                              setState(() => _showBalance = !_showBalance),
+                          onVisibilityChanged: () {
+                            if (_showBalance && _undoNotice != null) {
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..removeCurrentSnackBar();
+                            }
+                            setState(() => _showBalance = !_showBalance);
+                          },
                         ),
                       ),
                       const SizedBox(height: TrackXSpace.l),

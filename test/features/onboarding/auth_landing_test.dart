@@ -171,6 +171,22 @@ void main() {
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Welcome back.'), findsOneWidget);
+    await tester.tap(find.text('Forgot password?'));
+    await tester.pumpAndSettle();
+    final cooldown = find.ancestor(
+      of: find.textContaining(RegExp(r'^Resend in [1-9][0-9]?s$')),
+      matching: find.byType(FilledButton),
+    );
+    expect(tester.widget<FilledButton>(cooldown).onPressed, isNull);
+    await tester.pump(const Duration(seconds: 30));
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Reset password'),
+          )
+          .onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets(

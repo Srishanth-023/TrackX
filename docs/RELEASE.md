@@ -62,11 +62,14 @@ For production, use `TRACKX_ENV=production`, the production client options, and 
 
 1. Obtain approval for the exact Firebase project and deployment scope. Run hosted CI from the review branch and retain its results.
 2. Verify the approved project is on Spark in Mumbai. Deploy the reviewed rules and indexes to staging using the explicit project ID. Record the previous rules and app version before any deployment.
-3. Smoke test the release-signed Android app on a physical device. Verify app attestation, sign-in and reset, account isolation, credit, debit, both transfer directions, receipt replay, transfer edits, date boundaries, and device-only clearing. Verify chart labels and numeric alternatives with TalkBack, large text, and reduced motion.
+3. Smoke test the release-signed Android app on a physical device. Verify app attestation, sign-in and reset, account isolation, credit, debit, both transfer directions, receipt replay, transfer edits, Undo and reversal from Logs, date boundaries, and device-only clearing. Verify chart labels and numeric alternatives with TalkBack, large text, and reduced motion.
 4. Measure cold and warm startup and scrolling on the release device. Check read counts for ledger and report queries, Auth usage, and App Check metrics. Review the privacy notice and support contact. For Google Play, verify the approved in-app and external account-deletion request paths before publishing.
-5. Obtain the owner's production signoff for the exact app build, rules, indexes, and rollout. Record the build number, release commit and artifact checksum.
+5. Obtain the owner's production signoff for the exact app build, rules, indexes, and rollout. Record the build number, release commit and artifact checksum. Install the candidate over the previous APK and verify data and session continuity. See [upgrade compatibility](UPGRADE_COMPATIBILITY.md).
+6. Publish the APK, `trackx-update.json` and `SHA256SUMS.txt` from the same clean signed build. Verify Settings offers the correct version on an eligible installed APK. See the [update runbook](UPDATE_SYSTEM.md).
 
 Existing ledger records stay in place. A pre-transfer client can read the v1 ledger until it encounters a `transfer` entry, which its decoder cannot interpret. Agree on how affected clients will upgrade before enabling transfers in production. Keep a transfer-aware client build available for rollback once transfers exist.
+
+Transaction Undo adds a reversal entry kind and reciprocal transaction references. Existing wallet, transaction, receipt, and backup data need no backfill. Verify the matched APK and Rules in the emulator or approved staging project. In production, publish the compatible Rules and ensure every device with access to the same ledger runs the updated client before recording the first reversal. An older client can fail to decode the reversal entry or count its marked original in a report. Retain an Undo-aware rollback build and avoid reverting to a ruleset that can edit a reversed original.
 
 ## Rollback and recovery
 

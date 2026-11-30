@@ -48,13 +48,20 @@ class RecoverableLedger implements LedgerRepository {
         throw const FormatException('Invalid recovery record.');
       }
       final intent = LedgerIntent.fromRecoveryJson(decoded);
-      intent.validate();
+      // The device clock may have changed since this operation was submitted.
+      intent.validateAt(intent.occurredAt);
       return intent;
-    } on Exception catch (error, stack) {
+    } catch (error, stack) {
+      if (error is! Exception &&
+          error is! TypeError &&
+          error is! ArgumentError) {
+        rethrow;
+      }
       TrackXDiagnostics.instance.recordError(
         error,
         stack,
         operation: 'ledger.loadPending',
+        fatalOverride: false,
       );
       throw const LedgerFailure(
         'TrackX found an unreadable pending transaction record.',

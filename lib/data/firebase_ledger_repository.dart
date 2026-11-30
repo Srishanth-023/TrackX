@@ -1,14 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../core/retry.dart';
+import '../core/firestore_requests.dart';
 import '../features/ledger/ledger.dart';
 import '../features/settings/financial_export.dart';
 
 class FirebaseLedgerRepository implements LedgerRepository {
   FirebaseLedgerRepository(FirebaseFirestore firestore, String uid)
-    : _user = firestore.collection('users').doc(uid);
+    : _user = firestore.collection('users').doc(uid),
+      _requests = FirestoreRequests.forDatabase(firestore);
 
   final DocumentReference<Map<String, dynamic>> _user;
+  final FirestoreRequests _requests;
 
   FinancialExport exportFor(
     bool Function() isCurrentAccount, {
@@ -26,10 +28,13 @@ class FirebaseLedgerRepository implements LedgerRepository {
 
   Future<ExportState> _readExportState() async {
     const server = GetOptions(source: Source.server);
-    final (profileSnapshot, walletSnapshot) = await (
-      _user.get(server),
-      _user.collection('wallets').doc('current').get(server),
-    ).wait;
+    final snapshots = await _requests.read(
+      () => Future.wait([
+        _user.get(server),
+        _user.collection('wallets').doc('current').get(server),
+      ]),
+    );
+    final [profileSnapshot, walletSnapshot] = snapshots;
     final profile = profileSnapshot.data();
     final wallet = walletSnapshot.data();
     final profileTime = profile?['updatedAt'];
@@ -78,9 +83,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
     QueryDocumentSnapshot<Map<String, dynamic>>? last;
     while (true) {
       final source = last == null ? ordered : ordered.startAfterDocument(last);
-      final page = await source
-          .limit(100)
-          .get(const GetOptions(source: Source.server));
+      final page = await _requests.read(
+        () => source.limit(100).get(const GetOptions(source: Source.server)),
+      );
       if (page.metadata.hasPendingWrites) {
         throw const ExportFailure('Wait for pending changes before exporting.');
       }
@@ -90,15 +95,22 @@ class FirebaseLedgerRepository implements LedgerRepository {
         final occurs = data['occurredAt'];
         final created = data['createdAt'];
         final adjusted = data['kind'] == EntryKind.adjustment.name;
+        final reversed = data['kind'] == EntryKind.reversal.name;
         if (expected is! int ||
             expected < -1 ||
             data['resultRevision'] is! int ||
-            data['resultRevision'] != expected + 1 ||
+            data['resultRevision'] != (reversed ? 0 : expected + 1) ||
             occurs is! Timestamp ||
             created is! Timestamp ||
             data['action'] !=
-                (expected >= 0 ? 'edit' : (adjusted ? 'adjust' : 'create')) ||
-            (expected == -1 && data['entryId'] != document.id)) {
+                (reversed
+                    ? 'reverse'
+                    : (expected >= 0
+                          ? 'edit'
+                          : (adjusted ? 'adjust' : 'create'))) ||
+            ((expected == -1 || reversed) && data['entryId'] != document.id) ||
+            (reversed &&
+                (expected < 0 || data['reversesEntryId'] is! String))) {
           throw const ExportFailure(
             'A saved operation receipt could not be verified.',
           );
@@ -113,7 +125,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
           'amountPaise': data['amountPaise'],
           'note': data['note'],
           'occurredAt': occurs.millisecondsSinceEpoch,
-          'entryId': expected >= 0 ? data['entryId'] : null,
+          'entryId': reversed
+              ? data['reversesEntryId']
+              : (expected >= 0 ? data['entryId'] : null),
           'expectedRevision': expected >= 0 ? expected : null,
           'serverCreatedAt': {
             'seconds': created.seconds,
@@ -158,7 +172,7 @@ class FirebaseLedgerRepository implements LedgerRepository {
         after.id,
       ]);
     }
-    final results = await retryTransient(
+    final results = await _requests.read(
       () => query.limit(limit).get(const GetOptions(source: Source.server)),
     );
     final entries = List<LedgerEntry>.unmodifiable(
@@ -190,6 +204,9 @@ class FirebaseLedgerRepository implements LedgerRepository {
     final occurrence = data['occurredAt'];
     final revision = data['revision'];
     final direction = data['adjustmentDirection'];
+    final reverses = data['reversesEntryId'];
+    final reversedBy = data['reversedByEntryId'];
+    final reversal = kind == EntryKind.reversal;
     if (data['schemaVersion'] is! int ||
         data['schemaVersion'] != 1 ||
         kind == null ||
@@ -206,9 +223,16 @@ class FirebaseLedgerRepository implements LedgerRepository {
         revision is! int ||
         revision < 0 ||
         direction is! int ||
-        (kind == EntryKind.adjustment
+        (kind == EntryKind.adjustment || reversal
             ? direction.abs() != 1
-            : direction != 0)) {
+            : direction != 0) ||
+        (reversal
+            ? !_validLinkedId(reverses, document.id) ||
+                  revision != 0 ||
+                  note.isNotEmpty
+            : data.containsKey('reversesEntryId')) ||
+        (data.containsKey('reversedByEntryId') &&
+            (!kind.canReverse || !_validLinkedId(reversedBy, document.id)))) {
       throw const LedgerFailure('TrackX couldn’t read a saved transaction.');
     }
     return LedgerEntry(
@@ -221,20 +245,31 @@ class FirebaseLedgerRepository implements LedgerRepository {
       occurredAt: occurrence.toDate().toUtc(),
       revision: revision,
       adjustmentDirection: direction,
+      reversesEntryId: reverses as String?,
+      reversedByEntryId: reversedBy as String?,
     );
   }
 
+  bool _validLinkedId(Object? value, String self) =>
+      value is String &&
+      value != self &&
+      RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
+
   @override
   Future<void> commit(LedgerIntent intent) async {
-    intent.validate();
+    intent.validateAt(intent.occurredAt);
     final id = intent.operationId;
-    final entryId = intent.entryId ?? id;
+    final entryId = intent.resultEntryId;
     final expected = intent.expectedRevision ?? -1;
     final wallet = _user.collection('wallets').doc('current');
-    final entry = _user.collection('transactions').doc(entryId);
+    final entries = _user.collection('transactions');
+    final entry = entries.doc(entryId);
+    final original = intent.isReversal ? entries.doc(intent.entryId!) : null;
     final operation = _user.collection('operations').doc(id);
     final occurredAt = Timestamp.fromDate(intent.occurredAt);
-    final action = intent.isEdit
+    final action = intent.isReversal
+        ? 'reverse'
+        : intent.isEdit
         ? 'edit'
         : intent.kind == EntryKind.adjustment
         ? 'adjust'
@@ -249,93 +284,104 @@ class FirebaseLedgerRepository implements LedgerRepository {
       'note': intent.note,
       'occurredAt': occurredAt,
       'expectedRevision': expected,
-      'resultRevision': expected + 1,
+      'resultRevision': intent.resultRevision,
+      if (intent.isReversal) 'reversesEntryId': intent.entryId,
     };
 
     for (var attempt = 0; ; attempt++) {
       int? attemptedRevision;
       try {
-        await _user.firestore.runTransaction((transaction) async {
-          final receipt = (await transaction.get(operation)).data();
-          if (receipt != null) {
-            if (payload.entries.every(
-              (field) => receipt[field.key] == field.value,
-            )) {
-              return;
+        await _requests.run(
+          () => _user.firestore.runTransaction((transaction) async {
+            final receipt = (await transaction.get(operation)).data();
+            if (receipt != null) {
+              if (payload.entries.every(
+                (field) => receipt[field.key] == field.value,
+              )) {
+                return;
+              }
+              throw const LedgerFailure(
+                'This operation ID belongs to a different request.',
+              );
             }
-            throw const LedgerFailure(
-              'This operation ID belongs to a different request.',
+            // A matching receipt is authoritative even if the local clock moved.
+            intent.validate();
+            final balances = (await transaction.get(wallet)).data();
+            final previousDocument = await transaction.get(entry);
+            if (previousDocument.exists != intent.isEdit) {
+              throw const LedgerFailure(
+                'TrackX couldn’t verify this operation.',
+              );
+            }
+            final previous = original != null
+                ? _decodeEntry(await transaction.get(original))
+                : (intent.isEdit ? _decodeEntry(previousDocument) : null);
+            final cash = balances?['cashPaise'];
+            final digital = balances?['digitalPaise'];
+            final revision = balances?['revision'];
+            if (cash is! int ||
+                digital is! int ||
+                revision is! int ||
+                cash < 0 ||
+                cash > maxWalletPaise ||
+                digital < 0 ||
+                digital > maxWalletPaise ||
+                revision < 0 ||
+                revision >= 2147483647) {
+              throw const LedgerFailure(
+                'TrackX couldn’t verify the wallet balances.',
+              );
+            }
+            attemptedRevision = revision;
+            final mutation = planLedgerMutation(
+              intent,
+              cashPaise: cash,
+              digitalPaise: digital,
+              previous: previous,
             );
-          }
-          final balances = (await transaction.get(wallet)).data();
-          final previousDocument = await transaction.get(entry);
-          if (previousDocument.exists != intent.isEdit) {
-            throw const LedgerFailure('TrackX couldn’t verify this operation.');
-          }
-          final previous = intent.isEdit
-              ? _decodeEntry(previousDocument)
-              : null;
-          final cash = balances?['cashPaise'];
-          final digital = balances?['digitalPaise'];
-          final revision = balances?['revision'];
-          if (cash is! int ||
-              digital is! int ||
-              revision is! int ||
-              cash < 0 ||
-              cash > maxWalletPaise ||
-              digital < 0 ||
-              digital > maxWalletPaise ||
-              revision < 0 ||
-              revision >= 2147483647) {
-            throw const LedgerFailure(
-              'TrackX couldn’t verify the wallet balances.',
-            );
-          }
-          attemptedRevision = revision;
-          final mutation = planLedgerMutation(
-            intent,
-            cashPaise: cash,
-            digitalPaise: digital,
-            previous: previous,
-          );
-          final staged = mutation.entry;
-          final audit = FieldValue.serverTimestamp();
-          final entryFields = <String, Object?>{
-            'kind': staged.kind.name,
-            'wallet': staged.wallet.name,
-            if (staged.destination case final target?)
-              'destination': target.name,
-            'amountPaise': staged.amountPaise,
-            'adjustmentDirection': staged.adjustmentDirection,
-            'note': staged.note,
-            'occurredAt': occurredAt,
-            'updatedAt': audit,
-            'revision': expected + 1,
-            'lastOperationId': id,
-          };
-          if (previous == null) {
-            transaction.set(entry, {
-              ...entryFields,
-              'createdAt': audit,
-              'schemaVersion': 1,
+            final staged = mutation.entry;
+            final audit = FieldValue.serverTimestamp();
+            final entryFields = <String, Object?>{
+              'kind': staged.kind.name,
+              'wallet': staged.wallet.name,
+              if (staged.destination case final target?)
+                'destination': target.name,
+              'amountPaise': staged.amountPaise,
+              'adjustmentDirection': staged.adjustmentDirection,
+              'note': staged.note,
+              'occurredAt': occurredAt,
+              'updatedAt': audit,
+              'revision': staged.revision,
+              'reversesEntryId': ?staged.reversesEntryId,
+              'lastOperationId': id,
+            };
+            if (!intent.isEdit) {
+              transaction.set(entry, {
+                ...entryFields,
+                'createdAt': audit,
+                'schemaVersion': 1,
+              });
+            } else {
+              transaction.update(entry, entryFields);
+            }
+            if (original != null) {
+              transaction.update(original, {'reversedByEntryId': id});
+            }
+            transaction.update(wallet, {
+              if (mutation.cashDelta != 0)
+                'cashPaise': FieldValue.increment(mutation.cashDelta),
+              if (mutation.digitalDelta != 0)
+                'digitalPaise': FieldValue.increment(mutation.digitalDelta),
+              'revision': FieldValue.increment(1),
+              'lastOperationId': id,
+              'updatedAt': audit,
             });
-          } else {
-            transaction.update(entry, entryFields);
-          }
-          transaction.update(wallet, {
-            if (mutation.cashDelta != 0)
-              'cashPaise': FieldValue.increment(mutation.cashDelta),
-            if (mutation.digitalDelta != 0)
-              'digitalPaise': FieldValue.increment(mutation.digitalDelta),
-            'revision': FieldValue.increment(1),
-            'lastOperationId': id,
-            'updatedAt': audit,
-          });
-          transaction.set(operation, {...payload, 'createdAt': audit});
-        });
+            transaction.set(operation, {...payload, 'createdAt': audit});
+          }),
+        );
         return;
-      } on FirebaseException catch (error) {
-        if (error.code == 'permission-denied') {
+      } on FirestoreFailure catch (error) {
+        if (error.issue == FirestoreIssue.permission) {
           // A concurrent wallet change can invalidate the calculated delta
           // before Firestore applies its transaction preconditions.
           final revisionAtCommit = attemptedRevision;
@@ -345,8 +391,8 @@ class FirebaseLedgerRepository implements LedgerRepository {
             continue;
           }
           try {
-            final receipt = (await operation.get(
-              const GetOptions(source: Source.server),
+            final receipt = (await _requests.read(
+              () => operation.get(const GetOptions(source: Source.server)),
             )).data();
             if (receipt != null &&
                 payload.entries.every(
@@ -354,33 +400,33 @@ class FirebaseLedgerRepository implements LedgerRepository {
                 )) {
               return;
             }
-          } on FirebaseException {
-            throw const LedgerFailure(
-              'TrackX couldn’t authorize this transaction. Retry to confirm its status.',
-              uncertain: true,
-            );
+          } on FirestoreFailure catch (failure) {
+            throw _unconfirmed(failure);
           }
           throw const LedgerFailure(
             'TrackX couldn’t authorize this transaction.',
           );
         }
-        throw const LedgerFailure(
-          'TrackX couldn’t confirm the transaction. Retry to check its status.',
-          uncertain: true,
-        );
+        throw _unconfirmed(error);
       }
     }
   }
+
+  LedgerFailure _unconfirmed(FirestoreFailure error) => LedgerFailure(
+    '${error.message} Use Check transaction status to reconcile this operation.',
+    uncertain: true,
+  );
 
   Future<bool> _walletChanged(
     DocumentReference<Map<String, dynamic>> wallet,
     int revision,
   ) async {
     try {
-      final latest = (await wallet.get(const GetOptions(source: Source.server)))
-          .data()?['revision'];
+      final latest = (await _requests.read(
+        () => wallet.get(const GetOptions(source: Source.server)),
+      )).data()?['revision'];
       return latest is int && latest != revision;
-    } on FirebaseException {
+    } on FirestoreFailure {
       return false;
     }
   }

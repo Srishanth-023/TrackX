@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/core/firestore_requests.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_page.dart';
 import 'package:trackx/features/home/home_view_model.dart';
@@ -101,6 +102,64 @@ void main() {
     await tester.pumpAndSettle();
     final adjustment = find.widgetWithText(TextFormField, 'New balance');
     expect(tester.widget<TextFormField>(adjustment).controller!.text, '125.50');
+  });
+
+  testWidgets('the Undo snackbar reverses the latest exact transaction', (
+    tester,
+  ) async {
+    final ledger = _UnconfirmedLedger()..firstResponse.complete();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: NavigationBar(
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.home), label: 'Home'),
+              NavigationDestination(icon: Icon(Icons.list), label: 'Logs'),
+            ],
+          ),
+          body: HomePage(
+            viewModel: const HomeViewModel(
+              wallet: FakeWalletRepository(
+                WalletBalance(cashPaise: 12550, digitalPaise: 3200),
+              ),
+              profile: FakeProfileRepository('Sam'),
+            ),
+            hasSampleData: false,
+            ledger: ledger,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> credit(String value) async {
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Credit').hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Amount'),
+        value,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await credit('1.10');
+    await credit('2.01');
+    expect(find.text('Credited ₹2.01 to Cash.'), findsOneWidget);
+    final notice = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(notice.duration, const Duration(seconds: 9));
+    final saved = ledger.attempts.last;
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(ledger.attempts, hasLength(3));
+    final reversal = ledger.attempts.last;
+    expect(reversal.isReversal, isTrue);
+    expect(reversal.entryId, saved.operationId);
+    expect(reversal.expectedRevision, 0);
+    expect(reversal.amountPaise, 201);
+    expect(find.text('Transaction reversed.'), findsOneWidget);
   });
 
   testWidgets('transaction save stays reachable above the keyboard', (
@@ -229,4 +288,79 @@ void main() {
       expect(find.text('₹1.50'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Home preserves last confirmed balances cleanly and disables writes during Spark quota exhaustion',
+    (tester) async {
+      var failQuota = false;
+      final wallet = _ConfigurableWallet(
+        onRead: () async {
+          if (failQuota) throw const FirestoreFailure(FirestoreIssue.limited);
+          return const WalletBalance(cashPaise: 12000, digitalPaise: 34500);
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              viewModel: HomeViewModel(
+                wallet: wallet,
+                profile: const FakeProfileRepository('Sam'),
+              ),
+              hasSampleData: false,
+              ledger: _UnconfirmedLedger(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('₹465.00'), findsOneWidget);
+
+      failQuota = true;
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Database usage limits may have been reached. Your saved records remain intact. Try again later.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Showing your last confirmed balances. Refresh to continue recording.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('₹465.00'), findsOneWidget);
+      final credit = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Credit'),
+      );
+      expect(credit.onPressed, isNull);
+
+      failQuota = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Database usage limits may have been reached. Your saved records remain intact. Try again later.',
+        ),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Credit'))
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+}
+
+class _ConfigurableWallet implements WalletRepository {
+  _ConfigurableWallet({required this.onRead});
+  final Future<WalletBalance?> Function() onRead;
+
+  @override
+  Future<WalletBalance?> readBalance() => onRead();
 }

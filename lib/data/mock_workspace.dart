@@ -467,7 +467,7 @@ class _MockAccount {
         });
 
   bool commit(LedgerIntent intent) {
-    intent.validate();
+    intent.validateAt(intent.occurredAt);
     final payload = jsonEncode(intent.toRecoveryJson());
     final receipt = receipts[intent.operationId];
     if (receipt != null) {
@@ -476,8 +476,14 @@ class _MockAccount {
         'This operation ID belongs to a different request.',
       );
     }
+    intent.validate();
     if (profile == null) {
       throw const LedgerFailure('Finish setting up your mock profile.');
+    }
+    if (!intent.isEdit && entries.containsKey(intent.resultEntryId)) {
+      throw const LedgerFailure(
+        'This operation ID belongs to a different request.',
+      );
     }
     final mutation = planLedgerMutation(
       intent,
@@ -488,6 +494,9 @@ class _MockAccount {
     cashPaise += mutation.cashDelta;
     digitalPaise += mutation.digitalDelta;
     entries[mutation.entry.id] = mutation.entry;
+    if (mutation.reversedOriginal case final original?) {
+      entries[original.id] = original;
+    }
     receipts[intent.operationId] = payload;
     _sortedEntries = null;
     return true;
@@ -511,6 +520,8 @@ class _MockAccount {
         'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
         'revision': entry.revision,
         'adjustmentDirection': entry.adjustmentDirection,
+        'reversesEntryId': ?entry.reversesEntryId,
+        'reversedByEntryId': ?entry.reversedByEntryId,
       }),
     ),
     'receipts': receipts,
@@ -545,6 +556,8 @@ class _MockAccount {
           ),
           revision: entry['revision'] as int,
           adjustmentDirection: entry['adjustmentDirection'] as int,
+          reversesEntryId: entry['reversesEntryId'] as String?,
+          reversedByEntryId: entry['reversedByEntryId'] as String?,
         ),
       );
     }),

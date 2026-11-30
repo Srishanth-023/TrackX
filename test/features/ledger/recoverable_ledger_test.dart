@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/core/firestore_requests.dart';
 import 'package:trackx/data/recoverable_ledger.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 
@@ -23,15 +27,34 @@ class _Store implements PendingLedgerStore {
 }
 
 class _ReceiptedLedger implements LedgerRepository {
-  _ReceiptedLedger(this.store);
+  _ReceiptedLedger(this.store, {this.requests});
 
   final _Store store;
   final receipts = <String>{};
+  final FirestoreRequests? requests;
+  int mutations = 0;
   bool loseResponse = true;
 
   @override
   Future<void> commit(LedgerIntent intent) async {
     expect(store.value, contains(intent.operationId));
+    final requestGate = requests;
+    if (requestGate != null) {
+      try {
+        await requestGate.run(() async {
+          if (receipts.add(intent.operationId)) mutations++;
+          if (loseResponse) {
+            throw FirebaseException(
+              plugin: 'cloud_firestore',
+              code: 'resource-exhausted',
+            );
+          }
+        });
+      } on FirestoreFailure catch (error) {
+        throw LedgerFailure(error.message, uncertain: true);
+      }
+      return;
+    }
     receipts.add(intent.operationId);
     if (loseResponse) {
       throw const LedgerFailure('Response lost.', uncertain: true);
@@ -60,6 +83,115 @@ LedgerIntent _intent({bool transfer = false}) => LedgerIntent(
 );
 
 void main() {
+  test(
+    'quota interruption keeps the exact pending receipt until recovery',
+    () async {
+      var now = DateTime.utc(2026, 11, 30);
+      final requests = FirestoreRequests(now: () => now);
+      final store = _Store();
+      final server = _ReceiptedLedger(store, requests: requests);
+      final intent = _intent(transfer: true);
+      final uncertain = throwsA(
+        isA<LedgerFailure>().having(
+          (error) => error.uncertain,
+          'uncertain',
+          isTrue,
+        ),
+      );
+      await expectLater(
+        RecoverableLedger(server, store).commit(intent),
+        uncertain,
+      );
+
+      final restored = RecoverableLedger(server, store);
+      final pending = (await restored.loadPending())!;
+      expect(pending.toRecoveryJson(), intent.toRecoveryJson());
+      server.loseResponse = false;
+      await expectLater(restored.commit(pending), uncertain);
+      expect(server.mutations, 1);
+      expect(await restored.loadPending(), isNotNull);
+
+      now = now.add(const Duration(seconds: 80));
+      await restored.commit(pending);
+      expect(server.mutations, 1);
+      expect(server.receipts, {intent.operationId});
+      expect(await restored.loadPending(), isNull);
+    },
+  );
+  test(
+    'a pending reversal can replay its original payload after restart',
+    () async {
+      final store = _Store();
+      final server = _ReceiptedLedger(store);
+      final original = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.reversal,
+        wallet: WalletKind.digital,
+        amountPaise: 425,
+        note: '',
+        occurredAt: DateTime.utc(2024, 2, 29),
+        entryId: LedgerIntent.newOperationId(),
+        expectedRevision: 3,
+      );
+      await expectLater(
+        RecoverableLedger(server, store).commit(original),
+        throwsA(
+          isA<LedgerFailure>().having(
+            (error) => error.uncertain,
+            'uncertain',
+            isTrue,
+          ),
+        ),
+      );
+      final restored = RecoverableLedger(server, store);
+      final pending = (await restored.loadPending())!;
+      expect(pending.toRecoveryJson(), original.toRecoveryJson());
+      server.loseResponse = false;
+      await restored.commit(pending);
+      expect(server.receipts, {original.operationId});
+      expect(await restored.loadPending(), isNull);
+    },
+  );
+
+  test(
+    'a malformed record stays intact and reports an uncertain recovery failure',
+    () async {
+      final store = _Store();
+      final server = _ReceiptedLedger(store);
+      final raw = jsonEncode({
+        ..._intent().toRecoveryJson(),
+        'amountPaise': 'wrong type',
+      });
+      store.value = raw;
+      await expectLater(
+        RecoverableLedger(server, store).loadPending(),
+        throwsA(
+          isA<LedgerFailure>().having(
+            (error) => error.uncertain,
+            'uncertain',
+            isTrue,
+          ),
+        ),
+      );
+      expect(store.value, raw);
+      expect(server.receipts, isEmpty);
+    },
+  );
+
+  test('a device clock change never hides a persisted operation awaiting confirmation', () async {
+    final store = _Store();
+    final server = _ReceiptedLedger(store);
+    final raw = jsonEncode({
+      ..._intent().toRecoveryJson(),
+      'occurredAt': DateTime.now()
+          .add(const Duration(days: 1))
+          .millisecondsSinceEpoch,
+    });
+    store.value = raw;
+    expect(await RecoverableLedger(server, store).loadPending(), isNotNull);
+    expect(store.value, raw);
+  });
+
   test(
     'the restored pending transfer retains the other wallet and canonical ID',
     () async {

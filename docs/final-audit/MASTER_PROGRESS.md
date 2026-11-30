@@ -1,4 +1,19 @@
-# TrackX final hardening progress
+# TrackX engineering progress
+
+## Updates, Spark quota and compatibility · 30 November 2026
+
+Start from the current `feature/transaction-undo` working tree at `17c66b4`. Earlier Undo and export edits were already present. Keep them and the local APK archives.
+
+| Stage | Status |
+| --- | --- |
+| Updates | Production lifecycle, Settings NavigationBar update badge, Settings card, package/cert checks, GitHub metadata & `trackx-update.json` validation, retry/rate-limit throttling, browser handoff confirmation, and builder manifest implemented and tested in `app_updates_test.dart`. |
+| Spark quota | Shared `FirestoreRequests` cooldown, `quota-exceeded` auth mapping, bounded retries, and stale/read-only UI handling (Home/Analytics/Logs with safe `FutureBuilder` `.ignore()` guards) implemented and verified. Rules suite passed 22/22 cases (`0` skipped). |
+| Upgrade preservation | Release floor pinned to archived signed `0.1.1+5`. `aapt`, `apksigner`, and SHA-256 verified the actual APK, legacy v1 storage/mock/export compatibility retained, and existing storage formats preserved. |
+| Maintenance and final regression | Completed: `dart format` (`0` changes across 74 files), `flutter analyze` (`0` issues), Flutter suite (`125` passed), Android integration suites (`mock_workspace_test.dart` 2/2 and `firebase_emulator_test.dart` 1/1 on `emulator-5568`), unsigned isolation build (`0.1.2+6`, AOT/DEX `HITS: []`), mock Testing build, archive verify (`42` legacy, `4` Testing, `2` Production APKs), SDK pin (`Flutter 3.47.8`, `Dart 3.13.7`), OSV (`0` of 49 Pub packages), npm audit (`14` moderate, `0` high/critical), and `git diff --check`. |
+
+Production deployment and a new signed production upgrade require a reviewed build and the owner’s signing key. The archived builds remain available.
+
+## Historical final hardening audit
 
 Start from `312a4cb` on local branch `feature/final-hardening`. The working tree was clean at the start. Keep the existing release archives and recovered signed `0.1.1+3` APK and symbols.
 

@@ -682,6 +682,62 @@ void main() {
     await ledger.commit(incoming);
     await checkTransferred(cashBefore, digitalBefore);
 
+    // The latest confirmation targets the exact transaction written by Home.
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+    await tester.pumpAndSettle();
+    await waitFor(find.widgetWithText(FilledButton, 'Credit').hitTestable());
+    await submit('Credit');
+    await fill('Amount', '0.01');
+    await fill('Note (optional)', 'Immediate reversal fixture');
+    await submit('Save');
+    final undoAction = find.widgetWithText(SnackBarAction, 'Undo');
+    await waitFor(undoAction);
+    await tester.tap(undoAction);
+    await tester.pumpAndSettle();
+    await waitFor(find.text('Transaction reversed.'));
+    await checkTransferred(cashBefore, digitalBefore);
+    final credited = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.note == 'Immediate reversal fixture',
+    );
+    expect(credited.reversedByEntryId, isNotNull);
+
+    final debitFixture = LedgerIntent(
+      operationId: LedgerIntent.newOperationId(),
+      kind: EntryKind.debit,
+      wallet: WalletKind.cash,
+      amountPaise: 1,
+      note: 'Recovery reversal fixture',
+      occurredAt: DateTime.now(),
+    );
+    await ledger.commit(debitFixture);
+    final debitEntry = (await ledger.fetchPage()).entries.singleWhere(
+      (entry) => entry.id == debitFixture.operationId,
+    );
+    final reversal = LedgerIntent.reverse(debitEntry);
+    await expectLater(
+      RecoverableLedger(_LostResponse(ledger), store).commit(reversal),
+      throwsA(
+        isA<LedgerFailure>().having(
+          (error) => error.uncertain,
+          'uncertain',
+          isTrue,
+        ),
+      ),
+    );
+    await checkTransferred(cashBefore, digitalBefore);
+    final restoredLedger = RecoverableLedger(ledger, store);
+    final pendingReversal = (await restoredLedger.loadPending())!;
+    expect(pendingReversal.toRecoveryJson(), reversal.toRecoveryJson());
+    await restoredLedger.commit(pendingReversal);
+    expect(await store.read(), isNull);
+    await checkTransferred(cashBefore, digitalBefore);
+    expect(
+      (await ledger.fetchPage()).entries.where(
+        (entry) => entry.reversesEntryId == debitEntry.id,
+      ),
+      hasLength(1),
+    );
+
     final source = ledger.exportFor(
       () => auth.currentUser?.uid == uid,
       environment: 'emulator',
@@ -696,7 +752,36 @@ void main() {
     expect(backup.receipts, authoritative.revision);
     expect(backup.transactions, greaterThan(0));
 
-    if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
+    if (const bool.fromEnvironment('TRACKX_TEST_REVERSAL_RESTART')) {
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+      await tester.pumpAndSettle();
+      final original = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.digital,
+        amountPaise: 50,
+        note: 'Process reversal fixture',
+        occurredAt: DateTime.now(),
+      );
+      await ledger.commit(original);
+      final entry = (await ledger.fetchPage()).entries.singleWhere(
+        (entry) => entry.id == original.operationId,
+      );
+      final undo = LedgerIntent.reverse(entry);
+      await expectLater(
+        RecoverableLedger(_LostResponse(ledger), store).commit(undo),
+        throwsA(
+          isA<LedgerFailure>().having(
+            (error) => error.uncertain,
+            'uncertain',
+            isTrue,
+          ),
+        ),
+      );
+      await checkTransferred(cashBefore, digitalBefore);
+      expect(await store.read(), contains(undo.operationId));
+      leaveRecoveryFixture = true;
+    } else if (const bool.fromEnvironment('TRACKX_AUDIT_KEEP_RECOVERY')) {
       final processFixture = LedgerIntent(
         operationId: LedgerIntent.newOperationId(),
         kind: EntryKind.credit,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../core/firestore_requests.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
@@ -58,7 +59,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.active) _result = _load();
+    if (widget.active) _result = _load()..ignore();
   }
 
   @override
@@ -75,7 +76,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       _generation++;
       _result = null;
     }
-    if (widget.active && _result == null) _result = _load();
+    if (widget.active && _result == null) _result = _load()..ignore();
   }
 
   String _cacheKey(ReportPeriod period, DateWindow window) =>
@@ -138,7 +139,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     setState(() {
       _period = period;
       _anchor = anchor;
-      _result = _load(forceRefresh: forceRefresh);
+      _result = _load(forceRefresh: forceRefresh)..ignore();
     });
     if (periodChanged) widget.onPeriodChanged?.call(period);
   }
@@ -257,15 +258,36 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             final result = snapshot.data;
             if (result == null) {
               final error = snapshot.error;
-              return FinanceState(
-                icon: Icons.cloud_off_outlined,
-                title: error is LedgerFailure
-                    ? error.message
-                    : 'This report is unavailable.',
-                action: TextButton(
-                  onPressed: () => _change(_period, _anchor),
-                  child: const Text('Refresh report'),
-                ),
+              final cached = _reportCache[_cacheKey(_period, window)];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FinanceState(
+                    icon: Icons.cloud_off_outlined,
+                    title: switch (error) {
+                      LedgerFailure(:final message) ||
+                      FirestoreFailure(:final message) => message,
+                      _ => 'This report is unavailable.',
+                    },
+                    detail: cached == null
+                        ? null
+                        : 'Showing the last loaded report for this period.',
+                    action: TextButton(
+                      onPressed: () =>
+                          _change(_period, _anchor, forceRefresh: true),
+                      child: const Text('Refresh report'),
+                    ),
+                  ),
+                  if (cached != null) ...[
+                    const SizedBox(height: TrackXSpace.m),
+                    _CashFlowContent(
+                      period: _period,
+                      report: cached,
+                      balance: _cachedBalance,
+                      onRecordTransaction: null,
+                    ),
+                  ],
+                ],
               );
             }
             return _CashFlowContent(

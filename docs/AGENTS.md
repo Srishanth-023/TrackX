@@ -44,6 +44,9 @@ Before each phase: summarize scope, prerequisites, open decisions, files expecte
 
 ## 4. Definition of done
 
+- Keep Production package identity, signing certificate and monotonic Android build codes compatible with published APKs. Update the verified release floor only from inspected artifacts. Verify the public manifest against the corresponding APK and archive metadata. See [updates](UPDATE_SYSTEM.md) and [upgrade compatibility](UPGRADE_COMPATIBILITY.md).
+- Preserve account-scoped stale-state labels, bounded Firestore reads and receipt reconciliation across quota failures. Never retry an uncertain ledger write with a new operation ID. See [Spark handling](FIREBASE_QUOTA_HANDLING.md) and [maintenance](MAINTENANCE_GUIDE.md).
+
 - Acceptance criteria met, no unrelated changes, no undocumented assumptions.
 - `dart format --output=none --set-exit-if-changed .`, `flutter analyze`, `flutter test` pass; platform builds and integration tests as applicable.
 - Firestore Rules tests prove unauthorized and malformed writes fail, atomic valid operations pass, independent balance write fails; test retries, conflicts and duplicate submission.

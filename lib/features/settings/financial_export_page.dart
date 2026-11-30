@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
-import '../../app/trackx_header.dart';
+import '../../core/firestore_requests.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
@@ -21,12 +21,11 @@ enum _Period {
 }
 
 enum _ReportFormat {
-  csv('CSV', 'Spreadsheet-compatible report'),
-  json('JSON', 'Structured transaction data');
+  csv('CSV'),
+  json('JSON');
 
-  const _ReportFormat(this.label, this.description);
+  const _ReportFormat(this.label);
   final String label;
-  final String description;
 }
 
 enum _ExportAction {
@@ -198,6 +197,9 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     try {
       message = await task();
     } on ExportFailure catch (failure) {
+      message = failure.message;
+      error = true;
+    } on FirestoreFailure catch (failure) {
       message = failure.message;
       error = true;
     } on PlatformException catch (failure) {
@@ -459,74 +461,83 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: Scaffold(
+      appBar: AppBar(
+        toolbarHeight: MediaQuery.textScalerOf(context)
+            .scale(52)
+            .clamp(kToolbarHeight, double.infinity),
+        leading: IconButton(
+          icon: const BackButtonIcon(),
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          onPressed: _busy ? null : () => Navigator.maybePop(context),
+        ),
+        title: const Text('Export & backup', maxLines: 2),
+      ),
       body: SafeArea(
+        top: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 580),
             child: ListView(
-              padding: const EdgeInsets.all(TrackXSpace.gutter),
+              scrollDirection: Axis.vertical,
+              padding: const EdgeInsets.fromLTRB(
+                TrackXSpace.m,
+                TrackXSpace.xs,
+                TrackXSpace.m,
+                TrackXSpace.m,
+              ),
               children: [
-                TrackXHeader(
-                  title: 'Export & backup',
-                  subtitle: 'Manage and protect your financial records.',
-                  leading: IconButton(
-                    icon: const BackButtonIcon(),
-                    tooltip: MaterialLocalizations.of(context)
-                        .backButtonTooltip,
-                    onPressed: _busy ? null : () => Navigator.maybePop(context),
-                  ),
-                ),
-                const SizedBox(height: TrackXSpace.l),
                 FinancePanel(
+                  padding: const EdgeInsets.all(TrackXSpace.m),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const _ExportSectionHeading(
                         icon: Icons.description_outlined,
                         title: 'Transaction reports',
-                        description: 'Choose which transactions to include and a file format.',
                       ),
-                      const SizedBox(height: TrackXSpace.l),
-                      _ExportSelection(
-                        label: 'Reporting period',
-                        value: _period.label,
-                        onTap: _busy ? null : _selectPeriod,
+                      const SizedBox(height: TrackXSpace.s),
+                      _ExportFieldPair(
+                        first: _ExportSelection(
+                          label: 'Reporting period',
+                          value: _period.label,
+                          onTap: _busy ? null : _selectPeriod,
+                        ),
+                        second: _ExportSelection(
+                          label: 'Transaction type',
+                          value: _kind?.label ?? 'All types',
+                          onTap: _busy ? null : _selectKind,
+                        ),
                       ),
                       if (_period == _Period.custom) ...[
                         const SizedBox(height: TrackXSpace.s),
-                        _dateControl(
-                          context,
-                          'Start date',
-                          _startDate,
-                          start: true,
-                        ),
-                        const SizedBox(height: TrackXSpace.s),
-                        _dateControl(
-                          context,
-                          'End date',
-                          _endDate,
-                          start: false,
+                        _ExportFieldPair(
+                          first: _dateControl(
+                            context,
+                            'Start date',
+                            _startDate,
+                            start: true,
+                          ),
+                          second: _dateControl(
+                            context,
+                            'End date',
+                            _endDate,
+                            start: false,
+                          ),
                         ),
                       ],
-                      const SizedBox(height: TrackXSpace.m),
-                      _ExportSelection(
-                        label: 'Transaction type',
-                        value: _kind?.label ?? 'All types',
-                        onTap: _busy ? null : _selectKind,
-                      ),
-                      const SizedBox(height: TrackXSpace.l),
+                      const SizedBox(height: TrackXSpace.s),
                       Text(
                         'File format',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
+                      const SizedBox(height: TrackXSpace.xs),
+                      _formatOptions(context),
                       const SizedBox(height: TrackXSpace.s),
-                      _formatOptions(),
-                      const SizedBox(height: TrackXSpace.l),
                       const _ExportNotice(
                         icon: Icons.info_outline,
-                        message: 'CSV and JSON contain unencrypted financial amounts and notes.',
+                        message: 'Report files are unencrypted.',
                       ),
-                      const SizedBox(height: TrackXSpace.m),
+                      const SizedBox(height: TrackXSpace.s),
                       _feedback(report: true),
                       FilledButton.icon(
                         onPressed: _busy
@@ -538,17 +549,17 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: TrackXSpace.l),
+                const SizedBox(height: TrackXSpace.s),
                 FinancePanel(
+                  padding: const EdgeInsets.all(TrackXSpace.m),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const _ExportSectionHeading(
                         icon: Icons.shield_outlined,
                         title: 'Encrypted backup',
-                        description: 'Save both wallets, transaction history, and receipts. Keep the passphrase to inspect the file later.',
                       ),
-                      const SizedBox(height: TrackXSpace.l),
+                      const SizedBox(height: TrackXSpace.s),
                       _feedback(report: false),
                       FutureBuilder<bool>(
                         future: _encryption,
@@ -614,30 +625,74 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     onTap: _busy ? null : () => _pickDate(start: start),
   );
 
-  Widget _formatOptions() => LayoutBuilder(
-    builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final sideBySide = width >= MediaQuery.textScalerOf(context).scale(260);
-      return Wrap(
-        spacing: TrackXSpace.s,
-        runSpacing: TrackXSpace.s,
-        children: [
-          for (final format in _ReportFormat.values)
-            SizedBox(
-              width: sideBySide ? (width - TrackXSpace.s) / 2 : width,
-              child: _ExportSelection(
-                label: format.label,
-                value: format.description,
-                selected: _format == format,
-                icon: _format == format ? Icons.check_circle_outline : null,
-                onTap: _busy
+  Widget _formatOptions(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        for (final (index, format) in _ReportFormat.values.indexed) ...[
+          if (index > 0) const SizedBox(width: TrackXSpace.s),
+          Expanded(
+            child: Semantics(
+              selected: _format == format,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _format == format
+                      ? colors.onPrimaryContainer
+                      : colors.onSurface,
+                  backgroundColor: _format == format
+                      ? colors.primaryContainer
+                      : colors.surface,
+                  side: BorderSide(
+                    color: _format == format ? colors.primary : colors.outline,
+                    width: _format == format ? 2 : 1,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TrackXSpace.s,
+                  ),
+                ),
+                onPressed: _busy
                     ? null
                     : () => setState(() {
                         _format = format;
                         _clearReportStatus();
                       }),
+                child: Text(format.label),
               ),
             ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ExportFieldPair extends StatelessWidget {
+  const _ExportFieldPair({required this.first, required this.second});
+
+  final Widget first;
+  final Widget second;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth >= MediaQuery.textScalerOf(context).scale(256)) {
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: first),
+              const SizedBox(width: TrackXSpace.s),
+              Expanded(child: second),
+            ],
+          ),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          first,
+          const SizedBox(height: TrackXSpace.s),
+          second,
         ],
       );
     },
@@ -645,24 +700,18 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
 }
 
 class _ExportSectionHeading extends StatelessWidget {
-  const _ExportSectionHeading({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
+  const _ExportSectionHeading({required this.icon, required this.title});
 
   final IconData icon;
   final String title;
-  final String description;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FinanceIcon(icon),
         const SizedBox(width: TrackXSpace.m),
-        Expanded(child: FinanceHeading(title, description: description)),
+        Expanded(child: FinanceHeading(title)),
       ],
     );
   }
@@ -674,32 +723,26 @@ class _ExportSelection extends StatelessWidget {
     required this.value,
     required this.onTap,
     this.icon = Icons.expand_more_rounded,
-    this.selected,
   });
 
   final String label;
   final String value;
-  final IconData? icon;
-  final bool? selected;
+  final IconData icon;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final active = selected == true;
-    final border = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
-      side: BorderSide(color: active ? colors.primary : colors.outlineVariant),
-    );
-    final foreground = active ? colors.onPrimaryContainer : colors.onSurface;
     return Semantics(
       button: true,
-      selected: selected,
       enabled: onTap != null,
       child: Material(
-        color: active ? colors.primaryContainer : colors.surfaceContainerLow,
-        shape: border,
+        color: colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+          side: BorderSide(color: colors.outlineVariant),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -707,37 +750,23 @@ class _ExportSelection extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: TrackXSpace.tap),
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: TrackXSpace.m,
-                vertical: TrackXSpace.s,
+                horizontal: TrackXSpace.s,
+                vertical: TrackXSpace.xs,
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          label,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: foreground,
-                          ),
-                        ),
-                        const SizedBox(height: TrackXSpace.xs),
-                        Text(
-                          value,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: selected != null && !active
-                                ? colors.onSurfaceVariant
-                                : foreground,
-                          ),
-                        ),
+                        Text(label, style: theme.textTheme.labelMedium),
+                        Text(value, style: theme.textTheme.bodyMedium),
                       ],
                     ),
                   ),
-                  if (icon case final glyph?) ...[
-                    const SizedBox(width: TrackXSpace.s),
-                    Icon(glyph, size: 20, color: foreground),
-                  ],
+                  const SizedBox(width: TrackXSpace.xs),
+                  Icon(icon, size: 18, color: colors.onSurfaceVariant),
                 ],
               ),
             ),
@@ -774,7 +803,7 @@ class _ExportNotice extends StatelessWidget {
           borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(TrackXSpace.m),
+          padding: const EdgeInsets.all(TrackXSpace.s),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -850,7 +879,7 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
         children: [
           Text(
             widget.create
-                ? 'Use 12 to 128 characters and store the passphrase separately from the backup.'
+                ? 'The backup includes wallets, transactions, and receipts. Use 12 to 128 characters and store the passphrase separately.'
                 : 'Enter the passphrase you used to create this backup.',
           ),
           const SizedBox(height: TrackXSpace.m),

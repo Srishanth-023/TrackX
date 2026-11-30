@@ -73,13 +73,11 @@ class _AuthLandingState extends State<AuthLanding> {
     FocusScope.of(context).unfocus();
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _password.clear();
-    _cooldownTimer?.cancel();
     setState(() {
       _mode = mode;
       _showPassword = false;
       _submittedOnce = false;
       _resetSent = false;
-      _resetCooldown = 0;
       _status = null;
       _statusIsSuccess = false;
     });
@@ -195,10 +193,10 @@ class _AuthLandingState extends State<AuthLanding> {
       _AuthMode.reset => (
         mockReset
             ? 'Set mock password'
+            : _resetCooldown > 0
+            ? 'Resend in ${_resetCooldown}s'
             : _resetSent
-            ? (_resetCooldown > 0
-                  ? 'Resend in ${_resetCooldown}s'
-                  : 'Resend reset link')
+            ? 'Resend reset link'
             : 'Reset password',
         mockReset ? 'Saving…' : 'Sending link…',
       ),

@@ -34,6 +34,77 @@ void main() {
   final ledgerFailure = throwsA(isA<LedgerFailure>());
 
   test(
+    'mock reversals survive reopen and preserve auditable backups and reports',
+    () async {
+      final storage = _MemoryStorage();
+      final workspace = await MockWorkspace.open(storage);
+      final uid = await workspace.createAccount(email, password);
+      await workspace.initialize(uid, ProfileDraft('alex', 'Alex'));
+      final ledger = workspace.ledgerFor(uid);
+      final credit = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.cash,
+        amountPaise: 501,
+        note: '',
+        occurredAt: DateTime.now(),
+      );
+      await ledger.commit(credit);
+      final original = (await ledger.fetchPage()).entries.single;
+      final undo = LedgerIntent.reverse(original);
+      await Future.wait([ledger.commit(undo), ledger.commit(undo)]);
+      await expectLater(
+        ledger.commit(LedgerIntent.reverse(original)),
+        ledgerFailure,
+      );
+      final reopened = await MockWorkspace.open(storage);
+      final source = reopened.exportFor(uid);
+      final bytes = await source.backup('unit');
+      final preview = inspectBackup(bytes, source.identity);
+      final damaged = jsonDecode(utf8.decode(bytes)) as Map;
+      final damagedRows = damaged['transactions'] as List;
+      final reversalRow = damagedRows.singleWhere(
+        (row) => row['id'] == undo.operationId,
+      ) as Map;
+      reversalRow['reversesEntryId'] = LedgerIntent.newOperationId();
+      expect(
+        () => inspectBackup(
+          Uint8List.fromList(utf8.encode(jsonEncode(damaged))),
+          source.identity,
+        ),
+        throwsA(isA<ExportFailure>()),
+      );
+      expect(preview.cashPaise, 0);
+      expect(preview.transactions, 2);
+      expect(preview.receipts, 2);
+      final report = jsonDecode(
+        utf8.decode(await source.report(csv: false, appVersion: 'unit')),
+      ) as Map;
+      final rows = report['transactions'] as List;
+      expect(
+        rows.singleWhere(
+          (row) => row['id'] == original.id,
+        )['reversedByEntryId'],
+        undo.operationId,
+      );
+      expect(
+        rows.singleWhere(
+          (row) => row['id'] == undo.operationId,
+        )['reversesEntryId'],
+        original.id,
+      );
+      final csv = utf8.decode(
+        await source.report(csv: true, appVersion: 'unit'),
+      );
+      expect(
+        csv,
+        contains('reverses_entry_id,reversed_by_entry_id,reversal_direction'),
+      );
+      expect(csv, contains('"reversal"'));
+    },
+  );
+
+  test(
     'backup reconciles an edited transfer and rejects foreign or changed data',
     () async {
       final workspace = await MockWorkspace.open(_MemoryStorage());
@@ -367,4 +438,118 @@ void main() {
     );
     await reopened.signIn(MockWorkspace.demoEmail, MockWorkspace.demoPassword);
   });
+
+  test(
+    'opens legacy v1 mock snapshots omitting demoSeeded and reversal fields',
+    () async {
+      final storage = _MemoryStorage();
+      const uid = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+      const entryId = 'b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+      storage.payload = jsonEncode({
+        'version': 1,
+        'uid': uid,
+        'accounts': {
+          uid: {
+            'email': 'legacy@example.test',
+            'salt': 'legacy-salt',
+            'digest': Object.hash('legacy-pass', 'legacy-salt').toString(),
+            'username': 'legacy',
+            'nickname': 'Legacy',
+            'cashPaise': 1500,
+            'digitalPaise': 250,
+            'entries': {
+              entryId: {
+                'kind': 'credit',
+                'wallet': 'cash',
+                'destination': null,
+                'amountPaise': 1500,
+                'note': 'Legacy cash',
+                'occurredAt': DateTime.utc(2025, 6, 1).millisecondsSinceEpoch,
+                'revision': 0,
+                'adjustmentDirection': 0,
+              },
+            },
+            'receipts': {
+              entryId: jsonEncode({
+                'operationId': entryId,
+                'kind': 'credit',
+                'wallet': 'cash',
+                'amountPaise': 1500,
+                'note': 'Legacy cash',
+                'occurredAt': DateTime.utc(2025, 6, 1).millisecondsSinceEpoch,
+              }),
+            },
+          },
+        },
+      });
+
+      final reopened = await MockWorkspace.open(storage);
+      expect((await reopened.watch().first).uid, uid);
+      final home = await reopened.homeFor(uid).load();
+      expect(home.balance?.cashPaise, 1500);
+      expect(home.balance?.digitalPaise, 250);
+      final entries = (await reopened.ledgerFor(uid).fetchPage()).entries;
+      expect(entries, hasLength(1));
+      expect(entries.single.note, 'Legacy cash');
+      expect(entries.single.reversedByEntryId, isNull);
+      expect(entries.single.reversesEntryId, isNull);
+    },
+  );
+
+  test(
+    'opens legacy v1 mock snapshots omitting demoSeeded and reversal fields',
+    () async {
+      final storage = _MemoryStorage();
+      const uid = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+      const entryId = 'b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+      storage.payload = jsonEncode({
+        'version': 1,
+        'uid': uid,
+        'accounts': {
+          uid: {
+            'email': 'legacy@example.test',
+            'salt': 'legacy-salt',
+            'digest': Object.hash('legacy-pass', 'legacy-salt').toString(),
+            'username': 'legacy',
+            'nickname': 'Legacy',
+            'cashPaise': 1500,
+            'digitalPaise': 250,
+            'entries': {
+              entryId: {
+                'kind': 'credit',
+                'wallet': 'cash',
+                'destination': null,
+                'amountPaise': 1500,
+                'note': 'Legacy cash',
+                'occurredAt': DateTime.utc(2025, 6, 1).millisecondsSinceEpoch,
+                'revision': 0,
+                'adjustmentDirection': 0,
+              },
+            },
+            'receipts': {
+              entryId: jsonEncode({
+                'operationId': entryId,
+                'kind': 'credit',
+                'wallet': 'cash',
+                'amountPaise': 1500,
+                'note': 'Legacy cash',
+                'occurredAt': DateTime.utc(2025, 6, 1).millisecondsSinceEpoch,
+              }),
+            },
+          },
+        },
+      });
+
+      final reopened = await MockWorkspace.open(storage);
+      expect((await reopened.watch().first).uid, uid);
+      final home = await reopened.homeFor(uid).load();
+      expect(home.balance?.cashPaise, 1500);
+      expect(home.balance?.digitalPaise, 250);
+      final entries = (await reopened.ledgerFor(uid).fetchPage()).entries;
+      expect(entries, hasLength(1));
+      expect(entries.single.note, 'Legacy cash');
+      expect(entries.single.reversedByEntryId, isNull);
+      expect(entries.single.reversesEntryId, isNull);
+    },
+  );
 }

@@ -122,6 +122,135 @@ async function checkWallet(wallet, cashPaise, digitalPaise, totalPaise) {
   assert.equal(saved.cashPaise + saved.digitalPaise, totalPaise);
 }
 
+// Reversal fixtures use the same four-document atomic write as the app.
+function reversalDocuments(firestore, uid, index, original, options = {}) {
+  const { expected = 0, amount = 100, cash = 0, digital = 0, revision = 2,
+    name = 'cash', direction = -1 } = options;
+  const reversal = ledgerDocuments(firestore, uid, index, {
+    kind: 'reversal', name, amount, direction, cash, digital, revision,
+  });
+  reversal.original = original.entry;
+  reversal.entryValues.reversesEntryId = original.id;
+  Object.assign(reversal.receiptValues, {
+    action: 'reverse', reversesEntryId: original.id, expectedRevision: expected,
+  });
+  return reversal;
+}
+
+function writeReversal(firestore, reversal) {
+  const batch = writeLedger(writeBatch(firestore), reversal);
+  return batch.update(reversal.original, { reversedByEntryId: reversal.id });
+}
+
+test('a reversal uses the exact inverse and preserves the original and both receipts', async () => {
+  const uid = 'reversal-owner';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const credit = ledgerDocuments(firestore, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(firestore), credit).commit());
+  const original = (await getDocFromServer(credit.entry)).data();
+  const originalReceipt = (await getDocFromServer(credit.operation)).data();
+  const reversal = reversalDocuments(firestore, uid, 2, credit);
+
+  await assertFails(updateDoc(credit.entry, { reversedByEntryId: reversal.id }));
+  await assertFails(writeLedger(writeBatch(firestore), reversal).commit());
+  await assertSucceeds(writeReversal(firestore, reversal).commit());
+  await checkWallet(credit.wallet, 0, 0, 0);
+  const marked = (await getDocFromServer(credit.entry)).data();
+  assert.deepEqual(marked, { ...original, reversedByEntryId: reversal.id });
+  assert.deepEqual((await getDocFromServer(credit.operation)).data(), originalReceipt);
+  assert.equal((await getDocFromServer(reversal.operation)).get('reversesEntryId'), credit.id);
+  await assertFails(updateDoc(reversal.operation, { amountPaise: 101 }));
+  await assertFails(writeReversal(firestore, reversal).commit());
+  await assertFails(writeReversal(firestore,
+    reversalDocuments(firestore, uid, 3, credit, { revision: 3 })).commit());
+  await assertFails(deleteDoc(credit.entry));
+  await assertFails(deleteDoc(reversal.entry));
+  const edit = ledgerDocuments(firestore, uid, 4, { revision: 3, cash: 1, amount: 101 });
+  edit.entry = credit.entry;
+  Object.assign(edit.entryValues, { createdAt: original.createdAt, revision: 1 });
+  Object.assign(edit.receiptValues, {
+    action: 'edit', entryId: credit.id, expectedRevision: 0, resultRevision: 1,
+  });
+  await assertFails(writeLedger(writeBatch(firestore), edit).commit());
+  await checkWallet(credit.wallet, 0, 0, 0);
+});
+
+test('reversal rejects wrong amount, wrong wallet, wrong revision and a foreign account', async () => {
+  const uid = 'reversal-policies';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+  const credit = ledgerDocuments(firestore, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(firestore), credit).commit());
+  for (const options of [
+    { amount: 99, cash: 1 }, { direction: 1, cash: 200 },
+    { expected: 1 }, { name: 'digital', cash: 100, digital: -100 },
+  ]) {
+    await assertFails(writeReversal(firestore,
+      reversalDocuments(firestore, uid, 2, credit, options)).commit());
+  }
+  const foreign = environment.authenticatedContext('other-reversal-user').firestore();
+  const foreignOriginal = ledgerDocuments(foreign, uid, 1);
+  await assertFails(writeReversal(foreign,
+    reversalDocuments(foreign, uid, 2, foreignOriginal)).commit());
+
+  const debit = ledgerDocuments(firestore, uid, 2, {
+    kind: 'debit', amount: 100, cash: 0, revision: 2,
+  });
+  await assertSucceeds(writeLedger(writeBatch(firestore), debit).commit());
+  await assertFails(writeReversal(firestore,
+    reversalDocuments(firestore, uid, 3, credit, { cash: -100, revision: 3 })).commit());
+  await assertSucceeds(writeReversal(firestore,
+    reversalDocuments(firestore, uid, 3, debit, { direction: 1, cash: 100, revision: 3 })).commit());
+  await checkWallet(credit.wallet, 100, 0, 100);
+});
+
+test('two concurrent reversals of the same entry can commit at most once', async () => {
+  const uid = 'reversal-contention';
+  const first = environment.authenticatedContext(uid).firestore();
+  const second = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(first, uid));
+  const credit = ledgerDocuments(first, uid, 1, { amount: 200, cash: 200 });
+  await assertSucceeds(writeLedger(writeBatch(first), credit).commit());
+  const outcomes = await Promise.allSettled([
+    writeReversal(first, reversalDocuments(first, uid, 2, credit, { amount: 200 })).commit(),
+    writeReversal(second, reversalDocuments(second, uid, 3,
+      ledgerDocuments(second, uid, 1), { amount: 200 })).commit(),
+  ]);
+  assert.equal(outcomes.filter((result) => result.status === 'fulfilled').length, 1);
+  await checkWallet(credit.wallet, 0, 0, 0);
+});
+
+test('an edit and reversal of the same revision cannot both commit', async () => {
+  const uid = 'edit-reversal-contention';
+  const first = environment.authenticatedContext(uid).firestore();
+  const second = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(first, uid));
+  const credit = ledgerDocuments(first, uid, 1);
+  await assertSucceeds(writeLedger(writeBatch(first), credit).commit());
+  const original = (await getDocFromServer(credit.entry)).data();
+  const edit = ledgerDocuments(first, uid, 2, { revision: 2, cash: 151, amount: 151 });
+  edit.entry = credit.entry;
+  Object.assign(edit.entryValues, { createdAt: original.createdAt, revision: 1 });
+  Object.assign(edit.receiptValues, {
+    action: 'edit', entryId: credit.id, expectedRevision: 0, resultRevision: 1,
+  });
+  const reversal = reversalDocuments(second, uid, 3, ledgerDocuments(second, uid, 1));
+  const outcomes = await Promise.allSettled([
+    writeLedger(writeBatch(first), edit).commit(),
+    writeReversal(second, reversal).commit(),
+  ]);
+  assert.equal(outcomes.filter((result) => result.status === 'fulfilled').length, 1);
+  if (outcomes[0].status === 'fulfilled') {
+    await checkWallet(credit.wallet, 151, 0, 151);
+    const corrected = reversalDocuments(first, uid, 4, credit, {
+      expected: 1, amount: 151, revision: 3,
+    });
+    await assertSucceeds(writeReversal(first, corrected).commit());
+  }
+  await checkWallet(credit.wallet, 0, 0, 0);
+});
+
 test('transfers conserve both wallets and support immutable revision-checked edits', async () => {
   const uid = 'transfer-owner';
   const firestore = environment.authenticatedContext(uid).firestore();

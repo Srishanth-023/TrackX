@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/trackx_theme.dart';
+import 'package:trackx/app/trackx_typography.dart';
 import 'package:trackx/core/reporting_time.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/settings/financial_export.dart';
@@ -52,11 +53,16 @@ void main() {
     Future<Object?> Function(MethodCall) handler, {
     Size size = const Size(393, 851),
     double textScale = 1,
+    bool androidInsets = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
+    if (androidInsets) {
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+      addTearDown(tester.view.resetPadding);
+    }
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, handler);
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -91,6 +97,60 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the main export and backup controls fit a phone screen', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final font = FontLoader(TrackXTypography.family)
+        ..addFont(rootBundle.load('assets/fonts/Inter-Variable.ttf'));
+      await font.load();
+    });
+
+    await open(
+      tester,
+      (call) async => call.method == 'encryptionAvailable',
+      size: const Size(360, 720),
+      androidInsets: true,
+    );
+
+    void expectSingleScreen() {
+      final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(scroll.position.axisDirection, AxisDirection.down);
+      expect(scroll.position.maxScrollExtent, 0);
+      for (final label in [
+        'Reporting period',
+        'Transaction type',
+        'Export transaction report',
+        'Create encrypted backup',
+        'Inspect backup',
+      ]) {
+        expect(find.text(label).hitTestable(), findsOneWidget);
+      }
+    }
+
+    final csv = find.widgetWithText(OutlinedButton, 'CSV');
+    final json = find.widgetWithText(OutlinedButton, 'JSON');
+    expect(tester.getSize(csv), tester.getSize(json));
+    expect(tester.getTopLeft(csv).dy, tester.getTopLeft(json).dy);
+    expect(tester.getSize(csv).height, greaterThanOrEqualTo(48));
+    expect(find.text('Spreadsheet-compatible report'), findsNothing);
+    expect(find.text('Structured transaction data'), findsNothing);
+    expectSingleScreen();
+
+    await tap(tester, 'Complete history');
+    await tap(tester, 'Custom date range');
+    expect(find.text('Start date').hitTestable(), findsOneWidget);
+    expect(find.text('End date').hitTestable(), findsOneWidget);
+    expectSingleScreen();
+
+    await tap(tester, 'Custom date range');
+    await tap(tester, 'Complete history');
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pumpAndSettle();
+    expectSingleScreen();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('report selectors feed JSON filters and save verified CSV', (
     tester,

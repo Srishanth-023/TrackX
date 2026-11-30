@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/trackx_theme.dart';
+import 'package:trackx/core/firestore_requests.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/analytics/analytics_page.dart';
 import 'package:trackx/features/home/home_view_model.dart';
@@ -267,4 +268,78 @@ void main() {
     expect(ledger.reads, 3);
     expect(wallet.reads, 2);
   });
+
+  testWidgets(
+    'analytics keeps last loaded report with freshness message on Spark quota failure',
+    (tester) async {
+      final now = DateTime.now().toUtc();
+      var failQuota = false;
+      final ledger = _QuotaSwitchLedger(
+        entries: [
+          LedgerEntry(
+            id: 'c1',
+            kind: EntryKind.credit,
+            wallet: WalletKind.cash,
+            amountPaise: 5000,
+            note: 'Cash in',
+            occurredAt: now.subtract(const Duration(hours: 1)),
+            revision: 0,
+            adjustmentDirection: 0,
+          ),
+        ],
+        shouldFail: () => failQuota,
+      );
+      await tester.pumpWidget(
+        wrap(
+          AnalyticsPage(
+            ledger: ledger,
+            home: const HomeViewModel(
+              wallet: FakeWalletRepository(
+                WalletBalance(cashPaise: 5000, digitalPaise: 0),
+              ),
+              profile: FakeProfileRepository('Sam'),
+            ),
+            active: true,
+            cacheRevision: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('₹50.00'), findsWidgets);
+
+      failQuota = true;
+      await tester.tap(find.byTooltip('Refresh report'));
+      await tester.pumpAndSettle();
+      expect(find.text(FirestoreIssue.limited.message), findsOneWidget);
+      expect(
+        find.text('Showing the last loaded report for this period.'),
+        findsOneWidget,
+      );
+      expect(find.text('₹50.00'), findsWidgets);
+
+      failQuota = false;
+      await tester.tap(find.text('Refresh report'));
+      await tester.pumpAndSettle();
+      expect(find.text(FirestoreIssue.limited.message), findsNothing);
+    },
+  );
+}
+
+class _QuotaSwitchLedger extends _TestLedger {
+  _QuotaSwitchLedger({
+    required List<LedgerEntry> entries,
+    required this.shouldFail,
+  }) : super(entries);
+  final bool Function() shouldFail;
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) async {
+    if (shouldFail()) throw const FirestoreFailure(FirestoreIssue.limited);
+    return super.fetchPage(start: start, end: end, after: after, limit: limit);
+  }
 }

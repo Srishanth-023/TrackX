@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/firestore_requests.dart';
+
 import '../../app/trackx_theme.dart';
 import '../home/home_view_model.dart';
 import 'account_setup.dart';
@@ -154,7 +156,11 @@ class _AccountGateState extends State<_AccountGate> {
       if (snapshot.hasError) {
         final error = snapshot.error;
         return _SessionScreen(
-          message: error is OnboardingFailure ? error.message : 'TrackX couldn’t load your profile. Check your connection and try again.',
+          message: switch (error) {
+            OnboardingFailure(:final message) ||
+            FirestoreFailure(:final message) => message,
+            _ => 'TrackX couldn’t load your profile. Check your connection and try again.',
+          },
           onRetry: () {
             final ready = widget.accounts.isInitialized(widget.uid);
             setState(() {
@@ -218,6 +224,8 @@ class _ProfileSetupState extends State<_ProfileSetup> {
     try {
       await widget.finish(ProfileDraft(_username.text, _nickname.text));
     } on OnboardingFailure catch (failure) {
+      error = failure.message;
+    } on FirestoreFailure catch (failure) {
       error = failure.message;
     } on Exception {
       error = 'TrackX couldn’t save your profile. Check your connection and try again.';

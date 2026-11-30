@@ -224,7 +224,14 @@ class TransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = TrackXColors.of(context);
-    final (icon, color, container) = switch (entry.kind) {
+    final reversed = entry.reversedByEntryId != null;
+    final displayKind = reversed ? EntryKind.reversal : entry.kind;
+    final (icon, color, container) = switch (displayKind) {
+      EntryKind.reversal => (
+        Icons.undo_rounded,
+        theme.colorScheme.onSurfaceVariant,
+        theme.colorScheme.surfaceContainer,
+      ),
       EntryKind.credit => (
         Icons.south_west,
         palette.credit,
@@ -255,6 +262,7 @@ class TransactionRow extends StatelessWidget {
     final details = [
       if (transfer || entry.note.isNotEmpty) entry.kind.label,
       if (!transfer) entry.walletLabel,
+      if (reversed) 'Reversed',
       if (showDate) reportingDateLabel(entry.occurredAt),
       reportingClock(entry.occurredAt),
     ].join(' · ');

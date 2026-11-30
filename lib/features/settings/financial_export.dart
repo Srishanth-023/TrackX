@@ -166,11 +166,13 @@ Map<String, Object?> _entryJson(LedgerEntry entry) => {
   'note': entry.note,
   'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
   'revision': entry.revision,
+  'reversesEntryId': ?entry.reversesEntryId,
+  'reversedByEntryId': ?entry.reversedByEntryId,
 };
 
 String transactionCsv(Iterable<LedgerEntry> entries) {
   final out = StringBuffer(
-    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction\r\n',
+    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction,reverses_entry_id,reversed_by_entry_id,reversal_direction\r\n',
   );
   for (final entry in entries) {
     final transfer = entry.kind == EntryKind.transfer;
@@ -186,6 +188,9 @@ String transactionCsv(Iterable<LedgerEntry> entries) {
         _csv(entry.note),
         _csv(entry.occurredAt.toUtc().toIso8601String()),
         entry.kind == EntryKind.adjustment ? entry.adjustmentDirection : '',
+        _csv(entry.reversesEntryId ?? ''),
+        _csv(entry.reversedByEntryId ?? ''),
+        entry.kind == EntryKind.reversal ? entry.adjustmentDirection : '',
       ].join(','),
     );
     out.write('\r\n');
@@ -257,6 +262,7 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
       indexed[entry.id] = entry;
       expectedReceipts += entry.revision + 1;
     }
+    _verifyReversalLinks(indexed);
     if (expectedReceipts != receipts.length ||
         !reconcileLedgerEntries(
           indexed.values,
@@ -295,8 +301,15 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
         }
         if (intent.operationId == latest) latestTime = time;
       }
-      final entry = indexed[intent.entryId ?? intent.operationId];
-      final result = (intent.expectedRevision ?? -1) + 1;
+      final entry = indexed[intent.resultEntryId];
+      final result = intent.resultRevision;
+      final original = indexed[intent.entryId];
+      if (intent.isReversal &&
+          (original == null ||
+              original.revision != intent.expectedRevision ||
+              entry?.reversesEntryId != original.id)) {
+        throw const FormatException();
+      }
       if (entry == null ||
           entry.kind != intent.kind ||
           !ids.add(intent.operationId) ||
@@ -342,6 +355,26 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
   }
 }
 
+void _verifyReversalLinks(Map<String, LedgerEntry> entries) {
+  for (final entry in entries.values) {
+    final reversalId = entry.reversedByEntryId;
+    if (reversalId != null &&
+        entries[reversalId]?.reversesEntryId != entry.id) {
+      throw const FormatException();
+    }
+    if (entry.kind == EntryKind.reversal) {
+      final original = entries[entry.reversesEntryId];
+      if (original == null ||
+          !original.kind.canReverse ||
+          original.reversedByEntryId != entry.id ||
+          original.wallet != entry.wallet ||
+          original.signedPaise != -entry.signedPaise) {
+        throw const FormatException();
+      }
+    }
+  }
+}
+
 LedgerEntry _decodeEntry(Map<String, dynamic> row) {
   final id = row['id'] as String;
   final kind = EntryKind.values.byName(row['kind'] as String);
@@ -351,6 +384,9 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
   final direction = row['adjustmentDirection'] as int;
   final revision = row['revision'] as int;
   final note = row['note'] as String;
+  final reversedBy = row['reversedByEntryId'] as String?;
+  final reverses = row['reversesEntryId'] as String?;
+  final reversal = kind == EntryKind.reversal;
   final occurredAt = DateTime.fromMillisecondsSinceEpoch(
     row['occurredAt'] as int,
     isUtc: true,
@@ -361,9 +397,12 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
       amount > maxWalletPaise ||
       revision < 0 ||
       note.runes.length > maxNoteLength ||
-      (kind == EntryKind.adjustment
+      (kind == EntryKind.adjustment || reversal
           ? direction.abs() != 1 || revision != 0 || note.isNotEmpty
           : direction != 0) ||
+      (reversal ? reverses == null : row.containsKey('reversesEntryId')) ||
+      (row.containsKey('reversedByEntryId') &&
+          (!kind.canReverse || reversedBy == null)) ||
       (kind == EntryKind.transfer
           ? destination != wallet.other.name
           : row.containsKey('destination'))) {
@@ -380,6 +419,8 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
     note: note,
     revision: revision,
     adjustmentDirection: direction,
+    reversesEntryId: reverses,
+    reversedByEntryId: reversedBy,
     occurredAt: occurredAt,
   );
 }
