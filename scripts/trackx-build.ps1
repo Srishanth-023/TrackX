@@ -661,7 +661,7 @@ function Verify-TrackXAllReleases([string]$ReleasesRoot) {
     }
 }
 
-function Resolve-TrackXProductionClientOptions([string]$ExplicitPath, [string]$RepoRoot) {
+function Resolve-TrackXProductionClientOptions([string]$ExplicitPath, [string]$RepoRoot, [switch]$Interactive) {
     $candidates = @()
     if ($ExplicitPath) { $candidates += $ExplicitPath }
     if ($env:TRACKX_PRODUCTION_OPTIONS) { $candidates += $env:TRACKX_PRODUCTION_OPTIONS }
@@ -672,14 +672,11 @@ function Resolve-TrackXProductionClientOptions([string]$ExplicitPath, [string]$R
         }
     }
 
+    $filePath = $null
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $validatedPath = Validate-TrackXClientOptions $candidate 'production'
-            return [pscustomobject]@{
-                Mode = 'file'
-                FilePath = $validatedPath
-                Defines = @("--dart-define-from-file=$validatedPath")
-            }
+            $filePath = $candidate
+            break
         }
         if ($ExplicitPath -and $candidate -eq $ExplicitPath) {
             throw "Production client options file '$ExplicitPath' was not found."
@@ -689,33 +686,55 @@ function Resolve-TrackXProductionClientOptions([string]$ExplicitPath, [string]$R
         }
     }
 
-    $projectId = if ($env:TRACKX_PRODUCTION_PROJECT_ID) { $env:TRACKX_PRODUCTION_PROJECT_ID.Trim() } else { '' }
-    $appId = if ($env:TRACKX_PRODUCTION_APP_ID) { $env:TRACKX_PRODUCTION_APP_ID.Trim() } else { '' }
-    $apiKey = if ($env:TRACKX_PRODUCTION_API_KEY) { $env:TRACKX_PRODUCTION_API_KEY.Trim() } else { '' }
-    $senderId = if ($env:TRACKX_PRODUCTION_SENDER_ID) { $env:TRACKX_PRODUCTION_SENDER_ID.Trim() } else { '' }
-    if ($projectId -or $appId -or $apiKey -or $senderId) {
-        if (!$projectId -or !$appId -or !$apiKey -or !$senderId) {
-            throw 'Incomplete TRACKX_PRODUCTION_* environment variables. Set PROJECT_ID, APP_ID, API_KEY, and SENDER_ID.'
+    if (!$filePath) {
+        $projectId = if ($env:TRACKX_PRODUCTION_PROJECT_ID) { $env:TRACKX_PRODUCTION_PROJECT_ID.Trim() } else { '' }
+        $appId = if ($env:TRACKX_PRODUCTION_APP_ID) { $env:TRACKX_PRODUCTION_APP_ID.Trim() } else { '' }
+        $apiKey = if ($env:TRACKX_PRODUCTION_API_KEY) { $env:TRACKX_PRODUCTION_API_KEY.Trim() } else { '' }
+        $senderId = if ($env:TRACKX_PRODUCTION_SENDER_ID) { $env:TRACKX_PRODUCTION_SENDER_ID.Trim() } else { '' }
+        if ($projectId -or $appId -or $apiKey -or $senderId) {
+            if (!$projectId -or !$appId -or !$apiKey -or !$senderId) {
+                throw 'Incomplete TRACKX_PRODUCTION_* environment variables. Set PROJECT_ID, APP_ID, API_KEY, and SENDER_ID.'
+            }
+            if ($projectId -cnotmatch '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' -or $projectId -match '^demo-') {
+                throw "Invalid TRACKX_PRODUCTION_PROJECT_ID '$projectId'."
+            }
+            if ($senderId -notmatch '^\d+$' -or $appId -cnotmatch "^1:${senderId}:android:[0-9a-f]+$") {
+                throw 'Invalid TRACKX_PRODUCTION_APP_ID / TRACKX_PRODUCTION_SENDER_ID pair.'
+            }
+            return [pscustomobject]@{
+                Mode = 'env'
+                FilePath = $null
+                Defines = @(
+                    "--dart-define=TRACKX_PRODUCTION_PROJECT_ID=$projectId",
+                    "--dart-define=TRACKX_PRODUCTION_APP_ID=$appId",
+                    "--dart-define=TRACKX_PRODUCTION_API_KEY=$apiKey",
+                    "--dart-define=TRACKX_PRODUCTION_SENDER_ID=$senderId"
+                )
+            }
         }
-        if ($projectId -cnotmatch '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' -or $projectId -match '^demo-') {
-            throw "Invalid TRACKX_PRODUCTION_PROJECT_ID '$projectId'."
-        }
-        if ($senderId -notmatch '^\d+$' -or $appId -cnotmatch "^1:${senderId}:android:[0-9a-f]+$") {
-            throw 'Invalid TRACKX_PRODUCTION_APP_ID / TRACKX_PRODUCTION_SENDER_ID pair.'
-        }
-        return [pscustomobject]@{
-            Mode = 'env'
-            FilePath = $null
-            Defines = @(
-                "--dart-define=TRACKX_PRODUCTION_PROJECT_ID=$projectId",
-                "--dart-define=TRACKX_PRODUCTION_APP_ID=$appId",
-                "--dart-define=TRACKX_PRODUCTION_API_KEY=$apiKey",
-                "--dart-define=TRACKX_PRODUCTION_SENDER_ID=$senderId"
+
+        if ($Interactive) {
+            $defaultPaths = @(
+                (Join-Path $RepoRoot 'trackx-production.json'),
+                (Join-Path (Split-Path -Parent $RepoRoot) 'trackx-production.json')
             )
+            $filePath = $defaultPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                Select-Object -First 1
+            if (!$filePath) {
+                $filePath = ([string](Read-Host 'Full path to trackx-production.json')).Trim().Trim('"')
+            }
         }
     }
 
-    throw 'Missing production Firebase Android options. Supply -ClientOptions <path>, set TRACKX_PRODUCTION_OPTIONS, create an ignored .trackx-production.json or android/production-client-options.json, or set TRACKX_PRODUCTION_{PROJECT_ID,APP_ID,API_KEY,SENDER_ID}.'
+    if (!$filePath) {
+        throw 'Missing production Firebase Android options. Supply -ClientOptions <path>, set TRACKX_PRODUCTION_OPTIONS, create an ignored .trackx-production.json or android/production-client-options.json, or set TRACKX_PRODUCTION_{PROJECT_ID,APP_ID,API_KEY,SENDER_ID}.'
+    }
+    $validatedPath = Validate-TrackXClientOptions $filePath 'production'
+    return [pscustomobject]@{
+        Mode = 'file'
+        FilePath = $validatedPath
+        Defines = @("--dart-define-from-file=$validatedPath")
+    }
 }
 
 function Assert-TrackXProductionSigning([string]$RepoRoot) {
@@ -768,6 +787,38 @@ function Assert-TrackXProductionSigning([string]$RepoRoot) {
     }
 
     throw 'Missing approved production signing configuration. Configure ignored android/key.properties or set TRACKX_SIGN_RELEASE=true with TRACKX_KEYSTORE_FILE, TRACKX_KEYSTORE_PASSWORD, TRACKX_KEY_ALIAS, and TRACKX_KEY_PASSWORD.'
+}
+
+function Read-TrackXProductionSigning {
+    $homeDirectory = [Environment]::GetFolderPath('UserProfile')
+    $keystore = if ($homeDirectory) {
+        Join-Path $homeDirectory 'TrackX Signing/trackx-production.p12'
+    }
+    $alias = 'trackx-production'
+    if (!$keystore -or !(Test-Path -LiteralPath $keystore -PathType Leaf)) {
+        $keystore = ([string](Read-Host 'Full path to the Production keystore')).Trim().Trim('"')
+        if (!$keystore -or !(Test-Path -LiteralPath $keystore -PathType Leaf)) {
+            throw 'Enter the path to the existing Production keystore.'
+        }
+        $alias = ([string](Read-Host 'Production key alias')).Trim()
+        if (!$alias) { throw 'Enter the alias for the Production signing key.' }
+    }
+    $keystore = (Resolve-Path -LiteralPath $keystore).Path
+    Write-Host "Signing keystore: $keystore"
+    $storePassword = Read-Host 'Keystore password' -AsSecureString
+    if (!$storePassword -or $storePassword.Length -eq 0) { throw 'Enter the keystore password.' }
+    $keyPassword = if ([IO.Path]::GetExtension($keystore) -in @('.p12', '.pfx')) {
+        $storePassword
+    } else {
+        Read-Host 'Key password' -AsSecureString
+    }
+    if (!$keyPassword -or $keyPassword.Length -eq 0) { throw 'Enter the signing key password.' }
+    return [pscustomobject]@{
+        Keystore = $keystore
+        Alias = $alias
+        StorePassword = $storePassword
+        KeyPassword = $keyPassword
+    }
 }
 
 function New-TrackXProductionReleaseNotes {
@@ -1011,6 +1062,7 @@ Push-Location -LiteralPath $root
 $exitCode = 2
 $buildLock = $null
 $archiveLock = $null
+$interactiveSigning = $null
 try {
     $releasesRoot = if ($ReleaseDirectory) {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReleaseDirectory)
@@ -1089,8 +1141,10 @@ try {
 
     $clientDefines = @()
     $clientConfigured = $false
+    $interactiveRelease = !$Yes -and !$UnsignedVerification
     if (!$UnsignedVerification) {
-        $resolvedOptions = Resolve-TrackXProductionClientOptions $ClientOptions $root
+        $resolvedOptions = Resolve-TrackXProductionClientOptions $ClientOptions $root -Interactive:$interactiveRelease
+        if ($resolvedOptions.FilePath) { Write-Host "Firebase configuration: $($resolvedOptions.FilePath)" }
         $clientDefines = $resolvedOptions.Defines
         $clientConfigured = $true
     } elseif ($ClientOptions) {
@@ -1098,8 +1152,11 @@ try {
     }
 
     Write-Host '[2/5] Checking production signing...'
-    if (!$UnsignedVerification) {
-        $signingSource = Assert-TrackXProductionSigning $root
+    if ($interactiveRelease -and !$env:TRACKX_SIGN_RELEASE -and
+        !(Test-Path -LiteralPath (Join-Path $root 'android/key.properties') -PathType Leaf)) {
+        $interactiveSigning = Read-TrackXProductionSigning
+    } elseif (!$UnsignedVerification) {
+        $null = Assert-TrackXProductionSigning $root
     }
 
     Write-Host '[3/5] Building production APK...'
@@ -1116,19 +1173,36 @@ try {
         '--dart-define=TRACKX_ENV=production'
     ) + $clientDefines
 
-    $prevSigning = $env:TRACKX_SIGN_RELEASE
-    $prevDebug = $env:DEBUG
-    if ($UnsignedVerification) { $env:TRACKX_SIGN_RELEASE = 'false' }
-    if ($tools.WindowsHost) { $env:DEBUG = $null }
+    $buildEnvironment = @{}
+    $previousEnvironment = @{}
+    $localPubCache = Join-Path $root '.pub-cache'
+    if (!$env:PUB_CACHE -and (Test-Path -LiteralPath $localPubCache -PathType Container)) {
+        $buildEnvironment.PUB_CACHE = $localPubCache
+    }
+    if ($UnsignedVerification) { $buildEnvironment.TRACKX_SIGN_RELEASE = 'false' }
+    if ($tools.WindowsHost) { $buildEnvironment.DEBUG = $null }
 
     $started = [DateTime]::UtcNow
     $exitCode = 4
     try {
+        if ($interactiveSigning) {
+            $buildEnvironment.TRACKX_SIGN_RELEASE = 'true'
+            $buildEnvironment.TRACKX_KEYSTORE_FILE = $interactiveSigning.Keystore
+            $buildEnvironment.TRACKX_KEY_ALIAS = $interactiveSigning.Alias
+            $buildEnvironment.TRACKX_KEYSTORE_PASSWORD = [Net.NetworkCredential]::new('', $interactiveSigning.StorePassword).Password
+            $buildEnvironment.TRACKX_KEY_PASSWORD = [Net.NetworkCredential]::new('', $interactiveSigning.KeyPassword).Password
+        }
+        foreach ($name in $buildEnvironment.Keys) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $buildEnvironment[$name], 'Process')
+        }
         & $resolvedFlutter @arguments
         if ($LASTEXITCODE -ne 0) { throw "Flutter Production build failed with exit code $LASTEXITCODE." }
     } finally {
-        $env:TRACKX_SIGN_RELEASE = $prevSigning
-        $env:DEBUG = $prevDebug
+        foreach ($name in $previousEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], 'Process')
+        }
+        $buildEnvironment.Clear()
         if ($buildLock) {
             $buildLock.Dispose()
             $buildLock = $null
@@ -1351,6 +1425,12 @@ try {
     [Console]::Error.WriteLine("TrackX Production Build Error: $($_.Exception.Message)")
     exit $exitCode
 } finally {
+    if ($interactiveSigning) {
+        if (![object]::ReferenceEquals($interactiveSigning.StorePassword, $interactiveSigning.KeyPassword)) {
+            $interactiveSigning.KeyPassword.Dispose()
+        }
+        $interactiveSigning.StorePassword.Dispose()
+    }
     if ($archiveLock) { $archiveLock.Dispose() }
     if ($buildLock) { $buildLock.Dispose() }
     Pop-Location

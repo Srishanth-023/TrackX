@@ -32,6 +32,8 @@ See [releases/README.md](../releases/README.md) and [releases/RELEASE_TRACKER.md
 
 Use `trackx-23` for Production. Cloud staging requires its own Firebase project. Register the final Android application ID and the correct signing certificate in each project. Enable email and password sign-in. Create the approved Firestore database in Mumbai on Spark. Register each signed Android app for Play Integrity and review App Check metrics before enabling enforcement. [Flutter App Check](https://firebase.google.com/docs/app-check/flutter/default-providers) and [Android Play Integrity configuration](https://firebase.google.com/docs/app-check/android/play-integrity-provider).
 
+For an interactive Production build, run `.\scripts\trackx-build.ps1` and enter the version. When explicit configuration is absent, the builder looks for `trackx-production.json` in the repository or its parent and for `TrackX Signing/trackx-production.p12` under the user profile. It prompts for missing paths and reads signing passwords without echoing them. The options below also support automated builds with `-Yes`.
+
 Supply the public Firebase Android client options through a Dart define file on the build machine. Use the prefix `TRACKX_STAGING_` for staging or `TRACKX_PRODUCTION_` for production.
 
 | Suffix | Firebase Android client setting |

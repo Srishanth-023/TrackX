@@ -177,36 +177,15 @@ Use **TrackX (`com.srishanth.trackx`)** for the signed APK. Start at Step 6 and 
 
 ### 8. Build and install the signed TrackX APK
 
-Open a dedicated PowerShell window. Use the keystore from step 7 and the `trackx-production.json` from step 6. Paste the whole block to use the Flutter SDK in the local `.trackx-tooling` folder. On a fresh checkout, install the pinned Flutter SDK and replace the `$flutter` assignment with the full path to its `flutter.bat`. Answer the signing prompts after dependency setup succeeds. The password prompts hide your input. For a new PKCS12 file created above, enter the same password at both prompts. Enter your release version and confirm when the builder prompts you. This block clears the signing environment variables when it exits. [TrackX toolchain](../README.md#run-trackx-locally)
+From the TrackX repository root, run:
 
 ```powershell
-& {
-    Set-Location 'D:\Dev\Projects\Expense Tracker\TrackX' -ErrorAction Stop
-    $flutter = (Resolve-Path -LiteralPath '.trackx-tooling\flutter\bin\flutter.bat' -ErrorAction Stop).Path
-    $previousPubCache = $env:PUB_CACHE
-    try {
-        if (Test-Path -LiteralPath '.pub-cache' -PathType Container) {
-            $env:PUB_CACHE = (Resolve-Path -LiteralPath '.pub-cache').Path
-        }
-        & $flutter pub get --enforce-lockfile
-        if ($LASTEXITCODE -ne 0) { throw 'The bundled Flutter SDK could not fetch dependencies.' }
-
-        $clientOptions = (Read-Host 'Full path to trackx-production.json').Trim().Trim('"')
-        $env:TRACKX_KEYSTORE_FILE = (Read-Host 'Full path to the Production keystore').Trim().Trim('"')
-        $env:TRACKX_KEY_ALIAS = Read-Host 'Production key alias'
-        $env:TRACKX_KEYSTORE_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Keystore password' -AsSecureString)).Password
-        $env:TRACKX_KEY_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Key password' -AsSecureString)).Password
-        $env:TRACKX_SIGN_RELEASE = 'true'
-
-        .\scripts\trackx-build.ps1 -ClientOptions $clientOptions -Flutter $flutter
-        if ($LASTEXITCODE -ne 0) { throw 'The signed Production build failed. Check the message above.' }
-    } finally {
-        $env:PUB_CACHE = $previousPubCache
-        Remove-Item Env:TRACKX_SIGN_RELEASE, Env:TRACKX_KEYSTORE_FILE, Env:TRACKX_KEY_ALIAS,
-            Env:TRACKX_KEYSTORE_PASSWORD, Env:TRACKX_KEY_PASSWORD -ErrorAction SilentlyContinue
-    }
-}
+.\scripts\trackx-build.ps1
 ```
+
+1. Enter your release version and confirm with **Y**. The script picks the next Android build number.
+2. On this PC, the script finds `trackx-production.json` beside the TrackX folder and uses `TrackX Signing\trackx-production.p12` under your user folder with the alias `trackx-production`. If either file is elsewhere, enter its path when prompted. The script uses the local Flutter SDK when available. [TrackX toolchain](../README.md#run-trackx-locally)
+3. Enter your existing keystore password at the hidden prompt. The build uses it for that invocation. Wait for **BUILD SUCCESSFUL**.
 
 Run this from the repository root to find the signed APK and confirm its SHA-256. The printed paths are the files you will use in step 10.
 
