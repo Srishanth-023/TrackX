@@ -199,12 +199,14 @@ if ($release.signing -ne 'signed' -or $release.applicationId -ne 'com.srishanth.
 $apk = Join-Path $productionRoot $release.artifactPath
 $checksums = Join-Path $productionRoot $release.checksumsPath
 $notes = Join-Path $productionRoot $release.releaseNotesPath
+$updateManifest = Join-Path (Split-Path -Parent $apk) 'trackx-update.json'
 if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ine $release.sha256) {
     throw 'The APK checksum differs from the build manifest.'
 }
 "Tag: $($release.suggestedTag)"
 "APK: $apk"
 "Checksum file: $checksums"
+"Update manifest: $updateManifest"
 "Release notes: $notes"
 ```
 

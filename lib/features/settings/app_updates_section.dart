@@ -55,7 +55,9 @@ class AppUpdatesSection extends StatelessWidget {
                     ),
                   if (release != null) ...[
                     Text(
-                      'Available ${release.version} · Build ${release.build}',
+                      release.build == null
+                          ? 'Available ${release.version}'
+                          : 'Available ${release.version} · Build ${release.build}',
                     ),
                     Text(
                       '${localizations.formatMediumDate(release.published.toLocal())}'

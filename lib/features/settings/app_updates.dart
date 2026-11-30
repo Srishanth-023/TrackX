@@ -87,7 +87,7 @@ final _sha256 = RegExp(r'^[a-f0-9]{64}$');
 class UpdateRelease {
   const UpdateRelease({
     required this.version,
-    required this.build,
+    this.build,
     required this.name,
     required this.notes,
     required this.published,
@@ -97,7 +97,7 @@ class UpdateRelease {
   });
 
   final String version;
-  final int build;
+  final int? build;
   final String name;
   final String notes;
   final DateTime published;
@@ -153,8 +153,9 @@ Future<UpdateRelease?> selectProductionUpdate(
   }
   final assets = latest['assets'];
   if (assets is! List) throw const FormatException();
-  Map<String, Object?> asset(String filename) {
+  Map<String, Object?>? findAsset(String filename) {
     final matches = assets.map(_object).where((a) => a['name'] == filename);
+    if (matches.isEmpty) return null;
     if (matches.length != 1) {
       throw const UpdateCheckFailure(
         'The latest release is missing verified update files.',
@@ -168,64 +169,98 @@ Future<UpdateRelease?> selectProductionUpdate(
     return match;
   }
 
-  final manifestAsset = asset(_manifest);
-  final manifestBytes = manifestAsset['size'];
-  if (manifestBytes is! int || manifestBytes < 1 || manifestBytes > 16384) {
-    throw const FormatException();
-  }
-  final spec = _object(await readManifest(_assetUrl(tag, _manifest)));
+  Map<String, Object?> requireAsset(String filename) =>
+      findAsset(filename) ??
+      (throw const UpdateCheckFailure(
+        'The latest release is missing verified update files.',
+      ));
+
   final apk = 'TrackX-v$version.apk';
-  final build = spec['buildNumber'];
-  final minSdk = spec['minimumSdk'];
-  final abis = spec['architectures'];
-  final digest = spec['sha256'];
-  final certificate = spec['certificateSha256'];
-  final bytes = spec['sizeBytes'];
-  final commit = spec['gitCommit'];
-  if (spec['schemaVersion'] != 1 ||
-      spec['workingTreeClean'] != true ||
-      spec['releaseStream'] != 'production' ||
-      spec['applicationId'] != _package ||
-      spec['version'] != version ||
-      spec['artifactFile'] != apk ||
-      build is! int ||
-      build < 1 ||
-      build > 2100000000 ||
-      minSdk is! int ||
-      minSdk < 1 ||
-      abis is! List ||
-      abis.isEmpty ||
-      !abis.every(
-        (abi) => const {'arm64-v8a', 'armeabi-v7a', 'x86_64'}.contains(abi),
-      ) ||
-      digest is! String ||
-      !_sha256.hasMatch(digest) ||
-      certificate is! String ||
-      !_sha256.hasMatch(certificate) ||
-      bytes is! int ||
-      bytes < 1 ||
-      commit is! String ||
-      !RegExp(r'^[a-f0-9]{40}$').hasMatch(commit)) {
-    throw const FormatException();
-  }
-  final binary = asset(apk);
-  if (binary['size'] != bytes || binary['digest'] != 'sha256:$digest') {
-    throw const UpdateCheckFailure(
-      'GitHub could not confirm the APK checksum.',
-    );
-  }
-  if (certificate != installed.certificate ||
-      minSdk > installed.sdk ||
-      !abis.any(installed.abis.contains)) {
-    throw const UpdateCheckFailure(
-      'This release is incompatible with this installation.',
-    );
-  }
-  if (comparison == 0 && build == installed.build) return null;
-  if (build <= installed.build) {
-    throw const UpdateCheckFailure(
-      'The release build number cannot update this installation.',
-    );
+  final binary = requireAsset(apk);
+  final manifestAsset = findAsset(_manifest);
+  final int? build;
+  final int bytes;
+  final String digest;
+  if (manifestAsset != null) {
+    final manifestBytes = manifestAsset['size'];
+    if (manifestBytes is! int || manifestBytes < 1 || manifestBytes > 16384) {
+      throw const FormatException();
+    }
+    final spec = _object(await readManifest(_assetUrl(tag, _manifest)));
+    final manifestBuild = spec['buildNumber'];
+    final minSdk = spec['minimumSdk'];
+    final abis = spec['architectures'];
+    final manifestDigest = spec['sha256'];
+    final certificate = spec['certificateSha256'];
+    final manifestSize = spec['sizeBytes'];
+    final commit = spec['gitCommit'];
+    if (spec['schemaVersion'] != 1 ||
+        spec['workingTreeClean'] != true ||
+        spec['releaseStream'] != 'production' ||
+        spec['applicationId'] != _package ||
+        spec['version'] != version ||
+        spec['artifactFile'] != apk ||
+        manifestBuild is! int ||
+        manifestBuild < 1 ||
+        manifestBuild > 2100000000 ||
+        minSdk is! int ||
+        minSdk < 1 ||
+        abis is! List ||
+        abis.isEmpty ||
+        !abis.every(
+          (abi) => const {'arm64-v8a', 'armeabi-v7a', 'x86_64'}.contains(abi),
+        ) ||
+        manifestDigest is! String ||
+        !_sha256.hasMatch(manifestDigest) ||
+        certificate is! String ||
+        !_sha256.hasMatch(certificate) ||
+        manifestSize is! int ||
+        manifestSize < 1 ||
+        commit is! String ||
+        !RegExp(r'^[a-f0-9]{40}$').hasMatch(commit)) {
+      throw const FormatException();
+    }
+    if (binary['size'] != manifestSize ||
+        binary['digest'] != 'sha256:$manifestDigest') {
+      throw const UpdateCheckFailure(
+        'GitHub could not confirm the APK checksum.',
+      );
+    }
+    if (certificate != installed.certificate ||
+        minSdk > installed.sdk ||
+        !abis.any(installed.abis.contains)) {
+      throw const UpdateCheckFailure(
+        'This release is incompatible with this installation.',
+      );
+    }
+    if (comparison == 0 && manifestBuild == installed.build) return null;
+    if (manifestBuild <= installed.build) {
+      throw const UpdateCheckFailure(
+        'The release build number cannot update this installation.',
+      );
+    }
+    build = manifestBuild;
+    bytes = manifestSize;
+    digest = manifestDigest;
+  } else {
+    if (comparison == 0) return null;
+    final assetSize = binary['size'];
+    final rawDigest = binary['digest'];
+    if (assetSize is! int || assetSize < 1) throw const FormatException();
+    if (rawDigest is! String || !rawDigest.startsWith('sha256:')) {
+      throw const UpdateCheckFailure(
+        'GitHub could not confirm the APK checksum.',
+      );
+    }
+    final parsedDigest = rawDigest.substring('sha256:'.length);
+    if (!_sha256.hasMatch(parsedDigest)) {
+      throw const UpdateCheckFailure(
+        'GitHub could not confirm the APK checksum.',
+      );
+    }
+    build = null;
+    bytes = assetSize;
+    digest = parsedDigest;
   }
   final name = latest['name'];
   final notes = latest['body'];

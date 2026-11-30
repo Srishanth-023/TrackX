@@ -151,6 +151,9 @@ test('a reversal uses the exact inverse and preserves the original and both rece
   const original = (await getDocFromServer(credit.entry)).data();
   const originalReceipt = (await getDocFromServer(credit.operation)).data();
   const reversal = reversalDocuments(firestore, uid, 2, credit);
+  const slightSkew = new Date(Date.now() + 60000);
+  reversal.entryValues.occurredAt = slightSkew;
+  reversal.receiptValues.occurredAt = slightSkew;
 
   await assertFails(updateDoc(credit.entry, { reversedByEntryId: reversal.id }));
   await assertFails(writeLedger(writeBatch(firestore), reversal).commit());

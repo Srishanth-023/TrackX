@@ -107,7 +107,7 @@ service cloud.firestore {
       return before.kind in ['credit', 'debit', 'transfer'] && after.kind == before.kind &&
         !before.keys().hasAny(['reversedByEntryId']) &&
         receipt.expectedRevision == before.revision && after.createdAt == before.createdAt &&
-        after.occurredAt <= request.time &&
+        after.occurredAt <= request.time + duration.value(5, 'm') &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == after.amountPaise;
     }
 
@@ -123,7 +123,7 @@ service cloud.firestore {
         entry.wallet == original.wallet && entry.amountPaise == original.amountPaise &&
         signedAmount(entry) == -signedAmount(original) &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == entry.amountPaise && receipt.note == '' &&
-        entry.createdAt == request.time && entry.occurredAt <= request.time;
+        entry.createdAt == request.time && entry.occurredAt <= request.time + duration.value(5, 'm');
     }
 
     function validReversalMark(uid, originalId, id) {

@@ -141,6 +141,63 @@ void main() {
     },
   );
 
+  testWidgets(
+    'supports newer GitHub APK releases via SHA-256 digest when trackx-update.json is absent',
+    (tester) async {
+      Map<String, Object?> apkOnlyRelease(String version, {String? digest}) {
+        final full = _release(version, digest: digest);
+        final assets = List<Map<String, Object?>>.from(full['assets']! as List)
+          ..removeWhere((item) => item['name'] == 'trackx-update.json');
+        return {...full, 'assets': assets};
+      }
+
+      // Same semantic version without manifest cannot prove a newer build.
+      expect(
+        await selectProductionUpdate(
+          [apkOnlyRelease('0.1.9')],
+          _installed,
+          (_) async => fail('Should not fetch absent manifest'),
+        ),
+        isNull,
+      );
+
+      // Invalid APK digest is still rejected when manifest is absent.
+      await expectLater(
+        selectProductionUpdate(
+          [apkOnlyRelease('0.1.10', digest: 'wrong')],
+          _installed,
+          (_) async => fail('Should not fetch absent manifest'),
+        ),
+        throwsA(isA<UpdateCheckFailure>()),
+      );
+
+      final update = await selectProductionUpdate(
+        [apkOnlyRelease('0.1.10')],
+        _installed,
+        (_) async => fail('Should not fetch absent manifest'),
+      );
+      expect(update, isNotNull);
+      expect(update!.version, '0.1.10');
+      expect(update.build, isNull);
+      expect(update.sha256, _digest);
+
+      final updates = AppUpdates(
+        readInstalled: () async => _installed,
+        fetch: (_) async => update,
+      );
+      addTearDown(updates.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AppUpdatesSection(updates: updates)),
+        ),
+      );
+      await updates.check();
+      await tester.pumpAndSettle();
+      expect(find.text('Update available'), findsOneWidget);
+      expect(find.text('Available 0.1.10'), findsOneWidget);
+    },
+  );
+
   test(
     'rejects wrong signing identity, package, SDK, ABI, or dirty source',
     () async {

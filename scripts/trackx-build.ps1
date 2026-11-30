@@ -1434,6 +1434,7 @@ try {
         metadataPath = "v$Version/build-$buildNumber/metadata.json"
         releaseNotesPath = "v$Version/build-$buildNumber/RELEASE_NOTES.md"
         checksumsPath = "v$Version/build-$buildNumber/SHA256SUMS.txt"
+        updateManifestPath = "v$Version/build-$buildNumber/trackx-update.json"
         applicationId = $info.applicationId
         firebaseEnvironment = 'production'
         architectures = @($info.architectures)
