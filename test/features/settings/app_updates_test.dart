@@ -39,22 +39,24 @@ Map<String, Object?> _manifest(String version, int build) => {
 
 Map<String, Object?> _release(
   String version, {
+  String prefix = 'v',
   bool draft = false,
   bool prerelease = false,
   String name = 'TrackX release',
   String? digest,
   String host = 'github.com',
 }) {
+  final tag = '$prefix$version';
   Map<String, Object?> asset(String name, int size) => {
     'state': 'uploaded',
     'name': name,
     'size': size,
     'digest': 'sha256:${digest ?? _digest}',
     'browser_download_url':
-        'https://$host/Srishanth-023/TrackX/releases/download/v$version/$name',
+        'https://$host/Srishanth-023/TrackX/releases/download/$tag/$name',
   };
   return {
-    'tag_name': 'v$version',
+    'tag_name': tag,
     'name': name,
     'draft': draft,
     'prerelease': prerelease,
@@ -72,6 +74,7 @@ void main() {
     'finds the greatest stable version and ignores non-production releases',
     () async {
       expect(stableVersion('v0.1.10+meta.2'), (major: 0, minor: 1, patch: 10));
+      expect(stableVersion('V0.1.4'), (major: 0, minor: 1, patch: 4));
       expect(stableVersion('v00.1.10'), isNull);
       final result = await selectProductionUpdate(
         [
@@ -83,17 +86,21 @@ void main() {
           _release('9.5.0-rc.1'),
           _release('9.6.0', name: 'TrackX Testing release'),
           _release('bad'),
-          _release('0.1.10'),
+          _release('0.1.10', prefix: 'V'),
         ],
         _installed,
         (uri) async {
-          expect(uri.toString(), endsWith('/v0.1.10/trackx-update.json'));
+          expect(uri.toString(), endsWith('/V0.1.10/trackx-update.json'));
           return _manifest('0.1.10', 11);
         },
       );
       expect(result?.version, '0.1.10');
       expect(result?.bytes, 20000000);
       expect(result?.download.host, 'github.com');
+      expect(
+        result?.download.path,
+        '/Srishanth-023/TrackX/releases/download/V0.1.10/TrackX-v0.1.10.apk',
+      );
       expect(result?.notes, startsWith('Fixes'));
     },
   );

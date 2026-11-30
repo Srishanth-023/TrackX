@@ -113,7 +113,7 @@ class MainActivity : FlutterActivity() {
             } else if (call.method == "openReleaseDownload" && packageName == "com.srishanth.trackx") {
                 val url = call.arguments as? String
                 val approved = Regex(
-                    """https://github\.com/Srishanth-023/TrackX/releases/download/v?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""
+                    """https://github\.com/Srishanth-023/TrackX/releases/download/[vV]?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""
                 )
                 if (url == null || !approved.matches(url)) {
                     result.error("update_url", "Unknown release download.", null)

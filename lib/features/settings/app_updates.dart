@@ -15,7 +15,7 @@ typedef StableVersion = ({int major, int minor, int patch});
 StableVersion? stableVersion(Object? value) {
   if (value is! String) return null;
   final match = RegExp(
-    r'^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
+    r'^[vV]?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
   ).firstMatch(value);
   if (match == null) return null;
   return (
