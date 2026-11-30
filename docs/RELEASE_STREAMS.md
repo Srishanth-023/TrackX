@@ -47,7 +47,7 @@ Historical phase branches (`phase/01`–`phase/07`) and pre-stream archive artif
 | **Testing** | `staging` (`release`/`profile`) | Separately approved staging Firebase project | Play Integrity | Staging only | Scoped `(stagingProjectId, uid)` |
 | **Production** | `production` (`release`) | `trackx-23` (Spark, Mumbai) | Play Integrity | Production only | Scoped `(prodProjectId, uid)` |
 
-The [cloud database reset script](../scripts/flush_database.py) blocks `trackx-23` and any project set in `TRACKX_PRODUCTION_PROJECT_ID`. It requires a separate `TRACKX_STAGING_PROJECT_ID` that matches the SDK-resolved project, along with interactive confirmation. The Testing cloud build also rejects `trackx-23`.
+The [cloud database reset script](../scripts/flush_database.py) blocks full-database resets on `trackx-23` and any project set in `TRACKX_PRODUCTION_PROJECT_ID`, requiring a separate `TRACKX_STAGING_PROJECT_ID` with interactive confirmation (single-user deletion on production requires explicit `--user-email`/`--uid`, `--allow-production-user`, matching credentials, and a `DELETE USER` confirmation phrase). The Testing cloud build also rejects `trackx-23`.
 
 ## 5. Versioning & Archive Policy
 

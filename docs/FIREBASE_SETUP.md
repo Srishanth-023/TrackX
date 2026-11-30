@@ -85,9 +85,20 @@ Clear Cache discards temporary report and history views in memory. Firestore per
 
 Clear Data requires confirmation, clears temporary app state, and signs out of Firebase Auth on the device. The cloud account, wallet, and ledger remain available on sign-in. Account deletion and cloud erasure require a separate approved operational process.
 
+### Delete one user account and its Firestore records
+
+[flush_database.py](../scripts/flush_database.py) also supports erasing a single account (`--user-email <email>` or `--uid <uid>`) in staging or (when paired with `--allow-production-user` and explicit confirmation) in `trackx-23`. It deletes `users/{uid}` and all nested wallet, transaction, and operation documents, verifies the subtree is empty, and then removes the Firebase Authentication account. Running `flush_database.py` without `--user-email` / `--uid` still refuses `trackx-23`.
+
+```powershell
+python -m pip install 'firebase-admin>=7,<8'
+$env:GOOGLE_CLOUD_PROJECT = 'trackx-23'
+gcloud auth application-default login --project trackx-23
+python scripts/flush_database.py --project trackx-23 --user-email <email> --allow-production-user
+```
+
 ### Clear all documents from TrackX staging
 
-Use [flush_database.py](../scripts/flush_database.py) only for an approved staging reset. Set `TRACKX_STAGING_PROJECT_ID` to your separately approved staging project. The script rejects the live project `trackx-23`. It deletes every document in the selected staging project’s `(default)` Firestore database, including nested data below already-deleted parent documents. It preserves Firebase Authentication accounts, Rules, indexes, and project settings. The Firestore profiles, balances, transactions, and receipts are deleted. Existing users can still sign in and may be asked to set up a new profile and empty wallets.
+Use [flush_database.py](../scripts/flush_database.py) without `--user-email` / `--uid` only for an approved staging reset. Set `TRACKX_STAGING_PROJECT_ID` to your separately approved staging project. The script rejects the live project `trackx-23`. It deletes every document in the selected staging project’s `(default)` Firestore database, including nested data below already-deleted parent documents. It preserves Firebase Authentication accounts, Rules, indexes, and project settings. The Firestore profiles, balances, transactions, and receipts are deleted. Existing users can still sign in and may be asked to set up a new profile and empty wallets.
 
 1. Verify the project ID and database in Firebase Console. Stop all apps and jobs that write to that database for the duration of the reset. Proceed only if the records can be permanently discarded.
 2. Open an interactive PowerShell window at the TrackX repository root. Use Python 3.11 or newer with the Google Cloud CLI installed. Sign in for Application Default Credentials using an authorized Google account with Firestore document list, read and delete access. The standard `roles/datastore.user` role supplies data access. User ADC may also require the Service Usage Consumer role on the quota project. Firebase CLI sign-in does not supply ADC. [Firestore authentication](https://docs.cloud.google.com/firestore/native/docs/authentication) · [Firestore IAM](https://docs.cloud.google.com/iam/docs/roles-permissions/firestore) · [ADC troubleshooting](https://docs.cloud.google.com/docs/authentication/troubleshoot-adc)
