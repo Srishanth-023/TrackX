@@ -19,6 +19,7 @@ class SessionGate extends StatefulWidget {
     this.signInHelp,
     this.onDeviceSettings,
     this.resetMockPassword,
+    this.onSessionChanged,
   });
 
   final AuthSessionRepository repository;
@@ -27,6 +28,7 @@ class SessionGate extends StatefulWidget {
   final String? signInHelp;
   final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
+  final ValueChanged<String?>? onSessionChanged;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -34,6 +36,8 @@ class SessionGate extends StatefulWidget {
 
 class _SessionGateState extends State<SessionGate> {
   late Stream<AuthSession> _session = widget.repository.watch();
+  String? _lastUid;
+  bool _reportedUid = false;
   bool _creatingAccount = false;
   ({String uid, ProfileDraft draft})? _unfinishedProfile;
 
@@ -85,6 +89,13 @@ class _SessionGateState extends State<SessionGate> {
       }
 
       final uid = session.uid;
+      if (!_reportedUid || _lastUid != uid) {
+        _reportedUid = true;
+        _lastUid = uid;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _lastUid == uid) widget.onSessionChanged?.call(uid);
+        });
+      }
       if (uid == null) {
         return AuthLanding(
           signIn: widget.repository.signIn,

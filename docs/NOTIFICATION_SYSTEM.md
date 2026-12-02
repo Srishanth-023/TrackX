@@ -1,0 +1,34 @@
+# TrackX Android notifications
+
+Notifications start off. Open **Settings → Notifications → Notification preferences** to enable the categories you want. TrackX asks for Android permission when you first enable notifications. Use **Manage system notification settings** to change a previous decision or an individual channel. The five channels are Daily reminders, Financial summaries, Balance alerts, Application updates, and Transaction recovery. They start quiet. Android and the user control heads-up display, sound, and lock-screen presentation.
+
+| Category | Delivery and action |
+| --- | --- |
+| Daily expense reminder | One inexact offline alarm per local day, default 9 PM. Record expense opens the existing Debit form after the authenticated ledger is ready. Snooze schedules one extra reminder. |
+| Weekly summary | One alert per India reporting week. Choose the day and time, default Monday 9 AM. Opens the previous completed week in Analytics. |
+| Monthly summary | First of the month, default 9 AM India time. Opens the previous completed calendar month in Analytics. |
+| Low balance | Existing verified Home balance reads drive Cash and Digital threshold crossings. Defaults are ₹200 and ₹500. Exact integer-paise comparisons and persistent crossing state prevent repeated alerts. |
+| Application update | The existing Production GitHub verifier supplies eligible releases. A persisted Android job checks every ~12 hours when connected and battery conditions allow. Both paths use the same version/build deduplication. Opens App Updates or release notes. |
+| Transaction recovery | A persisted pending operation or an uncertain foreground outcome generates one alert per operation. Resolution removes the alert. Tapping opens the relevant Home or Logs recovery screen. |
+
+## Native implementation
+
+`TrackXNotifications.kt` owns categories, account-scoped preferences, delivery state, notification channels, alarms, and dispatch. Per-account keys contain an environment and UID hash. Account changes rotate a random notification-action token, cancel delivery and reapply the current account's choices. The Flutter shell consumes valid actions after account and ledger recovery. Actions never submit or retry a mutation. Turning off the master switch cancels alarms, the update job, and visible notices.
+
+The Android AlarmManager uses inexact one-shot alarms that schedule the next occurrence. Reboot after first unlock, APK replacement, and clock/timezone changes rebuild the schedule. Old missed reminders are skipped. The app uses Android JobScheduler directly for public release checks. The job applies a connectivity constraint, battery constraint on API 26+, a watchdog, and GitHub rate-limit cooldown. It launches the existing Dart verifier in a short-lived Flutter engine without app plugins or Firebase. The job rechecks its account token and opt-in before posting. Periodic work is best effort. No Flutter notification plugin, WorkManager dependency, FCM or paid service is required.
+
+The launcher-approved TX artwork supplies both the transparent Android small-icon mask and the full-color logo. Decorated RemoteViews provide collapsed, expanded, and heads-up layouts with native text appearance. High font scaling uses the standard expanded Android template with the branded small and large icons. The app's indigo hero color supplies the native accent. The platform controls the surrounding container and OEM appearance.
+
+## Privacy and limitations
+
+The default lock-screen public notice is generic. Financial amounts are off by default. Opting in includes current balance and threshold only on a verified wallet alert. Scheduled summaries invite the user to Analytics so financial totals are calculated from current verified data when opened. Scheduled notifications and the public update job perform zero Firestore reads. Balance and recovery alerts reflect the next confirmed foreground read or recovery event. There is no closed-app Firestore polling, financial background verification, or automatic financial retry.
+
+Broadcast and application actions use stable identifiers and immutable Android pending intents. The payload contains only an action, schedule marker, and local token. It carries no amount, note, email, UID, or credentials. Debug Testing can render labeled illustrative previews of all categories. Production has a single illustrative preview.
+
+Android may defer delivery in Doze, App Standby, low-battery conditions or OEM background restrictions. Swiping Recents normally allows scheduled work to continue. Force-stopping, revoking permission, or disabling a channel can prevent delivery. A normal launch reapplies eligible settings. The physical device matrix still needs OEM, lock-screen, reboot, font scaling and Play Integrity smoke checks.
+
+## Verification
+
+Use the pinned Flutter SDK. Run `flutter analyze --no-pub`, `flutter test --no-pub`, and `flutter test integration_test/notifications_test.dart -d <disposable-emulator> --no-uninstall --dart-define=TRACKX_STREAM=testing --dart-define=TRACKX_ENV=mock`. Grant Android notification permission to TrackX Testing on that emulator before the integration test. The device test covers opt-in defaults, preview delivery, account switching, and master-off behavior. On Android 17 (API 37, x86_64, 16 KB pages), the real Settings screen requested permission, AlarmManager registered the daily reminder, and the shade displayed the branded preview. Android reported private visibility with a redacted lock-screen version. The two logo resources total 9,807 bytes. Battery and CPU usage were not benchmarked. Formatting, analysis, 128 Flutter tests, 22 Firestore Rules tests, the native notification integration test and both Android mock tests passed. The unsigned Production isolation APK passed checksum and 16 KB ZIP alignment checks. The Firebase Android integration rerun passed the Transfer step and later hit a null assertion in Flutter's semantics renderer. The exact same Flutter semantics assertion reproduced on pre-notification commit `f675314` with the pinned SDK. The Firebase Android suite remains an open verification gate. The framework issue is tracked upstream. [Flutter accessibility issue #195316](https://github.com/flutter/flutter/issues/195316) Verify the Production isolation candidate separately from Testing builds because Flutter writes shared Android version metadata. Record exact results in [MASTER_PROGRESS.md](final-audit/MASTER_PROGRESS.md).
+
+[Android notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission) · [Custom notifications](https://developer.android.com/develop/ui/views/notifications/custom-notification) · [Inexact alarms](https://developer.android.com/develop/background-work/services/alarms/schedule)

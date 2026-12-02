@@ -2,4 +2,5 @@
 <resources>
     <color name="trackx_launch_background">#F5F5F7</color>
     <color name="trackx_icon_background">#F2F2F5</color>
+    <color name="trackx_notification_accent">#4338CA</color>
 </resources>

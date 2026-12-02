@@ -19,6 +19,29 @@ import 'data/mock_faults.dart';
 import 'data/mock_workspace.dart';
 import 'data/recoverable_ledger.dart';
 import 'features/onboarding/auth_session.dart';
+import 'features/settings/app_updates.dart';
+
+@pragma('vm:entry-point')
+Future<void> trackxNotificationUpdate() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final updates = AppUpdates();
+  const worker = MethodChannel('trackx/background-update');
+  try {
+    await updates.check();
+    final release = updates.failure == null ? updates.release : null;
+    await worker.invokeMethod<void>('finish', {
+      if (updates.retryAt case final retry?)
+        'retryAt': retry.millisecondsSinceEpoch,
+      if (release != null) ...{
+        'version': release.version,
+        'build': release.build,
+        'bytes': release.bytes,
+      },
+    });
+  } finally {
+    updates.dispose();
+  }
+}
 
 void main() {
   runTrackXGuarded(() {

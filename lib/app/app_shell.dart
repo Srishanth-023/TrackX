@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_reliability.dart';
@@ -9,6 +12,11 @@ import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/settings/app_updates.dart';
+import '../features/settings/app_updates_section.dart';
+import '../features/settings/notification_settings.dart';
+import '../features/home/home_view_model.dart';
+import '../core/reporting_time.dart';
+import 'finance_widgets.dart';
 import '../features/settings/settings_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
@@ -65,7 +73,144 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  late final AccountNotifications? _notices =
+      widget.uid == null || defaultTargetPlatform != TargetPlatform.android
+      ? null
+      : AccountNotifications(
+          widget.uid!,
+          widget.dependencies.environment?.name ?? 'unknown',
+        );
+  int _debitRequest = 0;
+  ({ReportPeriod period, DateTime date})? _notificationReport;
+
+  @override
+  void initState() {
+    super.initState();
+    final notices = _notices;
+    if (notices == null) return;
+    WidgetsBinding.instance.addObserver(this);
+    widget.updates?.addListener(_notifyUpdate);
+    AccountNotifications.channel.setMethodCallHandler((call) async {
+      if (call.method == 'opened') _readNoticeRoute();
+      if (call.method == 'permission') {
+        _notifyUpdate();
+        _notifyRecovery(_pending);
+      }
+    });
+    _bindNotices(notices);
+  }
+
+  LedgerIntent? _pending;
+
+  Future<void> _bindNotices(AccountNotifications notices) async {
+    await notices.call<void>('bind');
+    if (!mounted) return;
+    _notifyRecovery(_pending ?? widget.initialPending);
+    _notifyUpdate();
+    _readNoticeRoute();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_notices?.call<void>('refresh'));
+    _readNoticeRoute();
+    _notifyUpdate();
+  }
+
+  void _notifyBalances(WalletBalance balance) {
+    if (!balance.confirmed || _unconfirmedHome || _unconfirmedLog) return;
+    unawaited(
+      _notices?.call<void>('wallets', {
+        'cash': balance.cashPaise,
+        'digital': balance.digitalPaise,
+      }),
+    );
+  }
+
+  void _notifyRecovery(LedgerIntent? intent) {
+    _pending = intent;
+    unawaited(
+      _notices?.call<void>('recovery', {'operation': intent?.operationId}),
+    );
+  }
+
+  void _notifyUpdate() {
+    final updates = widget.updates;
+    final release = updates?.release;
+    if (release == null || updates?.failure != null) return;
+    unawaited(
+      _notices?.call<void>('update', {
+        'version': release.version,
+        'build': release.build,
+        'bytes': release.bytes,
+      }),
+    );
+  }
+
+  Future<void> _readNoticeRoute() async {
+    final payload = await _notices?.call<Map<Object?, Object?>>('route');
+    final route = payload?['route'];
+    if (!mounted ||
+        route == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    switch (route) {
+      case 'debit':
+        _select(_Destination.home);
+        if (!_unconfirmedHome && !_unconfirmedLog) {
+          setState(() => _debitRequest++);
+        }
+      case 'wallet':
+        _select(_Destination.home);
+      case 'weekly' || 'monthly':
+        final at = payload?['at'];
+        final now = reportingTime(
+          at is int && at > 0
+              ? DateTime.fromMillisecondsSinceEpoch(at)
+              : DateTime.now(),
+        );
+        final date = route == 'weekly'
+            ? reportingDate(now.year, now.month, now.day - now.weekday)
+            : reportingDate(now.year, now.month, 0);
+        final period = route == 'weekly'
+            ? ReportPeriod.weekly
+            : ReportPeriod.monthly;
+        _select(_Destination.analytics);
+        setState(() {
+          _reportPeriod = period.name;
+          _notificationReport = (period: period, date: date);
+        });
+        _persistUiState();
+      case 'recovery':
+        if (_unconfirmedHome || _unconfirmedLog) {
+          _select(_unconfirmedLog ? _Destination.logs : _Destination.home);
+        }
+      case 'update' || 'notes':
+        _select(_Destination.settings);
+        final updates = widget.updates;
+        if (updates == null) return;
+        await updates.check();
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        final section = AppUpdatesSection(updates: updates);
+        final release = updates.failure == null ? updates.release : null;
+        if (route == 'notes' && release != null) {
+          await section.showNotes(context, release);
+        } else {
+          await showFinanceSheet<void>(
+            context: context,
+            builder: (_) => FinanceSheet(
+              title: 'TrackX updates',
+              body: section,
+              actions: const [],
+            ),
+          );
+        }
+    }
+  }
+
   late _Destination _selected = _unconfirmedLog
       ? _Destination.logs
       : _unconfirmedHome
@@ -82,6 +227,11 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    if (_notices != null) {
+      WidgetsBinding.instance.removeObserver(this);
+      widget.updates?.removeListener(_notifyUpdate);
+      AccountNotifications.channel.setMethodCallHandler(null);
+    }
     _monthly.dispose();
     super.dispose();
   }
@@ -160,6 +310,9 @@ class _AppShellState extends State<AppShell> {
           children: [
             HomePage(
               viewModel: widget.dependencies.home,
+              onVerifiedBalance: _notifyBalances,
+              debitRequest: _debitRequest,
+              onPendingOperation: _notifyRecovery,
               hasSampleData: widget.dependencies.hasSampleData,
               ledger: widget.ledger,
               refreshRevision: _homeRevision,
@@ -182,6 +335,7 @@ class _AppShellState extends State<AppShell> {
               cacheRevision: _analyticsRevision,
               preview: widget.ledger == null,
               initialPeriod: _reportPeriod,
+              notificationReport: _notificationReport,
               onPeriodChanged: (period) {
                 _reportPeriod = period.name;
                 _persistUiState();
@@ -194,6 +348,7 @@ class _AppShellState extends State<AppShell> {
                   : (report) => _monthly.value = report,
             ),
             LogsPage(
+              onPendingOperation: _notifyRecovery,
               ledger: ledger,
               readBalance: widget.dependencies.home.wallet.readBalance,
               active: _selected == _Destination.logs,
@@ -212,6 +367,7 @@ class _AppShellState extends State<AppShell> {
             ),
             SettingsPage(
               updates: widget.updates,
+              notifications: _notices,
               financialExport: widget.uid == null
                   ? null
                   : widget.dependencies.exportFor?.call(widget.uid!),
@@ -227,7 +383,12 @@ class _AppShellState extends State<AppShell> {
               resetPassword: widget.resetPassword,
               environment: widget.dependencies.environment,
               clearCache: _invalidate,
-              signOut: widget.signOut,
+              signOut: widget.signOut == null
+                  ? null
+                  : () async {
+                      await widget.signOut!();
+                      await AccountNotifications.clearAccount();
+                    },
               hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,
               appearance: widget.appearance,
               onAppearance: widget.onAppearance,

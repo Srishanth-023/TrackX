@@ -19,6 +19,7 @@ class LogsPage extends StatefulWidget {
     required this.onUnconfirmed,
     required this.cacheRevision,
     this.initialPending,
+    this.onPendingOperation,
     this.readBalance,
     this.onRecordTransaction,
     this.preview = false,
@@ -29,6 +30,7 @@ class LogsPage extends StatefulWidget {
   final bool active;
   final VoidCallback onLedgerChanged;
   final ValueChanged<bool> onUnconfirmed;
+  final ValueChanged<LedgerIntent?>? onPendingOperation;
   final int cacheRevision;
   final LedgerIntent? initialPending;
   final Future<WalletBalance?> Function()? readBalance;
@@ -289,6 +291,7 @@ class _LogsPageState extends State<LogsPage> {
   void _setUnconfirmed(LedgerIntent? intent) {
     if (!mounted) return;
     widget.onUnconfirmed(intent != null);
+    widget.onPendingOperation?.call(intent);
     setState(() => _unconfirmed = intent);
   }
 

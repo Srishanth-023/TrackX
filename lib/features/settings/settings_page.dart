@@ -18,6 +18,7 @@ import 'app_updates.dart';
 import 'app_updates_section.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
+import 'notification_settings.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -39,6 +40,7 @@ class SettingsPage extends StatefulWidget {
     this.onResetMockWorkspace,
     this.financialExport,
     this.updates,
+    this.notifications,
   });
 
   final bool active;
@@ -58,6 +60,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? onResetMockWorkspace;
   final FinancialExport? financialExport;
   final AppUpdates? updates;
+  final AccountNotifications? notifications;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -594,6 +597,16 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
+        if (widget.notifications case final notifications?)
+          _SettingsSection(
+            title: 'Notifications',
+            children: [
+              NotificationPreferencesTile(
+                service: notifications,
+                testing: kTrackXTestingStream,
+              ),
+            ],
+          ),
         if (widget.updates case final updates?) ...[
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),

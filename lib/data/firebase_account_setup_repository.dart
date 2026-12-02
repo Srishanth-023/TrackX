@@ -167,8 +167,8 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
 
   @override
   Future<WalletBalance?> readBalance() => _requests.read(() async {
-    final data = (await _wallet.get(const GetOptions(source: Source.server)))
-        .data();
+    final snapshot = await _wallet.get(const GetOptions(source: Source.server));
+    final data = snapshot.data();
     final cash = data?['cashPaise'];
     final digital = data?['digitalPaise'];
     if (cash is! int ||
@@ -179,6 +179,11 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
         digital > maxWalletPaise) {
       throw const FormatException('Invalid wallet.');
     }
-    return WalletBalance(cashPaise: cash, digitalPaise: digital);
+    return WalletBalance(
+      cashPaise: cash,
+      digitalPaise: digital,
+      confirmed:
+          !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites,
+    );
   });
 }

@@ -22,6 +22,9 @@ class HomePage extends StatefulWidget {
     this.refreshRevision = 0,
     this.active = true,
     this.onUnconfirmed,
+    this.onPendingOperation,
+    this.onVerifiedBalance,
+    this.debitRequest = 0,
     this.initialPending,
     this.blockedByOtherOperation = false,
     this.onProfile,
@@ -36,6 +39,9 @@ class HomePage extends StatefulWidget {
   final bool active;
   final int refreshRevision;
   final ValueChanged<bool>? onUnconfirmed;
+  final ValueChanged<LedgerIntent?>? onPendingOperation;
+  final ValueChanged<WalletBalance>? onVerifiedBalance;
+  final int debitRequest;
   final LedgerIntent? initialPending;
   final bool blockedByOtherOperation;
   final VoidCallback? onProfile;
@@ -51,6 +57,7 @@ class _HomePageState extends State<HomePage> {
   Future<HomeSnapshot>? _snapshot;
   HomeSnapshot? _lastConfirmed;
   int _generation = 0;
+  int _handledDebit = 0;
   Future<List<LedgerEntry>?>? _recent;
   late LedgerIntent? _unconfirmed = widget.initialPending;
   bool _showBalance = true;
@@ -78,6 +85,9 @@ class _HomePageState extends State<HomePage> {
       _recent = null;
     }
     if (widget.active && _snapshot == null) _load();
+    if (widget.active && widget.debitRequest != oldWidget.debitRequest) {
+      _openRequestedDebit();
+    }
   }
 
   @override
@@ -99,10 +109,36 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  void _openRequestedDebit() {
+    final requested = widget.debitRequest;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final balance = await _snapshot?.then(
+        (snapshot) => snapshot.balance,
+        onError: (Object _) => null,
+      );
+      if (!mounted ||
+          !widget.active ||
+          requested != widget.debitRequest ||
+          requested == _handledDebit ||
+          _unconfirmed != null ||
+          balance == null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      _handledDebit = requested;
+      await _open(EntryKind.debit, balance: balance);
+    });
+  }
+
   void _load() {
     final generation = ++_generation;
     _snapshot = widget.viewModel.load().then((snapshot) {
-      if (mounted && generation == _generation) _lastConfirmed = snapshot;
+      if (mounted && generation == _generation) {
+        _lastConfirmed = snapshot;
+        if (snapshot.balance case final balance?) {
+          widget.onVerifiedBalance?.call(balance);
+        }
+      }
       return snapshot;
     })..ignore();
     _recent = _readRecent();
@@ -129,6 +165,7 @@ class _HomePageState extends State<HomePage> {
   void _setUnconfirmed(LedgerIntent? intent) {
     if (!mounted) return;
     widget.onUnconfirmed?.call(intent != null);
+    widget.onPendingOperation?.call(intent);
     setState(() => _unconfirmed = intent);
   }
 

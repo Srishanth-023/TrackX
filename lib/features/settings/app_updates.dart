@@ -309,6 +309,7 @@ class AppUpdates extends ChangeNotifier {
   DateTime? _lastAttempt;
   DateTime? _lastSuccess;
   DateTime? _retryAt;
+  DateTime? get retryAt => _retryAt;
 
   Future<void> check({bool manual = false}) async {
     final now = _now();

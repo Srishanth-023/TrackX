@@ -66,7 +66,7 @@ class AppUpdatesSection extends StatelessWidget {
                     const SizedBox(height: TrackXSpace.m),
                     if (release.notes.isNotEmpty) ...[
                       OutlinedButton(
-                        onPressed: () => _showNotes(context, release),
+                        onPressed: () => showNotes(context, release),
                         child: const Text('What’s new'),
                       ),
                       const SizedBox(height: TrackXSpace.m),
@@ -93,7 +93,7 @@ class AppUpdatesSection extends StatelessWidget {
     },
   );
 
-  Future<void> _showNotes(BuildContext context, UpdateRelease release) =>
+  Future<void> showNotes(BuildContext context, UpdateRelease release) =>
       showFinanceSheet<void>(
         context: context,
         builder: (context) => FinanceSheet(

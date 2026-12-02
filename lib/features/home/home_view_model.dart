@@ -1,10 +1,15 @@
 import 'dart:async';
 
 class WalletBalance {
-  const WalletBalance({required this.cashPaise, required this.digitalPaise});
+  const WalletBalance({
+    required this.cashPaise,
+    required this.digitalPaise,
+    this.confirmed = true,
+  });
 
   final int cashPaise;
   final int digitalPaise;
+  final bool confirmed;
 
   int get totalPaise => cashPaise + digitalPaise;
 }

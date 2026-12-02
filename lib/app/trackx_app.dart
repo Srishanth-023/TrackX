@@ -14,6 +14,7 @@ import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/notification_settings.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
 import 'app_shell.dart';
@@ -288,6 +289,18 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                     if (onboarding != null) {
                       return SessionGate(
                         repository: onboarding.sessions,
+                        onSessionChanged: (uid) {
+                          if (uid == null) {
+                            unawaited(AccountNotifications.clearAccount());
+                          } else {
+                            unawaited(
+                              AccountNotifications(
+                                uid,
+                                dependencies.environment?.name ?? 'unknown',
+                              ).call<void>('bind'),
+                            );
+                          }
+                        },
                         accounts: onboarding.accounts,
                         onDeviceSettings: () =>
                             _openDeviceSettings(dependencies.environment),

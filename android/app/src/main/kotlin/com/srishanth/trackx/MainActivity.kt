@@ -65,29 +65,44 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun installedUpdateInfo(): Map<String, Any?> {
-        val modern = Build.VERSION.SDK_INT >= 28
-        val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val info = packageManager.getPackageInfo(packageName, flags)
-        val signatures = if (modern) info.signingInfo?.apkContentsSigners else info.signatures
-        val certificate = signatures?.singleOrNull()?.let { signature ->
-            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
-                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    override fun onResume() {
+        super.onResume()
+        TrackXNotifications.foreground = true
+    }
+
+    override fun onPause() {
+        TrackXNotifications.foreground = false
+        super.onPause()
+    }
+
+    private var notificationChannel: MethodChannel? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationChannel?.invokeMethod("opened", null)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 971) {
+            TrackXNotifications(this).refresh()
+            notificationChannel?.invokeMethod("permission", null)
         }
-        return mapOf(
-            "applicationId" to packageName,
-            "version" to info.versionName,
-            "build" to if (modern) info.longVersionCode else info.versionCode.toLong(),
-            "sdk" to Build.VERSION.SDK_INT,
-            "abis" to Build.SUPPORTED_ABIS.toList(),
-            "certificate" to certificate
-        )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        notificationChannel = MethodChannel(messenger, "trackx/notifications").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                try {
+                    result.success(TrackXNotifications(this).call(call.method, call.arguments as? Map<*, *> ?: emptyMap<String, Any>(), this))
+                } catch (_: Exception) {
+                    result.error("notifications", "Android notification settings could not be applied.", null)
+                }
+            }
+        }
         financialFiles.register(messenger)
         registerDevelopmentWorkspace(messenger)
         MethodChannel(messenger, "trackx/launch").setMethodCallHandler { call, result ->
@@ -106,7 +121,7 @@ class MainActivity : FlutterActivity() {
                 result.success(mapOf("version" to info.versionName, "build" to build.toString()))
             } else if (call.method == "installedUpdateInfo" && packageName == "com.srishanth.trackx") {
                 try {
-                    result.success(installedUpdateInfo())
+                    result.success(readInstalledUpdateInfo(this))
                 } catch (_: Exception) {
                     result.error("package_info", "Installed package metadata is unavailable.", null)
                 }
@@ -232,4 +247,24 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+}
+
+@Suppress("DEPRECATION")
+internal fun readInstalledUpdateInfo(context: android.content.Context): Map<String, Any?> {
+    val modern = Build.VERSION.SDK_INT >= 28
+    val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val info = context.packageManager.getPackageInfo(context.packageName, flags)
+    val signatures = if (modern) info.signingInfo?.apkContentsSigners else info.signatures
+    val certificate = signatures?.singleOrNull()?.let { signature ->
+        MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
+    return mapOf(
+        "applicationId" to context.packageName,
+        "version" to info.versionName,
+        "build" to if (modern) info.longVersionCode else info.versionCode.toLong(),
+        "sdk" to Build.VERSION.SDK_INT,
+        "abis" to Build.SUPPORTED_ABIS.toList(),
+        "certificate" to certificate
+    )
 }

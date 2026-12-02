@@ -21,6 +21,7 @@ class AnalyticsPage extends StatefulWidget {
     required this.cacheRevision,
     this.preview = false,
     this.initialPeriod,
+    this.notificationReport,
     this.onPeriodChanged,
     this.onMonthlySnapshot,
     this.onRecordTransaction,
@@ -32,6 +33,7 @@ class AnalyticsPage extends StatefulWidget {
   final int cacheRevision;
   final bool preview;
   final String? initialPeriod;
+  final ({ReportPeriod period, DateTime date})? notificationReport;
   final ValueChanged<ReportPeriod>? onPeriodChanged;
   final ValueChanged<CashFlowReport>? onMonthlySnapshot;
   final VoidCallback? onRecordTransaction;
@@ -65,6 +67,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   @override
   void didUpdateWidget(covariant AnalyticsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final report = widget.notificationReport;
+    if (report != null && report != oldWidget.notificationReport) {
+      _period = report.period;
+      _anchor = report.date;
+      _result = _load()..ignore();
+      return;
+    }
     if (oldWidget.cacheRevision != widget.cacheRevision ||
         oldWidget.ledger != widget.ledger) {
       _generation++;

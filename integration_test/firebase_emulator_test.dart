@@ -587,13 +587,20 @@ void main() {
       expect(current['cashPaise'] + current['digitalPaise'], totalBefore);
     }
 
-    final transferButton = find.widgetWithText(OutlinedButton, 'Transfer');
+    final transferButton = find.ancestor(
+      of: find.text('Transfer'),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is OutlinedButton && widget.onPressed != null,
+      ),
+    );
     final logsTab = find
         .widgetWithText(NavigationDestination, 'Logs')
         .hitTestable();
+    await waitFor(transferButton);
     await tester.ensureVisible(transferButton);
     await tester.tap(transferButton);
     await tester.pumpAndSettle();
+    await waitFor(find.widgetWithText(TextFormField, 'Amount'));
     await fill('Amount', '5.00');
     await fill('Note (optional)', 'Emulator transfer');
     await tester.ensureVisible(find.textContaining('Total stays'));
@@ -690,7 +697,9 @@ void main() {
     await fill('Amount', '0.01');
     await fill('Note (optional)', 'Immediate reversal fixture');
     await submit('Save');
-    final undoAction = find.widgetWithText(SnackBarAction, 'Undo');
+    final undoAction = find
+        .widgetWithText(SnackBarAction, 'Undo')
+        .hitTestable();
     await waitFor(undoAction);
     await tester.tap(undoAction);
     await tester.pumpAndSettle();
