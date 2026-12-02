@@ -288,6 +288,8 @@ class UpdateCheckFailure implements Exception {
   final DateTime? retryAt;
 }
 
+enum UpdateCheckOutcome { completed, inProgress, cached, rateLimited, disposed }
+
 class AppUpdates extends ChangeNotifier {
   AppUpdates({
     Future<InstalledUpdateInfo> Function()? readInstalled,
@@ -309,29 +311,33 @@ class AppUpdates extends ChangeNotifier {
   DateTime? _lastAttempt;
   DateTime? _lastSuccess;
   DateTime? _retryAt;
+  DateTime? get lastSuccessfulCheck => _lastSuccess;
   DateTime? get retryAt => _retryAt;
 
-  Future<void> check({bool manual = false}) async {
+  Future<UpdateCheckOutcome> check({bool manual = false}) async {
+    if (_disposed) return UpdateCheckOutcome.disposed;
+    if (checking) return UpdateCheckOutcome.inProgress;
     final now = _now();
-    final lastAttempt = _lastAttempt;
-    final lastSuccess = _lastSuccess;
-    final throttled = manual
-        ? (lastSuccess != null &&
-              now.difference(lastSuccess) < const Duration(minutes: 1))
-        : (lastAttempt != null &&
-              now.difference(lastAttempt) < const Duration(hours: 4));
-    if (_disposed ||
-        checking ||
-        (_retryAt?.isAfter(now) ?? false) ||
-        throttled) {
-      return;
+    if (_retryAt?.isAfter(now) ?? false) {
+      return UpdateCheckOutcome.rateLimited;
     }
+    final previous = manual ? _lastSuccess : _lastAttempt;
+    final cooldown = manual
+        ? const Duration(minutes: 1)
+        : const Duration(hours: 4);
+    if (previous != null) {
+      final elapsed = now.difference(previous);
+      if (!elapsed.isNegative && elapsed < cooldown) {
+        return UpdateCheckOutcome.cached;
+      }
+    }
+    _retryAt = null;
     _lastAttempt = now;
     checking = true;
     notifyListeners();
     try {
       final info = installed ??= await _readInstalled();
-      if (_disposed) return;
+      if (_disposed) return UpdateCheckOutcome.disposed;
       release = await (fetch ?? (_github ??= _GitHubReleases(_now)).fetch)(
         info,
       );
@@ -354,6 +360,9 @@ class AppUpdates extends ChangeNotifier {
       checking = false;
       if (!_disposed) notifyListeners();
     }
+    return _disposed
+        ? UpdateCheckOutcome.disposed
+        : UpdateCheckOutcome.completed;
   }
 
   @override

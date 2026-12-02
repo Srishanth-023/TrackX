@@ -4,6 +4,8 @@ Production Android checks the public [TrackX releases](https://github.com/Srisha
 
 TrackX examines the 20 most recent GitHub release records for the highest stable version. Drafts, prereleases and Testing releases are skipped. When `trackx-update.json` is attached, TrackX verifies the package name, Android API level, architecture, installed signing certificate, and an increasing Android build number (required for both higher and equal semantic versions). When `trackx-update.json` is absent on a higher stable version tag, TrackX still falls back to verifying the exact GitHub release APK URL, uploaded byte size, and native GitHub `sha256:` digest while leaving signer/version-code checks to Android at installation time.
 
+Settings shows when a check is running and when the last successful check finished. During the manual cooldown it shows the latest result and explains the wait. If GitHub limits requests, Settings shows when checking can resume.
+
 ## Publish an update
 
 1. Run the signed Production builder from a clean, reviewed commit. Keep the original Production key. The builder creates `TrackX-v<version>.apk`, `trackx-update.json`, `SHA256SUMS.txt` and release notes in the same archive folder.

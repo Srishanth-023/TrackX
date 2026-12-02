@@ -326,6 +326,82 @@ void main() {
     },
   );
 
+  testWidgets('manual checks show progress, the result and the cooldown', (
+    tester,
+  ) async {
+    final response = Completer<UpdateRelease?>();
+    var calls = 0;
+    final updates = AppUpdates(
+      readInstalled: () async => _installed,
+      fetch: (_) {
+        calls++;
+        return response.future;
+      },
+    );
+    addTearDown(updates.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AppUpdatesSection(updates: updates)),
+      ),
+    );
+    await tester.tap(find.text('Check for updates'));
+    await tester.pump();
+    expect(find.text('Checking for updates…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      tester.widget<TextButton>(find.byType(TextButton)).onPressed,
+      isNull,
+    );
+    response.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('You’re up to date'), findsOneWidget);
+    expect(find.textContaining('Last checked'), findsOneWidget);
+
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('checked less than a minute ago'),
+      findsOneWidget,
+    );
+    expect(calls, 1);
+  });
+
+  testWidgets('rate-limited checks show when the user can retry', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 11, 30);
+    var calls = 0;
+    final updates = AppUpdates(
+      readInstalled: () async => _installed,
+      now: () => now,
+      fetch: (_) async {
+        calls++;
+        throw UpdateCheckFailure(
+          'Rate limit',
+          retryAt: now.add(const Duration(minutes: 15)),
+        );
+      },
+    );
+    addTearDown(updates.dispose);
+    await updates.check();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AppUpdatesSection(updates: updates)),
+      ),
+    );
+    expect(find.textContaining('Try again after'), findsOneWidget);
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining('Try again after'),
+      ),
+      findsOneWidget,
+    );
+    expect(calls, 1);
+  });
+
   testWidgets('does not report up to date after offline refresh', (
     tester,
   ) async {
@@ -389,6 +465,11 @@ void main() {
     now = now.add(const Duration(seconds: 20));
     await updates.check(manual: true);
     expect(calls, 2);
+
+    // A clock correction must not extend a successful check's cooldown.
+    now = now.subtract(const Duration(hours: 1));
+    await updates.check(manual: true);
+    expect(calls, 3);
   });
 
   testWidgets(
