@@ -324,7 +324,9 @@ class AppUpdates extends ChangeNotifier {
     final previous = manual ? _lastSuccess : _lastAttempt;
     final cooldown = manual
         ? const Duration(minutes: 1)
-        : const Duration(hours: 4);
+        : (failure != null
+              ? const Duration(minutes: 1)
+              : const Duration(hours: 4));
     if (previous != null) {
       final elapsed = now.difference(previous);
       if (!elapsed.isNegative && elapsed < cooldown) {
@@ -425,9 +427,10 @@ class _GitHubReleases {
   }
 
   Future<Object?> _readManifest(Uri uri) async {
-    var response = await _open(uri);
-    if (response.isRedirect) {
-      final target = uri.resolve(
+    var current = uri;
+    var response = await _open(current);
+    for (var hop = 0; hop < 3 && response.isRedirect; hop++) {
+      final target = current.resolve(
         response.headers.value(HttpHeaders.locationHeader) ?? '',
       );
       await response.drain<void>().timeout(_timeout);
@@ -435,12 +438,14 @@ class _GitHubReleases {
           target.port != 443 ||
           target.userInfo.isNotEmpty ||
           !const {
+            'github.com',
             'release-assets.githubusercontent.com',
             'objects.githubusercontent.com',
           }.contains(target.host)) {
         throw const FormatException();
       }
-      response = await _open(target);
+      current = target;
+      response = await _open(current);
     }
     return _json(response, 16384);
   }

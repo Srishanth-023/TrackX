@@ -1157,6 +1157,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect Git working-tree status.' }
     $workingTreeClean = ($porcelain.Count -eq 0)
     $workingTreeStatus = if ($workingTreeClean) { 'clean' } else { "dirty ($($porcelain.Count) uncommitted paths)" }
+    if ($Environment -eq 'production' -and !$UnsignedVerification -and !$workingTreeClean) {
+        throw "Production release builds require a clean Git working tree (found $($porcelain.Count) uncommitted paths). Existing TrackX builds reject trackx-update.json when workingTreeClean is false. Commit or stash your changes first."
+    }
 
     $clientDefines = @()
     $clientConfigured = $false
