@@ -142,7 +142,7 @@ class FirebaseDebtRepository implements DebtRepository {
           'occurredAt': occurredAt,
           'expectedRevision': -1,
           'resultRevision': 0,
-          'serverCreatedAt': audit,
+          'createdAt': audit,
         });
         tx.set(entryRef, {
           'kind': 'debt',
@@ -296,7 +296,7 @@ class FirebaseDebtRepository implements DebtRepository {
           'occurredAt': stamp,
           'expectedRevision': -1,
           'resultRevision': 0,
-          'serverCreatedAt': audit,
+          'createdAt': audit,
         });
         tx.set(entryRef, {
           'kind': 'repayment',

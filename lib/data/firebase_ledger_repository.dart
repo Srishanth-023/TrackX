@@ -1001,9 +1001,13 @@ class FirebaseLedgerRepository
             receipt['wallet'] == walletId) {
           return;
         }
-        final balance = decodeFirestoreWalletBalance(
-          await transaction.get(wallet),
-        );
+        final walletSnap = await transaction.get(wallet);
+        final balance = decodeFirestoreWalletBalance(walletSnap);
+        final rawMap = walletSnap.data()?['digitalWallets'];
+        final rawWalletEntry = rawMap is Map ? rawMap[walletId] : null;
+        final rawCreatedAt = rawWalletEntry is Map
+            ? rawWalletEntry['createdAt']
+            : null;
         if (!balance.canArchiveDigitalWallet) {
           throw const LedgerFailure('Keep at least one active Digital wallet.');
         }
@@ -1031,9 +1035,11 @@ class FirebaseLedgerRepository
           'name': target.name,
           'icon': target.icon.name,
           'color': target.color.name,
-          'createdAt': target.createdAt == null
-              ? audit
-              : Timestamp.fromDate(target.createdAt!),
+          'createdAt': rawCreatedAt is Timestamp
+              ? rawCreatedAt
+              : (target.createdAt == null
+                    ? audit
+                    : Timestamp.fromDate(target.createdAt!)),
           'archivedAt': audit,
           'lastOperationId': operationId,
         });

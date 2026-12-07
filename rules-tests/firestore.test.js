@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, documentId, getDocFromServer, getDocsFromServer, increment,
+  collection, deleteDoc, deleteField, doc, documentId, getDocFromServer, getDocsFromServer, increment,
   limit, orderBy, query, startAfter,
   runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
@@ -899,4 +899,188 @@ test('concurrent 5th digital wallet creation and concurrent reminder occurrence 
   ]);
   assert.equal(reminderRace.filter((r) => r.status === 'fulfilled').length, 1);
   assert.equal((await getDocFromServer(walletRef2)).get('digitalPaise'), 3000);
+});
+
+test('newly registered user can open Manage Wallets, migrate v1->v2, archive/restore zero-balance wallet, and cross-account access is denied', async () => {
+  const uid = 'new-reg-owner';
+  const attacker = 'other-user';
+  const ownerDb = environment.authenticatedContext(uid).firestore();
+  const attackerDb = environment.authenticatedContext(attacker).firestore();
+  await assertSucceeds(bootstrap(ownerDb, uid));
+
+  // Manage Wallets initial read: reminders & wallet doc succeed for newly registered user.
+  await assertSucceeds(getDocsFromServer(query(collection(ownerDb, `users/${uid}/reminders`), orderBy('createdAt', 'desc'), limit(100))));
+
+  // Lazy migration v1 -> v2 immediately after registration (zero balances).
+  const walletRef = doc(ownerDb, `users/${uid}/wallets/current`);
+  const migId = (101).toString(16).padStart(32, '0');
+  const migBatch = writeBatch(ownerDb);
+  migBatch.update(walletRef, {
+    schemaVersion: 2,
+    activeDigitalIds: ['digital'],
+    digitalWallets: {
+      digital: {
+        name: 'Digital', balancePaise: 0, icon: 'bank', color: 'indigo',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+    },
+    revision: 1, lastOperationId: migId, updatedAt: serverTimestamp(),
+  });
+  migBatch.set(doc(ownerDb, `users/${uid}/walletOps/${migId}`), {
+    action: 'migrate_v2', wallet: 'digital', walletName: 'Digital',
+    amountPaise: 0, expectedRevision: 0, resultRevision: 1, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(migBatch.commit());
+
+  // Add second Digital wallet with zero balance.
+  const addId = (102).toString(16).padStart(32, '0');
+  const wid = 'dw_abcdef012345';
+  const addBatch = writeBatch(ownerDb);
+  addBatch.update(walletRef, {
+    activeDigitalIds: ['digital', wid],
+    [`digitalWallets.${wid}`]: {
+      name: 'UPI Wallet', balancePaise: 0, icon: 'upi', color: 'emerald',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    },
+    revision: 2, lastOperationId: addId, updatedAt: serverTimestamp(),
+  });
+  addBatch.set(doc(ownerDb, `users/${uid}/walletOps/${addId}`), {
+    action: 'wallet_add', wallet: wid, walletName: 'UPI Wallet',
+    amountPaise: 0, expectedRevision: 1, resultRevision: 2, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(addBatch.commit());
+
+  // Archive zero-balance wallet -> list archivedWallets -> restore it.
+  const archId = (103).toString(16).padStart(32, '0');
+  const archRef = doc(ownerDb, `users/${uid}/archivedWallets/${wid}`);
+  const walletBeforeArch = (await getDocFromServer(walletRef)).data();
+  const archBatch = writeBatch(ownerDb);
+  archBatch.update(walletRef, {
+    activeDigitalIds: ['digital'],
+    [`digitalWallets.${wid}`]: deleteField(),
+    revision: 3, lastOperationId: archId, updatedAt: serverTimestamp(),
+  });
+  archBatch.set(archRef, {
+    name: 'UPI Wallet', icon: 'upi', color: 'emerald',
+    createdAt: walletBeforeArch.digitalWallets[wid].createdAt,
+    archivedAt: serverTimestamp(), lastOperationId: archId,
+  });
+  archBatch.set(doc(ownerDb, `users/${uid}/walletOps/${archId}`), {
+    action: 'wallet_archive', wallet: wid, walletName: 'UPI Wallet',
+    amountPaise: 0, expectedRevision: 2, resultRevision: 3, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(archBatch.commit());
+  await assertSucceeds(getDocsFromServer(query(collection(ownerDb, `users/${uid}/archivedWallets`), orderBy('archivedAt', 'desc'), limit(100))));
+
+  const restId = (104).toString(16).padStart(32, '0');
+  const restBatch = writeBatch(ownerDb);
+  restBatch.update(walletRef, {
+    activeDigitalIds: ['digital', wid],
+    [`digitalWallets.${wid}`]: {
+      name: 'UPI Wallet', balancePaise: 0, icon: 'upi', color: 'emerald',
+      createdAt: walletBeforeArch.digitalWallets[wid].createdAt, updatedAt: serverTimestamp(),
+    },
+    revision: 4, lastOperationId: restId, updatedAt: serverTimestamp(),
+  });
+  restBatch.delete(archRef);
+  restBatch.set(doc(ownerDb, `users/${uid}/walletOps/${restId}`), {
+    action: 'wallet_restore', wallet: wid, walletName: 'UPI Wallet',
+    amountPaise: 0, expectedRevision: 3, resultRevision: 4, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(restBatch.commit());
+
+  // Cross-account access denied across walletOps, archivedWallets, reminders, debts.
+  await assertFails(getDocsFromServer(query(collection(attackerDb, `users/${uid}/walletOps`), limit(10))));
+  await assertFails(getDocsFromServer(query(collection(attackerDb, `users/${uid}/archivedWallets`), limit(10))));
+  await assertFails(getDocsFromServer(query(collection(attackerDb, `users/${uid}/reminders`), limit(10))));
+  await assertFails(getDocsFromServer(query(collection(attackerDb, `users/${uid}/debts`), limit(10))));
+});
+
+test('debt creation and repayment require valid receipt createdAt and reject over-repayment', async () => {
+  const uid = 'debt-owner';
+  const db = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(db, uid));
+  await assertSucceeds(writeLedger(writeBatch(db), ledgerDocuments(db, uid, 1, {
+    name: 'cash', amount: 10000, cash: 10000, digital: 0, revision: 1,
+  })).commit());
+
+  const walletRef = doc(db, `users/${uid}/wallets/current`);
+  const debtId = 'db_' + 'b'.repeat(24);
+  const debtOp = (201).toString(16).padStart(32, '0');
+  const ts = new Date();
+
+  // Bad receipt field ('serverCreatedAt' instead of 'createdAt') MUST FAIL.
+  const badDebt = writeBatch(db);
+  badDebt.set(doc(db, `users/${uid}/operations/${debtOp}`), {
+    action: 'create', entryId: debtOp, kind: 'debt', wallet: 'cash',
+    debtId, amountPaise: 4000, note: 'Lent to Asha', occurredAt: ts,
+    expectedRevision: -1, resultRevision: 0, serverCreatedAt: serverTimestamp(),
+  });
+  badDebt.set(doc(db, `users/${uid}/transactions/${debtOp}`), {
+    kind: 'debt', wallet: 'cash', debtId, amountPaise: 4000,
+    adjustmentDirection: 0, note: 'Lent to Asha', occurredAt: ts,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 1, lastOperationId: debtOp,
+  });
+  badDebt.set(doc(db, `users/${uid}/debts/${debtId}`), {
+    schemaVersion: 1, borrowerName: 'Asha', amountLentPaise: 4000, repaidPaise: 0,
+    sourceWalletId: 'cash', sourceWalletNameSnapshot: 'Cash', lentAt: ts,
+    expectedRepaymentDay: null, note: '', reminderEnabled: false, reminderTimeMinutes: 540,
+    entryId: debtOp, cancelled: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  badDebt.update(walletRef, {
+    cashPaise: 6000, revision: 2, lastOperationId: debtOp, updatedAt: serverTimestamp(),
+  });
+  await assertFails(badDebt.commit());
+
+  // Valid debt creation with 'createdAt' succeeds.
+  const goodDebt = writeBatch(db);
+  goodDebt.set(doc(db, `users/${uid}/operations/${debtOp}`), {
+    action: 'create', entryId: debtOp, kind: 'debt', wallet: 'cash',
+    debtId, amountPaise: 4000, note: 'Lent to Asha', occurredAt: ts,
+    expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  goodDebt.set(doc(db, `users/${uid}/transactions/${debtOp}`), {
+    kind: 'debt', wallet: 'cash', debtId, amountPaise: 4000,
+    adjustmentDirection: 0, note: 'Lent to Asha', occurredAt: ts,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 1, lastOperationId: debtOp,
+  });
+  goodDebt.set(doc(db, `users/${uid}/debts/${debtId}`), {
+    schemaVersion: 1, borrowerName: 'Asha', amountLentPaise: 4000, repaidPaise: 0,
+    sourceWalletId: 'cash', sourceWalletNameSnapshot: 'Cash', lentAt: ts,
+    expectedRepaymentDay: null, note: '', reminderEnabled: false, reminderTimeMinutes: 540,
+    entryId: debtOp, cancelled: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  goodDebt.update(walletRef, {
+    cashPaise: 6000, revision: 2, lastOperationId: debtOp, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(goodDebt.commit());
+
+  // Over-repayment (> amountLentPaise) MUST FAIL.
+  const repOp = (202).toString(16).padStart(32, '0');
+  const badRep = writeBatch(db);
+  badRep.set(doc(db, `users/${uid}/operations/${repOp}`), {
+    action: 'create', entryId: repOp, kind: 'repayment', wallet: 'cash',
+    debtId, amountPaise: 5000, note: 'Repayment from Asha', occurredAt: ts,
+    expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  badRep.set(doc(db, `users/${uid}/transactions/${repOp}`), {
+    kind: 'repayment', wallet: 'cash', debtId, amountPaise: 5000,
+    adjustmentDirection: 0, note: 'Repayment from Asha', occurredAt: ts,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 1, lastOperationId: repOp,
+  });
+  badRep.set(doc(db, `users/${uid}/debtRepayments/${repOp}`), {
+    schemaVersion: 1, debtId, amountPaise: 5000, walletId: 'cash',
+    walletNameSnapshot: 'Cash', note: '', occurredAt: ts, reversed: false,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  badRep.update(doc(db, `users/${uid}/debts/${debtId}`), {
+    repaidPaise: 5000, updatedAt: serverTimestamp(),
+  });
+  badRep.update(walletRef, {
+    cashPaise: 11000, revision: 3, lastOperationId: repOp, updatedAt: serverTimestamp(),
+  });
+  await assertFails(badRep.commit());
 });

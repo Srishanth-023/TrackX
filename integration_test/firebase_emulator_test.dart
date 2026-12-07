@@ -12,12 +12,18 @@ import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/trackx_app.dart';
 import 'package:trackx/data/firebase_account_setup_repository.dart';
 import 'package:trackx/data/firebase_auth_session_repository.dart';
+import 'package:trackx/data/firebase_debt_repository.dart';
 import 'package:trackx/data/firebase_ledger_repository.dart';
+import 'package:trackx/data/firebase_reminder_repository.dart';
 import 'package:trackx/data/recoverable_ledger.dart';
+import 'package:trackx/features/debts/debts.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
+import 'package:trackx/features/reminders/reminders.dart';
 import 'package:trackx/features/settings/financial_export.dart';
+import 'package:trackx/features/wallets/manage_wallets_page.dart';
+import 'package:trackx/features/wallets/wallets.dart';
 import 'package:trackx/main.dart' as app;
 
 class _LostResponse implements LedgerRepository {
@@ -807,6 +813,183 @@ void main() {
       leaveRecoveryFixture = true;
     }
   });
+
+  testWidgets(
+    'newly registered Firebase account supports lazy v1->v2 migration, 5 wallets, rename, archive/restore, debts, reminders, and export',
+    (tester) async {
+      final auth = FirebaseAuth.instance;
+      final firestore = FirebaseFirestore.instance;
+      final sessions = FirebaseAuthSessionRepository(auth);
+      final accounts = FirebaseAccountSetupRepository(firestore);
+      final email =
+          'mw-emu-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      const password = 'EmuMulti@1234';
+
+      final uid = await sessions.createAccount(email, password);
+      await accounts.initialize(uid, ProfileDraft('mw_emu', 'EmuUser'));
+
+      final ledger = FirebaseLedgerRepository(firestore, uid);
+      final reminders = FirebaseReminderRepository(firestore, uid);
+      final debts = FirebaseDebtRepository(firestore, uid);
+      final home = accounts.homeFor(uid);
+
+      try {
+        // Newly registered account starts at schemaVersion 1.
+        final initial = await home.wallet.readBalance();
+        expect(initial?.schemaVersion, 1);
+        expect(initial?.digitalWallets.length, 1);
+
+        // Open ManageWalletsPage UI directly and verify it loads cleanly without permission-denied.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ManageWalletsPage(
+              readBalance: home.wallet.readBalance,
+              ledger: ledger,
+              walletManager: ledger,
+              reminders: reminders,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Manage wallets'), findsOneWidget);
+        expect(
+          find.textContaining('Firestore denied this request'),
+          findsNothing,
+        );
+
+        // Add 2nd wallet with zero balance (triggers lazy v1->v2 migration).
+        final w2 = newDigitalWalletId();
+        await ledger.addDigitalWallet(
+          operationId: LedgerIntent.newOperationId(),
+          walletId: w2,
+          name: 'HDFC Bank',
+          openingBalancePaise: 0,
+        );
+
+        // Add 3rd wallet with nonzero opening balance (₹250.00).
+        final w3 = newDigitalWalletId();
+        await ledger.addDigitalWallet(
+          operationId: LedgerIntent.newOperationId(),
+          walletId: w3,
+          name: 'Canara Bank',
+          openingBalancePaise: 25000,
+          icon: WalletIcon.upi,
+          color: WalletColor.teal,
+        );
+
+        // Rename w3 and verify balance is preserved.
+        await ledger.updateDigitalWallet(
+          operationId: LedgerIntent.newOperationId(),
+          walletId: w3,
+          name: 'Canara UPI',
+          icon: WalletIcon.upi,
+          color: WalletColor.emerald,
+        );
+
+        // Digital-to-Digital transfer: Canara UPI -> HDFC Bank (₹100.00).
+        await ledger.commit(
+          LedgerIntent(
+            operationId: LedgerIntent.newOperationId(),
+            kind: EntryKind.transfer,
+            walletId: w3,
+            destinationId: w2,
+            amountPaise: 10000,
+            note: 'Move funds',
+            occurredAt: DateTime.now(),
+          ),
+        );
+
+        // Archive zero-balance wallet (default 'digital'), then restore it.
+        await ledger.archiveDigitalWallet(
+          operationId: LedgerIntent.newOperationId(),
+          walletId: defaultDigitalWalletId,
+        );
+        var bal = await home.wallet.readBalance();
+        expect(bal?.archivedWallets.length, 1);
+        await ledger.restoreDigitalWallet(
+          operationId: LedgerIntent.newOperationId(),
+          walletId: defaultDigitalWalletId,
+        );
+
+        // Add 4th and 5th wallets, then ensure 6th is rejected.
+        for (final name in ['SBI', 'Axis Bank']) {
+          await ledger.addDigitalWallet(
+            operationId: LedgerIntent.newOperationId(),
+            walletId: newDigitalWalletId(),
+            name: name,
+          );
+        }
+        await expectLater(
+          ledger.addDigitalWallet(
+            operationId: LedgerIntent.newOperationId(),
+            walletId: newDigitalWalletId(),
+            name: 'Sixth Bank',
+          ),
+          throwsA(isA<LedgerFailure>()),
+        );
+
+        // Create Custom & SIP Reminder linked to w2.
+        await reminders.saveReminder(
+          FinancialReminder(
+            id: newReminderId(),
+            title: 'Monthly SIP',
+            category: ReminderCategory.sip,
+            amountPaise: 2000,
+            walletId: w2,
+            frequency: RecurrenceFrequency.monthly,
+            interval: 1,
+            startDay: '2026-12-05',
+            timeMinutes: 540,
+          ),
+        );
+        expect((await reminders.fetchReminders()).length, 1);
+
+        // Create Debt from w3 (₹50.00) and record partial repayment into w2 (₹20.00).
+        final debtId = newDebtId();
+        await debts.createDebt(
+          operationId: LedgerIntent.newOperationId(),
+          debtId: debtId,
+          borrowerName: 'Kiran',
+          amountPaise: 5000,
+          sourceWalletId: w3,
+          lentAt: DateTime.now(),
+        );
+        await debts.recordRepayment(
+          operationId: LedgerIntent.newOperationId(),
+          debtId: debtId,
+          amountPaise: 2000,
+          receivingWalletId: w2,
+          occurredAt: DateTime.now(),
+        );
+        final fetchedDebts = await debts.fetchDebts();
+        expect(fetchedDebts.single.outstandingPaise, 3000);
+        expect(
+          (await debts.fetchRepayments(debtId: debtId)).single.amountPaise,
+          2000,
+        );
+
+        // Sign out and sign back in -> balances & 5 wallets persist cleanly.
+        await sessions.signOut();
+        await sessions.signIn(email, password);
+        bal = await accounts.homeFor(uid).wallet.readBalance();
+        expect(bal?.schemaVersion, 2);
+        expect(bal?.activeDigitalIds.length, 5);
+        expect(bal?.digitalPaise, 22000); // 25000 - 5000 + 2000
+
+        // Export & encrypted backup verify cleanly.
+        final exporter = ledger.exportFor(
+          () => auth.currentUser?.uid == uid,
+          environment: 'emulator',
+          reminders: reminders,
+        );
+        final backupBytes = await exporter.backup('emu-passphrase');
+        final inspected = inspectBackup(backupBytes, exporter.identity);
+        expect(inspected.digitalPaise, 22000);
+      } finally {
+        await auth.currentUser?.delete();
+      }
+    },
+  );
 }
 
 Future<void> _waitForEmulatorTransport({required bool online}) async {
