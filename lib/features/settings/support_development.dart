@@ -12,12 +12,14 @@ class UpiSupportConfig {
     required this.upiId,
     required this.recipientName,
     this.currency = 'INR',
+    this.amount = '20.00',
     this.transactionNote = 'Support TrackX Development',
   });
 
   final String upiId;
   final String recipientName;
   final String currency;
+  final String? amount;
   final String transactionNote;
 }
 
@@ -26,6 +28,7 @@ const UpiSupportConfig trackxUpiSupportConfig = UpiSupportConfig(
   upiId: 'srishanth232007@okicici',
   recipientName: 'Srishanth',
   currency: 'INR',
+  amount: '20.00',
   transactionNote: 'Support TrackX Development',
 );
 
@@ -41,9 +44,10 @@ class SupportLaunchFailure implements Exception {
 }
 
 final _upiIdPattern = RegExp(r'^[A-Za-z0-9._-]+@[A-Za-z0-9.-]{2,}$');
+final _upiAmountPattern = RegExp(r'^\d+(?:\.\d{1,2})?$');
 
 /// Validates [config] and safely constructs a standard `upi://pay` URI with
-/// percent-encoded parameters and no amount (`am`) so supporters choose freely.
+/// percent-encoded parameters.
 Uri validatedSupportUpiUri(UpiSupportConfig? config) {
   if (config == null) {
     throw const SupportLaunchFailure(
@@ -53,9 +57,14 @@ Uri validatedSupportUpiUri(UpiSupportConfig? config) {
   final pa = config.upiId.trim();
   final pn = config.recipientName.trim();
   final cu = config.currency.trim().toUpperCase();
+  final am = config.amount?.trim() ?? '';
   final tn = config.transactionNote.trim();
 
-  if (pa.isEmpty || !_upiIdPattern.hasMatch(pa) || pn.isEmpty || cu != 'INR') {
+  if (pa.isEmpty ||
+      !_upiIdPattern.hasMatch(pa) ||
+      pn.isEmpty ||
+      cu != 'INR' ||
+      (am.isNotEmpty && !_upiAmountPattern.hasMatch(am))) {
     throw const SupportLaunchFailure(
       'UPI support details aren’t properly configured right now.',
     );
@@ -65,6 +74,7 @@ Uri validatedSupportUpiUri(UpiSupportConfig? config) {
     'pa=${Uri.encodeComponent(pa)}',
     'pn=${Uri.encodeComponent(pn)}',
     'cu=${Uri.encodeComponent(cu)}',
+    if (am.isNotEmpty) 'am=${Uri.encodeComponent(am)}',
     if (tn.isNotEmpty) 'tn=${Uri.encodeComponent(tn)}',
   ];
   return Uri.parse('upi://pay?${params.join('&')}');

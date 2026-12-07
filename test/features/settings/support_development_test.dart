@@ -14,13 +14,13 @@ import 'package:trackx/features/settings/settings_page.dart';
 import 'package:trackx/features/settings/support_development.dart';
 
 void main() {
-  test('validates centralized UPI config and encodes standard URI without amount or user data', () {
+  test('validates centralized UPI config and encodes standard URI with preset amount and no user data', () {
     final uri = validatedSupportUpiUri(trackxUpiSupportConfig);
     expect(
       uri.toString(),
-      'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&tn=Support%20TrackX%20Development',
+      'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&am=20.00&tn=Support%20TrackX%20Development',
     );
-    expect(uri.queryParameters['am'], isNull);
+    expect(uri.queryParameters['am'], '20.00');
     expect(uri.queryParameters['pa'], 'srishanth232007@okicici');
     expect(uri.queryParameters['pn'], 'Srishanth');
     expect(uri.queryParameters['cu'], 'INR');
@@ -166,7 +166,7 @@ void main() {
       await tester.tap(supportButton);
       await tester.pumpAndSettle();
       expect(calls, [
-        'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&tn=Support%20TrackX%20Development',
+        'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&am=20.00&tn=Support%20TrackX%20Development',
       ]);
 
       // Simulate returning to TrackX after payment/cancellation.

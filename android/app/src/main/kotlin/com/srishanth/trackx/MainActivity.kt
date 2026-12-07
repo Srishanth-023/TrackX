@@ -188,6 +188,7 @@ class MainActivity : FlutterActivity() {
                 val pa = uri?.getQueryParameter("pa")?.trim()
                 val pn = uri?.getQueryParameter("pn")?.trim()
                 val cu = uri?.getQueryParameter("cu")?.trim()
+                val am = uri?.getQueryParameter("am")?.trim()
                 val validUpi = uri != null &&
                     uri.scheme == "upi" &&
                     uri.host == "pay" &&
@@ -195,7 +196,7 @@ class MainActivity : FlutterActivity() {
                     Regex("""^[A-Za-z0-9._-]+@[A-Za-z0-9.-]{2,}$""").matches(pa) &&
                     !pn.isNullOrEmpty() &&
                     cu == "INR" &&
-                    uri.getQueryParameter("am") == null
+                    (am == null || Regex("""^\d+(?:\.\d{1,2})?$""").matches(am))
                 if (!validUpi) {
                     result.error("invalid_upi_uri", "UPI support configuration is invalid.", null)
                     return@setMethodCallHandler
