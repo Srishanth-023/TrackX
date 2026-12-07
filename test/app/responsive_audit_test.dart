@@ -180,6 +180,17 @@ void main() {
           await select('Settings');
           expect(find.text(username), findsOneWidget);
           expect(find.text(nickname), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.text('Buy me a coffee'),
+            120,
+            scrollable: find.descendant(
+              of: find.byKey(const PageStorageKey<String>('settings')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Support development'), findsOneWidget);
+          expect(tester.takeException(), isNull);
         },
       );
     }

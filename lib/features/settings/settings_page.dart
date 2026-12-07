@@ -19,6 +19,7 @@ import 'app_updates_section.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 import 'notification_settings.dart';
+import 'support_development.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -41,6 +42,8 @@ class SettingsPage extends StatefulWidget {
     this.financialExport,
     this.updates,
     this.notifications,
+    this.supportUrl = trackxCreatorSupportUrl,
+    this.openSupportUrl,
   });
 
   final bool active;
@@ -61,6 +64,8 @@ class SettingsPage extends StatefulWidget {
   final FinancialExport? financialExport;
   final AppUpdates? updates;
   final AccountNotifications? notifications;
+  final String? supportUrl;
+  final SupportExternalLaunch? openSupportUrl;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -611,6 +616,10 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),
         ],
+        SupportDevelopmentSection(
+          url: widget.supportUrl,
+          launch: widget.openSupportUrl,
+        ),
         if (kTrackXTestingStream)
           _SettingsSection(
             title: 'Testing diagnostics',

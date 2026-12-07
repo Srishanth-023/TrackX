@@ -91,6 +91,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun openExternalBrowser(
+        url: String?,
+        approved: Regex,
+        invalidCode: String,
+        invalidMessage: String,
+        result: MethodChannel.Result,
+    ) {
+        if (url == null || !approved.matches(url)) {
+            result.error(invalidCode, invalidMessage, null)
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            result.success(null)
+        } catch (_: ActivityNotFoundException) {
+            result.error("no_browser", "No browser is available.", null)
+        } catch (_: SecurityException) {
+            result.error("browser_blocked", "Android prevented opening the browser.", null)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -126,22 +147,21 @@ class MainActivity : FlutterActivity() {
                     result.error("package_info", "Installed package metadata is unavailable.", null)
                 }
             } else if (call.method == "openReleaseDownload" && packageName == "com.srishanth.trackx") {
-                val url = call.arguments as? String
-                val approved = Regex(
-                    """https://github\.com/Srishanth-023/TrackX/releases/download/[vV]?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""
+                openExternalBrowser(
+                    call.arguments as? String,
+                    Regex("""https://github\.com/Srishanth-023/TrackX/releases/download/[vV]?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""),
+                    "update_url",
+                    "Unknown release download.",
+                    result,
                 )
-                if (url == null || !approved.matches(url)) {
-                    result.error("update_url", "Unknown release download.", null)
-                } else {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        result.success(null)
-                    } catch (_: ActivityNotFoundException) {
-                        result.error("no_browser", "No browser is available.", null)
-                    } catch (_: SecurityException) {
-                        result.error("browser_blocked", "Android prevented opening the download.", null)
-                    }
-                }
+            } else if (call.method == "openSupportPage") {
+                openExternalBrowser(
+                    call.arguments as? String,
+                    Regex("""https://(?:www\.)?buymeacoffee\.com/[A-Za-z0-9_.-]+/?"""),
+                    "invalid_support_url",
+                    "The support link isn't properly configured.",
+                    result,
+                )
             } else {
                 result.notImplemented()
             }
