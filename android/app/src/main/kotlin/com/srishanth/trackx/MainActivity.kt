@@ -6,14 +6,18 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import io.flutter.embedding.android.FlutterActivity
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private companion object {
         val crashHandlerRegistered = AtomicBoolean(false)
     }
@@ -21,6 +25,11 @@ class MainActivity : FlutterActivity() {
     private var splashExited = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
     private var launchHandoff: MethodChannel.Result? = null
     private val financialFiles by lazy { FinancialFiles(this) }
+    private val appSecurity by lazy { TrackXAppSecurity(this) }
+    private val securityExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastScope: String? = null
+    private var lastUid: String? = null
 
     @Deprecated("Receives the Android system document picker result.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -30,8 +39,18 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        appSecurity.cancelBiometricPrompt()
+        securityExecutor.shutdown()
         financialFiles.close()
         super.onDestroy()
+    }
+
+    private fun applyWindowPrivacy(secured: Boolean) {
+        if (secured) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -316,6 +335,129 @@ class MainActivity : FlutterActivity() {
                 }
             } catch (_: Exception) {
                 result.error("recovery-storage", "TrackX could not access the retry record.", null)
+            }
+        }
+
+        MethodChannel(messenger, "trackx/app-security").setMethodCallHandler { call, result ->
+            val scope = call.argument<String>("scope")
+            val uid = call.argument<String>("uid")
+            when (call.method) {
+                "applyWindowPrivacy" -> {
+                    val secured = call.argument<Boolean>("secured") == true
+                    applyWindowPrivacy(secured)
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "cancelBiometrics" -> {
+                    appSecurity.cancelBiometricPrompt()
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                "clearAllMockForTestingReset" -> {
+                    if (packageName != "com.srishanth.trackx.testing") {
+                        result.error("app-security", "Not permitted outside testing.", null)
+                        return@setMethodCallHandler
+                    }
+                    securityExecutor.execute {
+                        try {
+                            appSecurity.clearAllMockForTestingReset()
+                            mainHandler.post {
+                                applyWindowPrivacy(false)
+                                result.success(null)
+                            }
+                        } catch (_: Exception) {
+                            mainHandler.post {
+                                result.error("app-security", "Could not reset testing security.", null)
+                            }
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
+                "authenticateBiometrics" -> {
+                    if (scope == null || uid == null) {
+                        result.error("app-security", "Missing account scope.", null)
+                        return@setMethodCallHandler
+                    }
+                    val enabling = call.argument<Boolean>("enabling") == true
+                    val title = call.argument<String>("title") ?: "Unlock TrackX"
+                    val subtitle = call.argument<String>("subtitle") ?: "Confirm your identity to continue"
+                    appSecurity.authenticateBiometrics(scope, uid, enabling, title, subtitle) { payload ->
+                        result.success(payload)
+                    }
+                    return@setMethodCallHandler
+                }
+            }
+
+            if (scope == null || uid == null) {
+                result.error("app-security", "Missing account scope.", null)
+                return@setMethodCallHandler
+            }
+            lastScope = scope
+            lastUid = uid
+            securityExecutor.execute {
+                try {
+                    val response: Any? = when (call.method) {
+                        "status" -> appSecurity.status(scope, uid)
+                        "markSetupSkipped" -> appSecurity.markSetupSkipped(scope, uid)
+                        "setupPin" -> appSecurity.setupPin(
+                            scope,
+                            uid,
+                            requireNotNull(call.argument<String>("pin")),
+                        )
+                        "verifyPin" -> appSecurity.verifyPin(
+                            scope,
+                            uid,
+                            requireNotNull(call.argument<String>("pin")),
+                        )
+                        "resetPinAfterRecovery" -> appSecurity.resetPinAfterRecovery(
+                            scope,
+                            uid,
+                            requireNotNull(call.argument<String>("pin")),
+                        )
+                        "setAppLockEnabled" -> appSecurity.setAppLockEnabled(
+                            scope,
+                            uid,
+                            call.argument<Boolean>("enabled") == true,
+                        )
+                        "disableBiometrics" -> appSecurity.disableBiometrics(scope, uid)
+                        "setAutoLockSeconds" -> appSecurity.setAutoLockSeconds(
+                            scope,
+                            uid,
+                            call.argument<Int>("seconds") ?: 60,
+                        )
+                        "setHideAppPreview" -> appSecurity.setHideAppPreview(
+                            scope,
+                            uid,
+                            call.argument<Boolean>("hide") == true,
+                        )
+                        "clearScope" -> {
+                            appSecurity.clearScope(scope, uid)
+                            null
+                        }
+                        else -> null
+                    }
+                    if (call.method in setOf(
+                            "status",
+                            "markSetupSkipped",
+                            "setupPin",
+                            "verifyPin",
+                            "resetPinAfterRecovery",
+                            "setAppLockEnabled",
+                            "disableBiometrics",
+                            "setAutoLockSeconds",
+                            "setHideAppPreview",
+                            "clearScope",
+                        )
+                    ) {
+                        mainHandler.post { result.success(response) }
+                    } else {
+                        mainHandler.post { result.notImplemented() }
+                    }
+                } catch (_: Exception) {
+                    mainHandler.post {
+                        result.error("app-security", "TrackX could not update security settings.", null)
+                    }
+                }
             }
         }
     }

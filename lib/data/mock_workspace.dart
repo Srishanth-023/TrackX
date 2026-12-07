@@ -199,6 +199,24 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
     });
   }
 
+  @override
+  Future<void> reauthenticate(String password) async {
+    final uid = _state.uid;
+    final account = uid == null ? null : _state.accounts[uid];
+    if (account == null) {
+      throw const OnboardingFailure(
+        'Sign in with your mock account to verify your password.',
+      );
+    }
+    if (password.isEmpty ||
+        password.length > 128 ||
+        !await _checkPassword(account, password)) {
+      throw const OnboardingFailure(
+        'The mock password you entered is incorrect.',
+      );
+    }
+  }
+
   Future<bool> _checkPassword(_MockAccount account, String password) async {
     final digest = await _storage.digest(password, account.salt);
     if (digest.length != account.digest.length) return false;

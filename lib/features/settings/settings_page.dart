@@ -17,8 +17,10 @@ import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
 import '../reminders/reminders.dart';
+import '../security/app_security.dart';
 import '../wallets/manage_wallets_page.dart';
 import '../wallets/wallets.dart';
+import 'app_security_section.dart';
 import 'app_updates.dart';
 import 'app_updates_section.dart';
 import 'financial_export.dart';
@@ -55,6 +57,8 @@ class SettingsPage extends StatefulWidget {
     this.reminders,
     this.onWalletsChanged,
     this.onCustomReminders,
+    this.security,
+    this.sessions,
   });
 
   final bool active;
@@ -83,6 +87,8 @@ class SettingsPage extends StatefulWidget {
   final ReminderRepository? reminders;
   final VoidCallback? onWalletsChanged;
   final Future<void> Function()? onCustomReminders;
+  final AppSecurityController? security;
+  final AuthSessionRepository? sessions;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -622,6 +628,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
             ],
+          ),
+        if (widget.security case final security?)
+          AppSecuritySection(
+            controller: security,
+            sessions: widget.sessions,
+            email: widget.email,
+            onSignOut: widget.signOut,
           ),
         _SettingsSection(
           title: 'Security and privacy',

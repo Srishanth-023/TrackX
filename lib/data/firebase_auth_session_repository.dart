@@ -42,6 +42,27 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
   }
 
   @override
+  Future<void> reauthenticate(String password) async {
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      throw const OnboardingFailure(
+        'Sign in with your account email and password to continue.',
+      );
+    }
+    if (password.isEmpty) {
+      throw const OnboardingFailure('Enter your account password.');
+    }
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: password),
+      );
+    } on FirebaseAuthException catch (error) {
+      throw _failure(error.code);
+    }
+  }
+
+  @override
   Future<void> sendPasswordReset(String email) async {
     try {
       await _auth.sendPasswordResetEmail(email: email);

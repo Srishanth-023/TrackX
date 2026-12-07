@@ -12,8 +12,10 @@ import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
 import '../features/onboarding/account_setup.dart';
+import '../features/onboarding/auth_session.dart';
 import '../features/reminders/custom_reminders_page.dart';
 import '../features/reminders/reminder_scheduler.dart';
+import '../features/security/app_security.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/app_updates_section.dart';
 import '../features/settings/notification_settings.dart';
@@ -55,6 +57,8 @@ class AppShell extends StatefulWidget {
     this.initialTabIndex,
     this.initialReportPeriod,
     this.updates,
+    this.security,
+    this.sessions,
   });
 
   final AppDependencies dependencies;
@@ -72,6 +76,8 @@ class AppShell extends StatefulWidget {
   final int? initialTabIndex;
   final String? initialReportPeriod;
   final AppUpdates? updates;
+  final AppSecurityController? security;
+  final AuthSessionRepository? sessions;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -89,10 +95,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   DebitPrefill? _debitPrefill;
   int _prefillSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
+  late bool _wasLocked = widget.security?.isLocked ?? false;
+
+  void _onSecurityChanged() {
+    final nowLocked = widget.security?.isLocked ?? false;
+    final unlockedNow = _wasLocked && !nowLocked;
+    _wasLocked = nowLocked;
+    if (unlockedNow && mounted) {
+      unawaited(_readNoticeRoute());
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.security?.addListener(_onSecurityChanged);
     final notices = _notices;
     if (notices == null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -114,7 +131,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!mounted) return;
     _notifyRecovery(_pending ?? widget.initialPending);
     _notifyUpdate();
-    _readNoticeRoute();
+    if (widget.security?.isLocked != true) {
+      _readNoticeRoute();
+    }
     unawaited(_syncAndConsumeReminders());
   }
 
@@ -122,7 +141,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(_notices?.call<void>('refresh'));
-    _readNoticeRoute();
+    if (widget.security?.isLocked != true) {
+      _readNoticeRoute();
+    }
     _notifyUpdate();
     unawaited(_syncAndConsumeReminders());
   }
@@ -176,10 +197,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _readNoticeRoute() async {
+    if (widget.security?.isLocked == true) return;
     final payload = await _notices?.call<Map<Object?, Object?>>('route');
     final route = payload?['route'];
     if (!mounted ||
         route == null ||
+        widget.security?.isLocked == true ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -279,6 +302,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.security?.removeListener(_onSecurityChanged);
     if (_notices != null) {
       WidgetsBinding.instance.removeObserver(this);
       widget.updates?.removeListener(_notifyUpdate);
@@ -553,6 +577,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               appearance: widget.appearance,
               onAppearance: widget.onAppearance,
               profileRevision: _profileRevision,
+              security: widget.security,
+              sessions: widget.sessions,
               mockFaults: widget.dependencies.mockFaults,
               onSeedSampleData:
                   !kTrackXTestingStream ||
@@ -569,6 +595,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ? null
                   : () async {
                       await widget.recoveryStore?.clearUiState();
+                      await widget.security?.repository
+                          .clearAllMockForTestingReset();
                       await widget.dependencies.resetMockWorkspace!();
                     },
             ),

@@ -21,6 +21,7 @@ import 'data/mock_faults.dart';
 import 'data/mock_workspace.dart';
 import 'data/recoverable_ledger.dart';
 import 'features/onboarding/auth_session.dart';
+import 'features/security/app_security.dart';
 import 'features/settings/app_updates.dart';
 
 @pragma('vm:entry-point')
@@ -64,6 +65,7 @@ void main() {
         initialize: _initialize,
         waitForLaunchHandoff: _waitForLaunchHandoff,
         recoveryStore: const AndroidRecoveryStore(),
+        securityRepository: const AndroidAppSecurityRepository(),
       ),
     );
   });

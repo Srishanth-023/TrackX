@@ -101,6 +101,13 @@ void main() {
         await submit('Sign in');
       }
 
+      Future<void> skipSecuritySetupIfShown() async {
+        final skip = find.widgetWithText(TextButton, 'Skip for now');
+        if (skip.evaluate().isNotEmpty) {
+          await press(skip);
+        }
+      }
+
       Future<void> register(String address, String nickname) async {
         await textButton('Create account');
         await fill('Username', 'tester');
@@ -108,6 +115,7 @@ void main() {
         await fill('Email', address);
         await fill('Password', password);
         await submit('Create account');
+        await skipSecuritySetupIfShown();
       }
 
       Future<void> record(
@@ -137,6 +145,7 @@ void main() {
       app.main();
       await tester.pumpAndSettle();
       expect(Firebase.apps, isEmpty);
+      await skipSecuritySetupIfShown();
       if (find.text('Welcome back.').evaluate().isEmpty) {
         await select('Settings');
         await setting('Clear Local Data');
@@ -345,6 +354,13 @@ void main() {
       app.main();
       await tester.pumpAndSettle();
 
+      if (find
+          .widgetWithText(TextButton, 'Skip for now')
+          .evaluate()
+          .isNotEmpty) {
+        await press(find.widgetWithText(TextButton, 'Skip for now'));
+      }
+
       // Sign out cleanly if previous session is still signed in.
       if (find
           .widgetWithText(NavigationDestination, 'Settings')
@@ -361,6 +377,12 @@ void main() {
       await fill('Email', email);
       await fill('Password', password);
       await press(find.widgetWithText(FilledButton, 'Create account'));
+      if (find
+          .widgetWithText(TextButton, 'Skip for now')
+          .evaluate()
+          .isNotEmpty) {
+        await press(find.widgetWithText(TextButton, 'Skip for now'));
+      }
       expect(find.textContaining(', Multi'), findsOneWidget);
 
       // Single-Digital v1 layout starts without Home Manage shortcut.

@@ -12,6 +12,9 @@ import '../features/onboarding/auth_session.dart';
 import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
 import '../features/onboarding/startup_progress.dart';
+import '../features/security/app_security.dart';
+import '../features/security/lock_screen.dart';
+import '../features/security/security_setup_page.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/notification_settings.dart';
@@ -27,11 +30,15 @@ class TrackXApp extends StatefulWidget {
     required this.initialize,
     this.waitForLaunchHandoff,
     this.recoveryStore,
+    this.securityRepository,
+    this.securityClock,
   });
 
   final Future<AppDependencies> Function() initialize;
   final Future<void> Function()? waitForLaunchHandoff;
   final RecoveryStore? recoveryStore;
+  final AppSecurityRepository? securityRepository;
+  final DateTime Function()? securityClock;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
@@ -103,9 +110,22 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
     widget.recoveryStore!.markHealthy();
   }
 
+  late final AppSecurityController? _security =
+      widget.securityRepository == null
+      ? null
+      : AppSecurityController(
+          repository: widget.securityRepository!,
+          clock: widget.securityClock,
+        );
+  final _lockNavigator = GlobalKey<NavigatorState>();
+  AuthSessionRepository? _activeSessions;
+  String? _activeEmail;
+  Future<void> Function()? _activeSignOut;
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _security?.dispose();
     _updates?.dispose();
     _appearance.dispose();
     super.dispose();
@@ -125,7 +145,21 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _security?.onLifecycleState(state);
     if (state == AppLifecycleState.resumed) unawaited(_updates?.check());
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    final security = _security;
+    if (security != null && security.isLocked) {
+      final lockNav = _lockNavigator.currentState;
+      if (lockNav != null && lockNav.canPop()) {
+        await lockNav.maybePop();
+      }
+      return true;
+    }
+    return super.didPopRoute();
   }
 
   Future<void> _restoreAppearance() async {
@@ -237,13 +271,27 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
         themeMode: appearance,
         navigatorKey: _navigator,
         scaffoldMessengerKey: _messenger,
-        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: trackxSystemBars(Theme.of(context)),
-          child: TrackXLaunch(
-            waitForHandoff: widget.waitForLaunchHandoff,
-            child: child!,
-          ),
-        ),
+        builder: (context, child) {
+          final security = _security;
+          Widget content = child!;
+          if (security != null) {
+            content = _AppSecurityOverlay(
+              controller: security,
+              lockNavigatorKey: _lockNavigator,
+              sessions: () => _activeSessions,
+              email: () => _activeEmail,
+              onSignOut: () => _activeSignOut,
+              child: content,
+            );
+          }
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: trackxSystemBars(Theme.of(context)),
+            child: TrackXLaunch(
+              waitForHandoff: widget.waitForLaunchHandoff,
+              child: content,
+            ),
+          );
+        },
         home: _checkingGuard
             ? const StartupProgress(message: 'Checking startup safety')
             : _inRecoveryMode
@@ -291,6 +339,10 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                         repository: onboarding.sessions,
                         onSessionChanged: (uid) {
                           if (uid == null) {
+                            _activeSessions = null;
+                            _activeEmail = null;
+                            _activeSignOut = null;
+                            unawaited(_security?.unbindAccount());
                             unawaited(AccountNotifications.clearAccount());
                           } else {
                             unawaited(
@@ -313,62 +365,89 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                                 : 'Local Firebase test build for an Android emulator. Start Auth and Firestore before signing in.',
                           _ => null,
                         },
-                        home: (session, home) => _LedgerRecoveryGate(
-                          key: ValueKey(session.uid),
-                          uid: session.uid,
-                          ledger: dependencies.ledgerFor?.call(session.uid!),
-                          recoveryStore: widget.recoveryStore,
-                          onDeviceSettings: () =>
-                              _openDeviceSettings(dependencies.environment),
-                          onDiagnostics: kTrackXTestingStream
-                              ? (sheetContext) => _showDiagnosticsSheet(
-                                  sheetContext,
-                                  dependencies.environment,
-                                )
-                              : null,
-                          builder: (ledger, pending, restoredUi) => AppShell(
-                            dependencies: AppDependencies(
-                              home: home,
-                              hasSampleData: false,
-                              environment: dependencies.environment,
-                              walletManagerFor: dependencies.walletManagerFor,
-                              remindersFor: dependencies.remindersFor,
-                              debtsFor: dependencies.debtsFor,
-                              exportFor: dependencies.exportFor,
-                              mockFaults: dependencies.mockFaults,
-                              seedSampleData: dependencies.seedSampleData,
-                              resetMockWorkspace:
-                                  dependencies.resetMockWorkspace,
-                            ),
+                        home: (session, home) {
+                          Future<void> signOutAction() async {
+                            await widget.recoveryStore?.clearUiState();
+                            await onboarding.sessions.signOut();
+                          }
+
+                          Widget buildShell() => _LedgerRecoveryGate(
+                            key: ValueKey(session.uid),
                             uid: session.uid,
+                            ledger: dependencies.ledgerFor?.call(session.uid!),
                             recoveryStore: widget.recoveryStore,
-                            initialTabIndex: restoredUi?.tabIndex,
-                            initialReportPeriod: restoredUi?.reportPeriod,
-                            signOut: () async {
-                              await widget.recoveryStore?.clearUiState();
-                              await onboarding.sessions.signOut();
-                            },
-                            readProfile: () =>
-                                onboarding.accounts.readProfile(session.uid!),
-                            saveProfile: (previous, draft) => onboarding
-                                .accounts
-                                .updateProfile(session.uid!, previous, draft),
+                            onDeviceSettings: () =>
+                                _openDeviceSettings(dependencies.environment),
+                            onDiagnostics: kTrackXTestingStream
+                                ? (sheetContext) => _showDiagnosticsSheet(
+                                    sheetContext,
+                                    dependencies.environment,
+                                  )
+                                : null,
+                            builder: (ledger, pending, restoredUi) => AppShell(
+                              dependencies: AppDependencies(
+                                home: home,
+                                hasSampleData: false,
+                                environment: dependencies.environment,
+                                walletManagerFor: dependencies.walletManagerFor,
+                                remindersFor: dependencies.remindersFor,
+                                debtsFor: dependencies.debtsFor,
+                                exportFor: dependencies.exportFor,
+                                mockFaults: dependencies.mockFaults,
+                                seedSampleData: dependencies.seedSampleData,
+                                resetMockWorkspace:
+                                    dependencies.resetMockWorkspace,
+                              ),
+                              uid: session.uid,
+                              recoveryStore: widget.recoveryStore,
+                              initialTabIndex: restoredUi?.tabIndex,
+                              initialReportPeriod: restoredUi?.reportPeriod,
+                              signOut: signOutAction,
+                              readProfile: () =>
+                                  onboarding.accounts.readProfile(session.uid!),
+                              saveProfile: (previous, draft) => onboarding
+                                  .accounts
+                                  .updateProfile(session.uid!, previous, draft),
+                              email: session.email,
+                              resetPassword:
+                                  session.email == null ||
+                                      dependencies.environment ==
+                                          AppEnvironment.mock
+                                  ? null
+                                  : () => onboarding.sessions.sendPasswordReset(
+                                      session.email!,
+                                    ),
+                              ledger: ledger,
+                              initialPending: pending,
+                              updates: _updates,
+                              appearance: appearance,
+                              onAppearance: _setAppearance,
+                              security: _security,
+                              sessions: onboarding.sessions,
+                            ),
+                          );
+
+                          final security = _security;
+                          if (security == null) return buildShell();
+                          final scope = dependencies.environment?.name ?? 'app';
+                          return _SecuritySessionGate(
+                            key: ValueKey('$scope:${session.uid}'),
+                            controller: security,
+                            scope: scope,
+                            uid: session.uid!,
                             email: session.email,
-                            resetPassword:
-                                session.email == null ||
-                                    dependencies.environment ==
-                                        AppEnvironment.mock
-                                ? null
-                                : () => onboarding.sessions.sendPasswordReset(
-                                    session.email!,
-                                  ),
-                            ledger: ledger,
-                            initialPending: pending,
-                            updates: _updates,
-                            appearance: appearance,
-                            onAppearance: _setAppearance,
-                          ),
-                        ),
+                            sessions: onboarding.sessions,
+                            signOut: signOutAction,
+                            onActivateContext: (sessions, email, signOut) {
+                              _activeSessions = sessions;
+                              _activeEmail = email;
+                              _activeSignOut = signOut;
+                            },
+                            onDeviceSettings: () =>
+                                _openDeviceSettings(dependencies.environment),
+                            childBuilder: buildShell,
+                          );
+                        },
                       );
                     }
                     return AppShell(
@@ -614,6 +693,198 @@ class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SecuritySessionGate extends StatefulWidget {
+  const _SecuritySessionGate({
+    super.key,
+    required this.controller,
+    required this.scope,
+    required this.uid,
+    required this.email,
+    required this.sessions,
+    required this.signOut,
+    required this.onActivateContext,
+    required this.onDeviceSettings,
+    required this.childBuilder,
+  });
+
+  final AppSecurityController controller;
+  final String scope;
+  final String uid;
+  final String? email;
+  final AuthSessionRepository sessions;
+  final Future<void> Function() signOut;
+  final void Function(
+    AuthSessionRepository sessions,
+    String? email,
+    Future<void> Function() signOut,
+  )
+  onActivateContext;
+  final VoidCallback onDeviceSettings;
+  final Widget Function() childBuilder;
+
+  @override
+  State<_SecuritySessionGate> createState() => _SecuritySessionGateState();
+}
+
+class _SecuritySessionGateState extends State<_SecuritySessionGate> {
+  @override
+  void initState() {
+    super.initState();
+    _activate();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SecuritySessionGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope ||
+        oldWidget.uid != widget.uid ||
+        oldWidget.sessions != widget.sessions ||
+        oldWidget.email != widget.email) {
+      _activate();
+    }
+  }
+
+  void _activate() {
+    widget.onActivateContext(widget.sessions, widget.email, widget.signOut);
+    Future<void>.microtask(() {
+      if (mounted) {
+        unawaited(widget.controller.bindAccount(widget.scope, widget.uid));
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        if (ctrl.uid != widget.uid ||
+            ctrl.scope != widget.scope ||
+            !ctrl.initialized) {
+          if (ctrl.error case final error?) {
+            return Scaffold(
+              appBar: AppBar(title: const Text('TrackX')),
+              body: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    FinanceState(
+                      icon: Icons.shield_outlined,
+                      title: 'Security check unavailable',
+                      detail: error,
+                      action: FilledButton.tonal(
+                        onPressed: () => unawaited(ctrl.retryBind()),
+                        child: const Text('Try again'),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: widget.onDeviceSettings,
+                      child: const Text('Device settings'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          return const StartupProgress(message: 'Checking security status');
+        }
+        if (ctrl.requiresFirstTimeSetup) {
+          return SecuritySetupPage(controller: ctrl);
+        }
+        if (ctrl.hideContentBeforeInitialUnlock) {
+          return Scaffold(
+            backgroundColor: TrackXColors.of(context).background,
+            body: const SizedBox.shrink(),
+          );
+        }
+        return widget.childBuilder();
+      },
+    );
+  }
+}
+
+class _AppSecurityOverlay extends StatefulWidget {
+  const _AppSecurityOverlay({
+    required this.controller,
+    required this.lockNavigatorKey,
+    required this.sessions,
+    required this.email,
+    required this.onSignOut,
+    required this.child,
+  });
+
+  final AppSecurityController controller;
+  final GlobalKey<NavigatorState> lockNavigatorKey;
+  final AuthSessionRepository? Function() sessions;
+  final String? Function() email;
+  final Future<void> Function()? Function() onSignOut;
+  final Widget child;
+
+  @override
+  State<_AppSecurityOverlay> createState() => _AppSecurityOverlayState();
+}
+
+class _AppSecurityOverlayState extends State<_AppSecurityOverlay> {
+  bool _wasLocked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, child) {
+        final locked = widget.controller.isLocked;
+        if (locked && !_wasLocked) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) FocusManager.instance.primaryFocus?.unfocus();
+          });
+        }
+        _wasLocked = locked;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Visibility(
+              visible: !locked,
+              maintainState: true,
+              child: ExcludeFocus(
+                excluding: locked,
+                child: ExcludeSemantics(
+                  excluding: locked,
+                  child: IgnorePointer(ignoring: locked, child: child),
+                ),
+              ),
+            ),
+            if (locked)
+              Positioned.fill(
+                child: FocusScope(
+                  autofocus: true,
+                  child: HeroControllerScope.none(
+                    child: Navigator(
+                      key: widget.lockNavigatorKey,
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                        builder: (_) => TrackXLockScreen(
+                          key: ValueKey(
+                            'lock:${widget.controller.scope}:${widget.controller.uid}',
+                          ),
+                          controller: widget.controller,
+                          sessions: widget.sessions(),
+                          email: widget.email(),
+                          onSignOut: widget.onSignOut(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+      child: widget.child,
     );
   }
 }

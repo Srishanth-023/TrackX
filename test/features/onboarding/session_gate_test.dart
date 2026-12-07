@@ -27,6 +27,10 @@ class _SessionRepository implements AuthSessionRepository {
       throw UnimplementedError();
 
   @override
+  Future<void> reauthenticate(String password) async =>
+      throw UnimplementedError();
+
+  @override
   Future<void> sendPasswordReset(String email) async =>
       throw UnimplementedError();
 

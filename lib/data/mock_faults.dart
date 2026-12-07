@@ -132,6 +132,12 @@ class FaultInjectingAuthRepository implements AuthSessionRepository {
   }
 
   @override
+  Future<void> reauthenticate(String password) async {
+    await _guard();
+    return _inner.reauthenticate(password);
+  }
+
+  @override
   Future<void> sendPasswordReset(String email) async {
     await _guard();
     return _inner.sendPasswordReset(email);
