@@ -42,16 +42,31 @@ class _TrackXLockScreenState extends State<TrackXLockScreen> {
   void initState() {
     super.initState();
     _syncCooldown(widget.controller.state.lockoutRemainingSeconds);
-    if (widget.autoTriggerBiometrics) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _autoBiometricAttempted) return;
-        _autoBiometricAttempted = true;
-        if (widget.controller.state.canUseBiometricsForUnlock &&
-            _lockoutRemaining == 0) {
-          unawaited(_triggerBiometrics());
-        }
-      });
+    _maybeAutoTriggerBiometrics();
+  }
+
+  @override
+  void didUpdateWidget(covariant TrackXLockScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.autoTriggerBiometrics && widget.autoTriggerBiometrics) {
+      _maybeAutoTriggerBiometrics();
     }
+  }
+
+  void _maybeAutoTriggerBiometrics() {
+    if (!widget.autoTriggerBiometrics || _autoBiometricAttempted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !widget.autoTriggerBiometrics ||
+          _autoBiometricAttempted) {
+        return;
+      }
+      _autoBiometricAttempted = true;
+      if (widget.controller.state.canUseBiometricsForUnlock &&
+          _lockoutRemaining == 0) {
+        unawaited(_triggerBiometrics());
+      }
+    });
   }
 
   @override

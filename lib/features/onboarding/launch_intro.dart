@@ -8,10 +8,16 @@ import '../../app/trackx_theme.dart';
 
 /// Plays once while the app initializes and restores its session.
 class TrackXLaunch extends StatefulWidget {
-  const TrackXLaunch({super.key, required this.child, this.waitForHandoff});
+  const TrackXLaunch({
+    super.key,
+    required this.child,
+    this.waitForHandoff,
+    this.onCompleted,
+  });
 
   final Widget child;
   final Future<void> Function()? waitForHandoff;
+  final VoidCallback? onCompleted;
 
   @override
   State<TrackXLaunch> createState() => _TrackXLaunchState();
@@ -25,21 +31,46 @@ class _TrackXLaunchState extends State<TrackXLaunch>
     duration: const Duration(milliseconds: 820),
   );
 
+  bool _notifiedCompleted = false;
+
+  void _notifyCompleted() {
+    if (_notifiedCompleted) return;
+    _notifiedCompleted = true;
+    Future<void>.microtask(() {
+      if (mounted) widget.onCompleted?.call();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _intro.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _notifyCompleted();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _intro.isCompleted) return;
+      if (!mounted || _intro.isCompleted) {
+        if (_intro.isCompleted) _notifyCompleted();
+        return;
+      }
       final waitForHandoff = widget.waitForHandoff;
       if (waitForHandoff != null) await waitForHandoff();
-      if (mounted && !_intro.isCompleted) _intro.forward();
+      if (mounted && !_intro.isCompleted) {
+        _intro.forward();
+      } else if (mounted && _intro.isCompleted) {
+        _notifyCompleted();
+      }
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) _intro.value = 1;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _intro.value = 1;
+      _notifyCompleted();
+    }
   }
 
   @override

@@ -55,6 +55,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
   static final _lightTheme = trackxTheme(Brightness.light);
   static final _darkTheme = trackxTheme(Brightness.dark);
   final _appearance = ValueNotifier(ThemeMode.light);
+  final _launchCompleted = ValueNotifier<bool>(false);
   bool _appearanceChanged = false;
 
   @override
@@ -128,6 +129,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
     _security?.dispose();
     _updates?.dispose();
     _appearance.dispose();
+    _launchCompleted.dispose();
     super.dispose();
   }
 
@@ -278,6 +280,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
             content = _AppSecurityOverlay(
               controller: security,
               lockNavigatorKey: _lockNavigator,
+              launchCompleted: _launchCompleted,
               sessions: () => _activeSessions,
               email: () => _activeEmail,
               onSignOut: () => _activeSignOut,
@@ -288,6 +291,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
             value: trackxSystemBars(Theme.of(context)),
             child: TrackXLaunch(
               waitForHandoff: widget.waitForLaunchHandoff,
+              onCompleted: () => _launchCompleted.value = true,
               child: content,
             ),
           );
@@ -812,6 +816,7 @@ class _AppSecurityOverlay extends StatefulWidget {
   const _AppSecurityOverlay({
     required this.controller,
     required this.lockNavigatorKey,
+    required this.launchCompleted,
     required this.sessions,
     required this.email,
     required this.onSignOut,
@@ -820,6 +825,7 @@ class _AppSecurityOverlay extends StatefulWidget {
 
   final AppSecurityController controller;
   final GlobalKey<NavigatorState> lockNavigatorKey;
+  final ValueListenable<bool> launchCompleted;
   final AuthSessionRepository? Function() sessions;
   final String? Function() email;
   final Future<void> Function()? Function() onSignOut;
@@ -835,9 +841,10 @@ class _AppSecurityOverlayState extends State<_AppSecurityOverlay> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: Listenable.merge([widget.controller, widget.launchCompleted]),
       builder: (context, child) {
         final locked = widget.controller.isLocked;
+        final canAutoTriggerBiometrics = widget.launchCompleted.value;
         if (locked && !_wasLocked) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) FocusManager.instance.primaryFocus?.unfocus();
@@ -867,14 +874,16 @@ class _AppSecurityOverlayState extends State<_AppSecurityOverlay> {
                     child: Navigator(
                       key: widget.lockNavigatorKey,
                       onGenerateRoute: (_) => MaterialPageRoute<void>(
-                        builder: (_) => TrackXLockScreen(
+                        builder: (_) => _LockScreenHost(
                           key: ValueKey(
                             'lock:${widget.controller.scope}:${widget.controller.uid}',
                           ),
                           controller: widget.controller,
+                          launchCompleted: widget.launchCompleted,
                           sessions: widget.sessions(),
                           email: widget.email(),
                           onSignOut: widget.onSignOut(),
+                          initialAutoTrigger: canAutoTriggerBiometrics,
                         ),
                       ),
                     ),
@@ -885,6 +894,39 @@ class _AppSecurityOverlayState extends State<_AppSecurityOverlay> {
         );
       },
       child: widget.child,
+    );
+  }
+}
+
+class _LockScreenHost extends StatelessWidget {
+  const _LockScreenHost({
+    super.key,
+    required this.controller,
+    required this.launchCompleted,
+    required this.initialAutoTrigger,
+    this.sessions,
+    this.email,
+    this.onSignOut,
+  });
+
+  final AppSecurityController controller;
+  final ValueListenable<bool> launchCompleted;
+  final bool initialAutoTrigger;
+  final AuthSessionRepository? sessions;
+  final String? email;
+  final Future<void> Function()? onSignOut;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: launchCompleted,
+      builder: (context, completed, _) => TrackXLockScreen(
+        controller: controller,
+        sessions: sessions,
+        email: email,
+        onSignOut: onSignOut,
+        autoTriggerBiometrics: initialAutoTrigger || completed,
+      ),
     );
   }
 }

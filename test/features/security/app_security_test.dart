@@ -29,6 +29,28 @@ class _MemStorage implements MockStorage {
   }
 }
 
+class _SpyBiometricRepo extends InMemoryAppSecurityRepository {
+  int biometricCalls = 0;
+
+  @override
+  Future<BiometricPromptOutcome> authenticateBiometrics(
+    String scope,
+    String uid, {
+    required bool enabling,
+    required String title,
+    required String subtitle,
+  }) {
+    if (!enabling) biometricCalls += 1;
+    return super.authenticateBiometrics(
+      scope,
+      uid,
+      enabling: enabling,
+      title: title,
+      subtitle: subtitle,
+    );
+  }
+}
+
 void main() {
   Future<void> enterDigits(WidgetTester tester, String digits) async {
     for (var i = 0; i < digits.length; i++) {
@@ -455,6 +477,52 @@ void main() {
         expect(find.text('Unlock TrackX'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
+    },
+  );
+
+  testWidgets(
+    'waits for TrackX launch reveal animation to finish before prompting biometrics',
+    (tester) async {
+      final storage = _MemStorage();
+      final workspace = await MockWorkspace.open(storage);
+      final uid = await workspace.createAccount(
+        'launch@example.test',
+        'Pass@1234',
+      );
+      await workspace.initialize(uid, ProfileDraft('launchuser', 'Launch'));
+      await workspace.signIn('launch@example.test', 'Pass@1234');
+
+      final spyRepo = _SpyBiometricRepo();
+      await spyRepo.setupPin('mock', uid, '135790');
+      await spyRepo.authenticateBiometrics(
+        'mock',
+        uid,
+        enabling: true,
+        title: 'Enable',
+        subtitle: 'Sub',
+      );
+
+      await tester.pumpWidget(
+        TrackXApp(
+          securityRepository: spyRepo,
+          initialize: () async => AppDependencies.forEnvironment(
+            AppEnvironment.mock,
+            onboarding: (sessions: workspace, accounts: workspace),
+            ledgerFor: workspace.ledgerFor,
+          ),
+        ),
+      );
+
+      // Mid-way through the 820ms TrackXLaunch reveal, biometrics MUST NOT prompt yet.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.bySemanticsLabel('Launching TrackX'), findsOneWidget);
+      expect(spyRepo.biometricCalls, 0);
+
+      // Once TrackXLaunch completes, biometrics fires once and unlocks cleanly.
+      await tester.pumpAndSettle();
+      expect(spyRepo.biometricCalls, 1);
+      expect(find.text('Total available'), findsOneWidget);
     },
   );
 }
