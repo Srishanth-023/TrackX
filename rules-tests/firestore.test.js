@@ -592,3 +592,311 @@ test('bootstrap rejects partial writes, a different UID, and malformed data', as
   await assertFails(bootstrap(firestore, 'second-user', profileData(), walletData({ cashPaise: 1 })));
   await assertFails(bootstrap(firestore, 'second-user', profileData({ createdAt: new Date(0) })));
 });
+
+// Phase 1 Multi-wallet, lazy v1->v2 migration, concurrency, archival, and reminder duplicate protection tests
+test('multi-wallet lifecycle enforces 5-wallet cap, atomic balances, archival, restore, and blocks old v1 writes after upgrade', async () => {
+  const uid = 'multi-wallet-owner';
+  const firestore = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(firestore, uid));
+
+  // Initial v1 digital credit
+  const v1Credit = ledgerDocuments(firestore, uid, 1, {
+    name: 'digital', amount: 5000, cash: 0, digital: 5000, revision: 1,
+  });
+  await assertSucceeds(writeLedger(writeBatch(firestore), v1Credit).commit());
+
+  // Lazy migration v1 -> v2 preserves balances
+  const walletRef = doc(firestore, `users/${uid}/wallets/current`);
+  const migrateId = (2).toString(16).padStart(32, '0');
+  const migrateBatch = writeBatch(firestore);
+  migrateBatch.update(walletRef, {
+    schemaVersion: 2,
+    activeDigitalIds: ['digital'],
+    digitalWallets: {
+      digital: {
+        name: 'Digital', balancePaise: 5000, icon: 'bank', color: 'indigo',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+    },
+    revision: 2,
+    lastOperationId: migrateId,
+    updatedAt: serverTimestamp(),
+  });
+  migrateBatch.set(doc(firestore, `users/${uid}/walletOps/${migrateId}`), {
+    action: 'migrate_v2', wallet: 'digital', walletName: 'Digital',
+    amountPaise: 5000, expectedRevision: 1, resultRevision: 2, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(migrateBatch.commit());
+
+  // Older APK writing v1 shape against v2 account MUST FAIL
+  const legacyV1Write = ledgerDocuments(firestore, uid, 3, {
+    name: 'digital', amount: 100, cash: 0, digital: 5100, revision: 3,
+  });
+  await assertFails(writeLedger(writeBatch(firestore), legacyV1Write).commit());
+
+  // Rename default digital wallet preserves balance & ID
+  const renameId = (4).toString(16).padStart(32, '0');
+  const renameBatch = writeBatch(firestore);
+  renameBatch.update(walletRef, {
+    'digitalWallets.digital.name': 'Canara Bank',
+    'digitalWallets.digital.updatedAt': serverTimestamp(),
+    revision: 3, lastOperationId: renameId, updatedAt: serverTimestamp(),
+  });
+  renameBatch.set(doc(firestore, `users/${uid}/walletOps/${renameId}`), {
+    action: 'wallet_update', wallet: 'digital', walletName: 'Canara Bank',
+    amountPaise: 0, expectedRevision: 2, resultRevision: 3, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(renameBatch.commit());
+
+  // Cannot create wallet named 'Cash' (case-insensitive)
+  async function addWallet(opNum, walletId, name, openingPaise, { expectedRev, shouldPass = true, includeAdjustment = openingPaise > 0 } = {}) {
+    const opId = opNum.toString(16).padStart(32, '0');
+    const snap = await getDocFromServer(walletRef);
+    const prev = snap.data();
+    const rev = expectedRev ?? prev.revision;
+    const b = writeBatch(firestore);
+    b.update(walletRef, {
+      activeDigitalIds: [...prev.activeDigitalIds, walletId],
+      [`digitalWallets.${walletId}`]: {
+        name, balancePaise: openingPaise, icon: 'bank', color: 'teal',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+      digitalPaise: prev.digitalPaise + openingPaise,
+      revision: rev + 1, lastOperationId: opId, updatedAt: serverTimestamp(),
+    });
+    if (includeAdjustment) {
+      b.set(doc(firestore, `users/${uid}/transactions/${opId}`), {
+        kind: 'adjustment', wallet: walletId, walletNameSnapshot: name,
+        amountPaise: openingPaise, adjustmentDirection: 1, note: '',
+        occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        revision: 0, schemaVersion: 2, lastOperationId: opId,
+      });
+    }
+    b.set(doc(firestore, `users/${uid}/walletOps/${opId}`), {
+      action: 'wallet_add', wallet: walletId, walletName: name,
+      amountPaise: openingPaise, expectedRevision: rev, resultRevision: rev + 1,
+      createdAt: serverTimestamp(),
+    });
+    return shouldPass ? assertSucceeds(b.commit()) : assertFails(b.commit());
+  }
+
+  await addWallet(5, 'dw_000000000001', 'Cash', 0, { shouldPass: false });
+  // Opening balance > 0 without auditable adjustment transaction MUST FAIL
+  await addWallet(6, 'dw_000000000002', 'HDFC Bank', 2500, { shouldPass: false, includeAdjustment: false });
+  // Valid opening balance > 0 with auditable adjustment succeeds
+  await addWallet(7, 'dw_000000000002', 'HDFC Bank', 2500);
+  await addWallet(8, 'dw_000000000003', 'SBI', 0);
+  await addWallet(9, 'dw_000000000004', 'Axis Bank', 1000);
+  await addWallet(10, 'dw_000000000005', 'ICICI Bank', 0);
+  // 6th active Digital wallet MUST FAIL
+  await addWallet(11, 'dw_000000000006', 'Kotak', 0, { shouldPass: false });
+
+  // Digital-to-Digital transfer preserves total digitalPaise (7500 -> 8500 across add ops: 5000+2500+1000=8500)
+  const snapBeforeXfer = (await getDocFromServer(walletRef)).data();
+  const xferId = (12).toString(16).padStart(32, '0');
+  const xferTs = new Date();
+  const xferBatch = writeBatch(firestore);
+  xferBatch.update(walletRef, {
+    'digitalWallets.digital.balancePaise': 3000,
+    'digitalWallets.digital.updatedAt': serverTimestamp(),
+    'digitalWallets.dw_000000000002.balancePaise': 4500,
+    'digitalWallets.dw_000000000002.updatedAt': serverTimestamp(),
+    revision: snapBeforeXfer.revision + 1,
+    lastOperationId: xferId,
+    updatedAt: serverTimestamp(),
+  });
+  xferBatch.set(doc(firestore, `users/${uid}/transactions/${xferId}`), {
+    kind: 'transfer', wallet: 'digital', destination: 'dw_000000000002',
+    walletNameSnapshot: 'Canara Bank', destinationNameSnapshot: 'HDFC Bank',
+    amountPaise: 2000, adjustmentDirection: 0, note: 'Move to HDFC',
+    occurredAt: xferTs, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 2, lastOperationId: xferId,
+  });
+  xferBatch.set(doc(firestore, `users/${uid}/operations/${xferId}`), {
+    action: 'create', entryId: xferId, kind: 'transfer',
+    wallet: 'digital', destination: 'dw_000000000002',
+    walletNameSnapshot: 'Canara Bank', destinationNameSnapshot: 'HDFC Bank',
+    amountPaise: 2000, note: 'Move to HDFC', occurredAt: xferTs,
+    expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(xferBatch.commit());
+  assert.equal((await getDocFromServer(walletRef)).get('digitalPaise'), 8500);
+
+  // Archiving wallet with nonzero balance (HDFC = 4500) MUST FAIL
+  const revAfterXfer = (await getDocFromServer(walletRef)).get('revision');
+  const archNonZero = writeBatch(firestore);
+  const archFailId = (13).toString(16).padStart(32, '0');
+  archNonZero.update(walletRef, {
+    activeDigitalIds: ['digital', 'dw_000000000003', 'dw_000000000004', 'dw_000000000005'],
+    'digitalWallets.dw_000000000002': (await getDocFromServer(walletRef)).data().digitalWallets.dw_000000000002,
+    revision: revAfterXfer + 1, lastOperationId: archFailId, updatedAt: serverTimestamp(),
+  });
+  archNonZero.set(doc(firestore, `users/${uid}/archivedWallets/dw_000000000002`), {
+    name: 'HDFC Bank', icon: 'bank', color: 'teal',
+    createdAt: serverTimestamp(), archivedAt: serverTimestamp(), lastOperationId: archFailId,
+  });
+  archNonZero.set(doc(firestore, `users/${uid}/walletOps/${archFailId}`), {
+    action: 'wallet_archive', wallet: 'dw_000000000002', walletName: 'HDFC Bank',
+    amountPaise: 0, expectedRevision: revAfterXfer, resultRevision: revAfterXfer + 1,
+    createdAt: serverTimestamp(),
+  });
+  await assertFails(archNonZero.commit());
+});
+
+test('concurrent 5th digital wallet creation and concurrent reminder occurrence claim commit at most once', async () => {
+  const uid = 'concurrency-owner';
+  const db1 = environment.authenticatedContext(uid).firestore();
+  const db2 = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(db1, uid));
+
+  const walletRef1 = doc(db1, `users/${uid}/wallets/current`);
+  const walletRef2 = doc(db2, `users/${uid}/wallets/current`);
+
+  // Prepare v2 wallet with 4 active digital wallets + 1000 in Cash
+  const migId = (1).toString(16).padStart(32, '0');
+  const bMig = writeBatch(db1);
+  bMig.update(walletRef1, {
+    schemaVersion: 2,
+    activeDigitalIds: ['digital'],
+    digitalWallets: {
+      digital: {
+        name: 'Digital', balancePaise: 0, icon: 'bank', color: 'indigo',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+    },
+    revision: 1, lastOperationId: migId, updatedAt: serverTimestamp(),
+  });
+  bMig.set(doc(db1, `users/${uid}/walletOps/${migId}`), {
+    action: 'migrate_v2', wallet: 'digital', walletName: 'Digital',
+    amountPaise: 0, expectedRevision: 0, resultRevision: 1, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(bMig.commit());
+
+  for (let i = 2; i <= 4; i++) {
+    const opId = i.toString(16).padStart(32, '0');
+    const wid = `dw_${i.toString(16).padStart(12, '0')}`;
+    const snap = (await getDocFromServer(walletRef1)).data();
+    const b = writeBatch(db1);
+    b.update(walletRef1, {
+      activeDigitalIds: [...snap.activeDigitalIds, wid],
+      [`digitalWallets.${wid}`]: {
+        name: `Bank ${i}`, balancePaise: 0, icon: 'bank', color: 'teal',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+      revision: snap.revision + 1, lastOperationId: opId, updatedAt: serverTimestamp(),
+    });
+    b.set(doc(db1, `users/${uid}/walletOps/${opId}`), {
+      action: 'wallet_add', wallet: wid, walletName: `Bank ${i}`,
+      amountPaise: 0, expectedRevision: snap.revision, resultRevision: snap.revision + 1,
+      createdAt: serverTimestamp(),
+    });
+    await assertSucceeds(b.commit());
+  }
+
+  // Two devices concurrently try to add the 5th wallet — each reading revision 4 inside transaction; at most ONE wins when max=5!
+  async function tryAdd5th(db, opNum, wid) {
+    const ref = doc(db, `users/${uid}/wallets/current`);
+    const opId = opNum.toString(16).padStart(32, '0');
+    return runTransaction(db, async (tx) => {
+      const snap = (await tx.get(ref)).data();
+      if (snap.activeDigitalIds.length >= 5) throw new Error('cap-reached');
+      tx.update(ref, {
+        activeDigitalIds: [...snap.activeDigitalIds, wid],
+        [`digitalWallets.${wid}`]: {
+          name: `Concurrent ${opNum}`, balancePaise: 0, icon: 'bank', color: 'amber',
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        },
+        revision: snap.revision + 1, lastOperationId: opId, updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(db, `users/${uid}/walletOps/${opId}`), {
+        action: 'wallet_add', wallet: wid, walletName: `Concurrent ${opNum}`,
+        amountPaise: 0, expectedRevision: snap.revision, resultRevision: snap.revision + 1,
+        createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  const walletRace = await Promise.allSettled([
+    tryAdd5th(db1, 10, 'dw_000000000010'),
+    tryAdd5th(db2, 11, 'dw_000000000011'),
+  ]);
+  assert.equal(walletRace.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal((await getDocFromServer(walletRef1)).get('activeDigitalIds').length, 5);
+
+  // Seed 5000 into 'digital' wallet, then test concurrent reminder occurrence claims!
+  const fundId = (20).toString(16).padStart(32, '0');
+  const fundSnap = (await getDocFromServer(walletRef1)).data();
+  const bFund = writeBatch(db1);
+  bFund.update(walletRef1, {
+    digitalPaise: 5000,
+    'digitalWallets.digital.balancePaise': 5000,
+    'digitalWallets.digital.updatedAt': serverTimestamp(),
+    revision: fundSnap.revision + 1, lastOperationId: fundId, updatedAt: serverTimestamp(),
+  });
+  bFund.set(doc(db1, `users/${uid}/transactions/${fundId}`), {
+    kind: 'credit', wallet: 'digital', walletNameSnapshot: 'Digital',
+    amountPaise: 5000, adjustmentDirection: 0, note: 'Seed SIP funds',
+    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 2, lastOperationId: fundId,
+  });
+  bFund.set(doc(db1, `users/${uid}/operations/${fundId}`), {
+    action: 'create', entryId: fundId, kind: 'credit', wallet: 'digital',
+    walletNameSnapshot: 'Digital', amountPaise: 5000, note: 'Seed SIP funds',
+    occurredAt: new Date(), expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(bFund.commit());
+
+  const reminderId = 'rm_' + 'a'.repeat(24);
+  const occKey = '2026-12-05';
+  const occDocId = `${reminderId}_${occKey}`;
+  await assertSucceeds(setDoc(doc(db1, `users/${uid}/reminders/${reminderId}`), {
+    schemaVersion: 1, title: 'Monthly SIP', category: 'sip', amountPaise: 2000,
+    walletId: 'digital', frequency: 'monthly', interval: 1, startDay: '2026-12-05',
+    endDay: null, timeMinutes: 540, monthEndPolicy: 'last_valid_day', advanceDays: 0,
+    note: 'SIP', status: 'active', snoozedOccurrenceKey: null, snoozedUntil: null,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  async function tryClaimReminder(db, opNum) {
+    const opId = opNum.toString(16).padStart(32, '0');
+    const ref = doc(db, `users/${uid}/wallets/current`);
+    const occRef = doc(db, `users/${uid}/reminderOccurrences/${occDocId}`);
+    return runTransaction(db, async (tx) => {
+      const snap = (await tx.get(ref)).data();
+      const occ = await tx.get(occRef);
+      if (occ.exists() && occ.data().state === 'recorded') throw new Error('already-recorded');
+      tx.update(ref, {
+        digitalPaise: snap.digitalPaise - 2000,
+        'digitalWallets.digital.balancePaise': snap.digitalWallets.digital.balancePaise - 2000,
+        'digitalWallets.digital.updatedAt': serverTimestamp(),
+        revision: snap.revision + 1, lastOperationId: opId, updatedAt: serverTimestamp(),
+      });
+      const ts = new Date('2026-12-05T03:30:00Z');
+      tx.set(doc(db, `users/${uid}/transactions/${opId}`), {
+        kind: 'debit', wallet: 'digital', walletNameSnapshot: 'Digital',
+        reminderId, reminderOccurrenceKey: occKey,
+        amountPaise: 2000, adjustmentDirection: 0, note: 'SIP',
+        occurredAt: ts, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        revision: 0, schemaVersion: 2, lastOperationId: opId,
+      });
+      tx.set(occRef, {
+        schemaVersion: 1, reminderId, occurrenceKey: occKey, scheduledAt: ts,
+        state: 'recorded', walletId: 'digital', entryId: opId, operationId: opId,
+        recordedAmountPaise: 2000, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(db, `users/${uid}/operations/${opId}`), {
+        action: 'create', entryId: opId, kind: 'debit', wallet: 'digital',
+        walletNameSnapshot: 'Digital', reminderId, reminderOccurrenceKey: occKey,
+        amountPaise: 2000, note: 'SIP', occurredAt: ts,
+        expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  const reminderRace = await Promise.allSettled([
+    tryClaimReminder(db1, 30),
+    tryClaimReminder(db2, 31),
+  ]);
+  assert.equal(reminderRace.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal((await getDocFromServer(walletRef2)).get('digitalPaise'), 3000);
+});

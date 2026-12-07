@@ -163,6 +163,9 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
 | D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. Owner designated `trackx-23` for Production on 2026-11-30. Local Testing uses mock or `demo-trackx`, and cloud staging requires a separate project. |
+| A1 | Multi-wallet Home layout | Approved on `feature/multi-wallet-reminders`. Keep Cash + Combined Digital cards on top; when 2–5 active Digital wallets exist, add a compact 2-column grid of individual Digital wallets + `Manage` shortcut below. |
+| A2 | Multi-wallet schema v2 migration | Approved on `feature/multi-wallet-reminders`. Lazy `v1 -> v2` upgrade on the first multi-wallet action (`add`, `rename`, `customize`, `reorder`, or `archive`). Untouched accounts stay `v1`; upgraded `v2` accounts block stale `v1` writes in Firestore Rules. |
+| A3 | Custom reminder scheduling | Approved on `feature/multi-wallet-reminders`. Extend TrackX's native Android alarm & notification engine (`TrackXNotifications.kt` / `TrackXCustomReminders.kt` + `AlarmManager.setAndAllowWhileIdle`) with zero external polling or auto-debit plugins. |
 
 The owner supplied the TrackX logo in PNG and SVG. The source files are stored together under assets/branding/. The owner also authorized local `dev` fast-forwards after each phase passes its tests and its product decisions are approved.
 
@@ -172,7 +175,7 @@ The owner approved profile edits for username and nickname in Prompt 3. Only the
 
 ## 8. Verification and references
 
-See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, and [STANDARDS.md](STANDARDS.md) for implementation gates. [README.md](../README.md) lists the available foundation checks.
+See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, [STANDARDS.md](STANDARDS.md) for implementation gates, [MULTI_WALLET_ARCHITECTURE.md](MULTI_WALLET_ARCHITECTURE.md) for v2 multi-wallet schema/operations, [WALLET_MIGRATION.md](WALLET_MIGRATION.md) for v1-to-v2 compatibility, and [RECURRING_REMINDERS.md](RECURRING_REMINDERS.md) for SIP and recurring financial reminders. [README.md](../README.md) lists the available foundation checks.
 
 - [Flutter app architecture](https://docs.flutter.dev/app-architecture/guide)
 - [Material Design for Flutter](https://docs.flutter.dev/ui/design/material)

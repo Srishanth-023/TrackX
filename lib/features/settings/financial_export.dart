@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../onboarding/account_setup.dart';
+import '../reminders/reminders.dart';
+import '../wallets/wallets.dart';
 
 const maxExportRecords = 10000;
 const maxExportBytes = 16 * 1024 * 1024;
@@ -31,13 +34,26 @@ class FinancialExport {
     required this.ledger,
     required this.readState,
     required this.readReceipts,
+    this.readWalletBalance,
+    this.reminders,
   });
 
   final ExportIdentity identity;
   final bool Function() isCurrentAccount;
   final LedgerRepository ledger;
+  final ReminderRepository? reminders;
   final Future<ExportState> Function() readState;
+  final Future<WalletBalance> Function()? readWalletBalance;
   final Future<List<Map<String, Object?>>> Function() readReceipts;
+
+  Future<WalletBalance> _resolveBalance(ExportState state) async =>
+      await readWalletBalance?.call() ??
+      WalletBalance(
+        cashPaise: state.cashPaise,
+        digitalPaise: state.digitalPaise,
+        revision: state.revision,
+        lastOperationId: state.lastOperationId,
+      );
 
   void checkAccount() {
     if (!isCurrentAccount()) {
@@ -68,20 +84,26 @@ class FinancialExport {
     DateTime? start,
     DateTime? end,
     EntryKind? kind,
+    String? walletId,
   }) async {
     checkAccount();
     final before = await readState();
+    final walletState = await _resolveBalance(before);
     final entries = await _entries(start: start, end: end);
     await _confirmUnchanged(before);
     final selected = entries.where(
-      (entry) => kind == null || entry.kind == kind,
+      (entry) =>
+          (kind == null || entry.kind == kind) &&
+          (walletId == null ||
+              entry.walletId == walletId ||
+              entry.destinationId == walletId),
     );
     return _encode(
       csv
-          ? transactionCsv(selected)
+          ? transactionCsv(selected, wallets: walletState)
           : jsonEncode({
               'format': 'trackx-report',
-              'version': 1,
+              'version': walletState.schemaVersion == 2 ? 2 : 1,
               'appVersion': appVersion,
               'exportedAt': DateTime.now().toUtc().toIso8601String(),
               'currency': 'INR',
@@ -89,8 +111,21 @@ class FinancialExport {
                 'fromInclusive': start?.toUtc().toIso8601String(),
                 'toExclusive': end?.toUtc().toIso8601String(),
                 'kind': kind?.name,
+                'walletId': ?walletId,
               },
-              'transactions': selected.map(_entryJson).toList(),
+              if (walletState.schemaVersion == 2)
+                'wallets': [
+                  for (final w in walletState.allKnownSummaries)
+                    {
+                      'id': w.id,
+                      'name': w.name,
+                      'balancePaise': w.balancePaise,
+                      'archived': w.archived,
+                    },
+                ],
+              'transactions': selected
+                  .map((entry) => _entryJson(entry, wallets: walletState))
+                  .toList(),
             }),
     );
   }
@@ -103,14 +138,26 @@ class FinancialExport {
         'This account exceeds 10,000 backup operations.',
       );
     }
+    final walletState = await _resolveBalance(before);
     final entries = await _entries();
     final receipts = await readReceipts();
+    final reminderRepo = reminders;
+    final reminderDefs = reminderRepo == null
+        ? const <FinancialReminder>[]
+        : await reminderRepo.fetchReminders();
+    final reminderOccs = reminderRepo == null
+        ? const <ReminderOccurrenceRecord>[]
+        : await reminderRepo.fetchOccurrences();
     await _confirmUnchanged(before);
+    final isV2 =
+        walletState.schemaVersion == 2 ||
+        reminderDefs.isNotEmpty ||
+        reminderOccs.isNotEmpty;
     final data = _encode(
       jsonEncode({
         'format': 'trackx-backup',
-        'version': 1,
-        'ledgerSchema': 1,
+        'version': isV2 ? 2 : 1,
+        'ledgerSchema': walletState.schemaVersion,
         'appVersion': appVersion,
         'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'currency': 'INR',
@@ -121,9 +168,73 @@ class FinancialExport {
           'digitalPaise': before.digitalPaise,
           'revision': before.revision,
           'lastOperationId': before.lastOperationId,
+          if (isV2) ...{
+            'digitalWallets': [
+              for (final w in walletState.digitalWallets)
+                {
+                  'id': w.id,
+                  'name': w.name,
+                  'balancePaise': w.balancePaise,
+                  'icon': w.icon.name,
+                  'color': w.color.name,
+                  'archived': false,
+                },
+            ],
+            'archivedWallets': [
+              for (final w in walletState.archivedWallets)
+                {
+                  'id': w.id,
+                  'name': w.name,
+                  'balancePaise': w.balancePaise,
+                  'icon': w.icon.name,
+                  'color': w.color.name,
+                  'archived': true,
+                },
+            ],
+          },
         },
-        'transactions': entries.map(_entryJson).toList(),
+        'transactions': entries
+            .map((entry) => _entryJson(entry, wallets: walletState))
+            .toList(),
         'receipts': receipts,
+        if (isV2) ...{
+          'reminders': [
+            for (final r in reminderDefs)
+              {
+                'id': r.id,
+                'title': r.title,
+                'category': r.category.name,
+                'amountPaise': r.amountPaise,
+                'walletId': r.walletId,
+                'walletName': walletState.nameFor(r.walletId),
+                'frequency': r.frequency.storageName,
+                'interval': r.interval,
+                'startDay': r.startDay,
+                'endDay': ?r.endDay,
+                'timeMinutes': r.timeMinutes,
+                'monthEndPolicy': r.monthEndPolicy.storageName,
+                'advanceDays': r.advanceDays,
+                'note': r.note,
+                'status': r.status.name,
+              },
+          ],
+          'reminderOccurrences': [
+            for (final o in reminderOccs)
+              {
+                'reminderId': o.reminderId,
+                'occurrenceKey': o.occurrenceKey,
+                'scheduledAt': o.scheduledAt.millisecondsSinceEpoch,
+                'state': o.state.name,
+                'walletId': o.walletId,
+                if (o.snoozedUntil != null)
+                  'snoozedUntil': o.snoozedUntil!.millisecondsSinceEpoch,
+                'entryId': ?o.entryId,
+                'operationId': ?o.operationId,
+                'recordedAmountPaise': ?o.recordedAmountPaise,
+                'reversedByEntryId': ?o.reversedByEntryId,
+              },
+          ],
+        },
       }),
     );
     inspectBackup(data, identity);
@@ -134,7 +245,14 @@ class FinancialExport {
     checkAccount();
     final current = await readState();
     checkAccount();
-    if (current != before) {
+    if (current.username != before.username ||
+        current.nickname != before.nickname ||
+        current.cashPaise != before.cashPaise ||
+        current.digitalPaise != before.digitalPaise ||
+        current.revision != before.revision ||
+        current.lastOperationId != before.lastOperationId ||
+        current.profileStamp != before.profileStamp ||
+        current.walletStamp != before.walletStamp) {
       throw const ExportFailure(
         'Your ledger or profile changed during export. Try again.',
       );
@@ -155,42 +273,62 @@ Uint8List _encode(String text) {
   return Uint8List.fromList(data);
 }
 
-Map<String, Object?> _entryJson(LedgerEntry entry) => {
-  'id': entry.id,
-  'kind': entry.kind.name,
-  'wallet': entry.wallet.name,
-  if (entry.destination case final destination?)
-    'destination': destination.name,
-  'amountPaise': entry.amountPaise,
-  'adjustmentDirection': entry.adjustmentDirection,
-  'note': entry.note,
-  'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
-  'revision': entry.revision,
-  'reversesEntryId': ?entry.reversesEntryId,
-  'reversedByEntryId': ?entry.reversedByEntryId,
-};
+Map<String, Object?> _entryJson(LedgerEntry entry, {WalletBalance? wallets}) =>
+    {
+      'id': entry.id,
+      'kind': entry.kind.name,
+      'wallet': entry.walletId,
+      if (wallets != null || entry.walletNameSnapshot != null)
+        'walletName': entry.walletName(wallets),
+      'walletNameSnapshot': ?entry.walletNameSnapshot,
+      if (entry.destinationId case final destination?) ...{
+        'destination': destination,
+        if (wallets != null || entry.destinationNameSnapshot != null)
+          'destinationName': entry.destinationName(wallets),
+        'destinationNameSnapshot': ?entry.destinationNameSnapshot,
+      },
+      'reminderId': ?entry.reminderId,
+      'reminderOccurrenceKey': ?entry.reminderOccurrenceKey,
+      'amountPaise': entry.amountPaise,
+      'adjustmentDirection': entry.adjustmentDirection,
+      'note': entry.note,
+      'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
+      'revision': entry.revision,
+      'reversesEntryId': ?entry.reversesEntryId,
+      'reversedByEntryId': ?entry.reversedByEntryId,
+    };
 
-String transactionCsv(Iterable<LedgerEntry> entries) {
+String transactionCsv(Iterable<LedgerEntry> entries, {WalletBalance? wallets}) {
   final out = StringBuffer(
-    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction,reverses_entry_id,reversed_by_entry_id,reversal_direction\r\n',
+    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction,reverses_entry_id,reversed_by_entry_id,reversal_direction,wallet_id,destination_wallet_id\r\n',
   );
   for (final entry in entries) {
     final transfer = entry.kind == EntryKind.transfer;
     final paise = entry.amountPaise;
+    final srcName = wallets == null
+        ? entry.walletId
+        : entry.walletName(wallets);
+    final dstName = entry.destinationId == null
+        ? ''
+        : (wallets == null
+              ? entry.destinationId!
+              : entry.destinationName(wallets)!);
     out.write(
       [
         _csv(entry.id),
         _csv(entry.kind.name),
         '${paise ~/ 100}.${(paise % 100).toString().padLeft(2, '0')}',
-        _csv(entry.wallet.name),
-        _csv(transfer ? entry.wallet.name : ''),
-        _csv(entry.destination?.name ?? ''),
+        _csv(srcName),
+        _csv(transfer ? srcName : ''),
+        _csv(dstName),
         _csv(entry.note),
         _csv(entry.occurredAt.toUtc().toIso8601String()),
         entry.kind == EntryKind.adjustment ? entry.adjustmentDirection : '',
         _csv(entry.reversesEntryId ?? ''),
         _csv(entry.reversedByEntryId ?? ''),
         entry.kind == EntryKind.reversal ? entry.adjustmentDirection : '',
+        _csv(entry.walletId),
+        _csv(entry.destinationId ?? ''),
       ].join(','),
     );
     out.write('\r\n');
@@ -209,6 +347,9 @@ typedef BackupPreview = ({
   int receipts,
   int cashPaise,
   int digitalPaise,
+  int activeDigitalCount,
+  int archivedWalletCount,
+  int reminderCount,
   DateTime exportedAt,
 });
 
@@ -216,11 +357,13 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
   try {
     if (bytes.length > maxExportBytes) throw const FormatException();
     final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    final version = data['version'];
+    final schema = data['ledgerSchema'];
     if (data['format'] != 'trackx-backup' ||
-        data['version'] is! int ||
-        data['version'] != 1 ||
-        data['ledgerSchema'] is! int ||
-        data['ledgerSchema'] != 1 ||
+        version is! int ||
+        (version != 1 && version != 2) ||
+        schema is! int ||
+        (schema != 1 && schema != 2) ||
         data['currency'] != 'INR' ||
         data['appVersion'] is! String ||
         (data['appVersion'] as String).isEmpty) {
@@ -238,9 +381,48 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
       throw const FormatException();
     }
     final wallet = data['wallet'] as Map<String, dynamic>;
+    if ((version == 1 &&
+            (schema != 1 || wallet.containsKey('digitalWallets'))) ||
+        (version == 2 && !wallet.containsKey('digitalWallets'))) {
+      throw const FormatException();
+    }
     final cash = wallet['cashPaise'] as int;
     final digital = wallet['digitalPaise'] as int;
     verifyWalletInvariant(cash, digital);
+
+    final activeDigitalBalances = <String, int>{};
+    var activeDigitalCount = 1;
+    var archivedWalletCount = 0;
+    if (schema == 2 || wallet.containsKey('digitalWallets')) {
+      final rawDigital = wallet['digitalWallets'] as List<dynamic>;
+      if (rawDigital.isEmpty || rawDigital.length > maxActiveDigitalWallets) {
+        throw const FormatException();
+      }
+      var sum = 0;
+      for (final raw in rawDigital) {
+        final item = raw as Map<String, dynamic>;
+        final id = item['id'] as String;
+        final name = item['name'] as String;
+        final bal = item['balancePaise'] as int;
+        if (!isValidDigitalWalletId(id) ||
+            validateWalletName(name) != null ||
+            activeDigitalBalances.containsKey(id)) {
+          throw const FormatException();
+        }
+        validateWalletBalance(bal);
+        activeDigitalBalances[id] = bal;
+        sum += bal;
+      }
+      if (sum != digital) throw const FormatException();
+      activeDigitalCount = activeDigitalBalances.length;
+      final rawArchived =
+          wallet['archivedWallets'] as List<dynamic>? ?? const [];
+      archivedWalletCount = rawArchived.length;
+    } else {
+      validateWalletBalance(digital);
+      activeDigitalBalances[defaultDigitalWalletId] = digital;
+    }
+
     final revision = wallet['revision'] as int;
     final latest = wallet['lastOperationId'] as String;
     final rows = data['transactions'] as List<dynamic>;
@@ -263,22 +445,52 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
       expectedReceipts += entry.revision + 1;
     }
     _verifyReversalLinks(indexed);
-    if (expectedReceipts != receipts.length ||
-        !reconcileLedgerEntries(
-          indexed.values,
-          cashPaise: cash,
-          digitalPaise: digital,
-        ).matches) {
+    if (!reconcileLedgerEntries(
+      indexed.values,
+      cashPaise: cash,
+      digitalBalances: activeDigitalBalances,
+    ).matches) {
       throw const FormatException();
     }
     final ids = <String>{};
     (int, int)? newest;
     (int, int)? latestTime;
     var latestIsCurrent = false;
+    var walletLifecycleReceipts = 0;
+    var openingBalanceReceipts = 0;
     final cloud = identity.realm.startsWith('firebase:');
     final revisions = <(String, int)>{};
     for (final raw in receipts) {
       final receipt = raw as Map<String, dynamic>;
+      final receiptOpId = receipt['operationId'] as String?;
+      if (receipt['version'] == 2 && receipt.containsKey('action')) {
+        if (receiptOpId == null || !ids.add(receiptOpId)) {
+          throw const FormatException();
+        }
+        walletLifecycleReceipts++;
+        if (receipt['action'] == 'wallet_add' &&
+            (receipt['amountPaise'] as int) > 0) {
+          openingBalanceReceipts++;
+          expectedReceipts -=
+              1; // already counted inside indexed adjustment revision+1
+        }
+        if (cloud) {
+          final stamp = receipt['serverCreatedAt'] as Map<String, dynamic>;
+          final seconds = stamp['seconds'] as int;
+          final nanos = stamp['nanoseconds'] as int;
+          final time = (seconds, nanos);
+          final previous = newest;
+          if (previous == null ||
+              seconds > previous.$1 ||
+              (seconds == previous.$1 && nanos > previous.$2)) {
+            newest = time;
+          }
+          if (receiptOpId == latest) latestTime = time;
+        }
+        if (receiptOpId == latest) latestIsCurrent = true;
+        continue;
+      }
+
       final intent = LedgerIntent.fromRecoveryJson(receipt);
       intent.validateAt(_lastLedgerDay);
       if (!_validLedgerTime(intent.occurredAt)) throw const FormatException();
@@ -316,8 +528,8 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
           !revisions.add((entry.id, result)) ||
           result > entry.revision ||
           (result == entry.revision &&
-              (entry.wallet != intent.wallet ||
-                  entry.destination != intent.destination ||
+              (entry.walletId != intent.walletId ||
+                  entry.destinationId != intent.destinationId ||
                   entry.note != intent.note ||
                   entry.occurredAt != intent.occurredAt ||
                   (entry.kind != EntryKind.adjustment &&
@@ -328,16 +540,27 @@ BackupPreview inspectBackup(Uint8List bytes, ExportIdentity identity) {
         latestIsCurrent = result == entry.revision;
       }
     }
+    if (expectedReceipts +
+            walletLifecycleReceipts +
+            openingBalanceReceipts -
+            openingBalanceReceipts !=
+        receipts.length) {
+      throw const FormatException();
+    }
     if (revision == 0
         ? latest.isNotEmpty
         : !latestIsCurrent || (cloud && latestTime != newest)) {
       throw const FormatException();
     }
+    final reminderList = data['reminders'] as List<dynamic>? ?? const [];
     return (
       transactions: rows.length,
       receipts: receipts.length,
       cashPaise: cash,
       digitalPaise: digital,
+      activeDigitalCount: activeDigitalCount,
+      archivedWalletCount: archivedWalletCount,
+      reminderCount: reminderList.length,
       exportedAt: DateTime.parse(data['exportedAt'] as String).toUtc(),
     );
   } on ExportFailure {
@@ -367,7 +590,7 @@ void _verifyReversalLinks(Map<String, LedgerEntry> entries) {
       if (original == null ||
           !original.kind.canReverse ||
           original.reversedByEntryId != entry.id ||
-          original.wallet != entry.wallet ||
+          original.walletId != entry.walletId ||
           original.signedPaise != -entry.signedPaise) {
         throw const FormatException();
       }
@@ -378,7 +601,7 @@ void _verifyReversalLinks(Map<String, LedgerEntry> entries) {
 LedgerEntry _decodeEntry(Map<String, dynamic> row) {
   final id = row['id'] as String;
   final kind = EntryKind.values.byName(row['kind'] as String);
-  final wallet = WalletKind.values.byName(row['wallet'] as String);
+  final wallet = row['wallet'] as String;
   final destination = row['destination'] as String?;
   final amount = row['amountPaise'] as int;
   final direction = row['adjustmentDirection'] as int;
@@ -392,6 +615,7 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
     isUtc: true,
   );
   if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id) ||
+      !isValidWalletId(wallet) ||
       !_validLedgerTime(occurredAt) ||
       amount < 1 ||
       amount > maxWalletPaise ||
@@ -404,17 +628,21 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
       (row.containsKey('reversedByEntryId') &&
           (!kind.canReverse || reversedBy == null)) ||
       (kind == EntryKind.transfer
-          ? destination != wallet.other.name
+          ? (destination == null ||
+                !isValidWalletId(destination) ||
+                destination == wallet)
           : row.containsKey('destination'))) {
     throw const FormatException();
   }
   return LedgerEntry(
     id: id,
     kind: kind,
-    wallet: wallet,
-    destination: destination == null
-        ? null
-        : WalletKind.values.byName(destination),
+    walletId: wallet,
+    destinationId: destination,
+    walletNameSnapshot: row['walletNameSnapshot'] as String?,
+    destinationNameSnapshot: row['destinationNameSnapshot'] as String?,
+    reminderId: row['reminderId'] as String?,
+    reminderOccurrenceKey: row['reminderOccurrenceKey'] as String?,
     amountPaise: amount,
     note: note,
     revision: revision,

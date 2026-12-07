@@ -1,7 +1,9 @@
 import 'dart:math';
 
 import '../../core/reporting_time.dart';
+import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
+import '../wallets/wallets.dart';
 
 enum ReportPeriod {
   general('General'),
@@ -98,6 +100,26 @@ class BalancePoint {
   final int totalPaise;
 }
 
+class WalletPeriodStats {
+  const WalletPeriodStats({
+    required this.walletId,
+    required this.label,
+    required this.creditPaise,
+    required this.debitPaise,
+    required this.transactionCount,
+    this.archived = false,
+  });
+
+  final String walletId;
+  final String label;
+  final int creditPaise;
+  final int debitPaise;
+  final int transactionCount;
+  final bool archived;
+
+  int get netPaise => creditPaise - debitPaise;
+}
+
 class CashFlowReport {
   const CashFlowReport({
     required this.window,
@@ -107,6 +129,10 @@ class CashFlowReport {
     required this.digitalDebitPaise,
     required this.adjustments,
     this.transfers = 0,
+    this.lentPaise = 0,
+    this.recoveredPaise = 0,
+    this.walletBreakdown = const [],
+    this.walletFilter,
   });
 
   final DateWindow window;
@@ -116,15 +142,31 @@ class CashFlowReport {
   final int digitalDebitPaise;
   final int adjustments;
   final int transfers;
+  final int lentPaise;
+  final int recoveredPaise;
+  final List<WalletPeriodStats> walletBreakdown;
+  final String? walletFilter;
   int get debitPaise => cashDebitPaise + digitalDebitPaise;
   int get netPaise => creditPaise - debitPaise;
+}
+
+class _WalletAccum {
+  _WalletAccum(this.walletId, this.label, {this.archived = false});
+  final String walletId;
+  String label;
+  bool archived;
+  int creditPaise = 0;
+  int debitPaise = 0;
+  int transactionCount = 0;
 }
 
 CashFlowReport summarize(
   ReportPeriod period,
   DateWindow window,
-  Iterable<LedgerEntry> entries,
-) {
+  Iterable<LedgerEntry> entries, {
+  String? walletId,
+  WalletBalance? balance,
+}) {
   final start = reportingTime(window.start);
   final buckets = <DateTime>[];
   for (var index = 0; ; index++) {
@@ -149,6 +191,8 @@ CashFlowReport summarize(
   var digitalDebit = 0;
   var adjustments = 0;
   var transfers = 0;
+  var lentPaise = 0;
+  var recoveredPaise = 0;
 
   final bucketMicros = List<int>.generate(
     buckets.length,
@@ -156,40 +200,117 @@ CashFlowReport summarize(
     growable: false,
   );
 
+  final walletStats = <String, _WalletAccum>{
+    cashWalletId: _WalletAccum(cashWalletId, 'Cash'),
+  };
+  if (balance != null) {
+    for (final w in balance.digitalWallets) {
+      walletStats[w.id] = _WalletAccum(w.id, w.name);
+    }
+    for (final w in balance.archivedWallets) {
+      walletStats[w.id] = _WalletAccum(w.id, w.name, archived: true);
+    }
+  }
+
+  _WalletAccum accumFor(LedgerEntry entry) {
+    final id = entry.walletId;
+    return walletStats.putIfAbsent(id, () {
+      final archived = balance?.archivedWallets.any((w) => w.id == id) ?? false;
+      final knownName = balance?.nameFor(
+        id,
+        snapshot: entry.walletNameSnapshot,
+      );
+      final label =
+          knownName ??
+          entry.walletNameSnapshot ??
+          (id == defaultDigitalWalletId ? 'Digital' : id);
+      return _WalletAccum(id, label, archived: archived);
+    });
+  }
+
   for (final entry in entries) {
     if (!window.contains(entry.occurredAt) ||
         entry.kind == EntryKind.reversal ||
         entry.reversedByEntryId != null) {
       continue;
     }
+
+    // Per-wallet breakdown across all wallets before optional single-wallet filtering.
+    if (entry.kind == EntryKind.credit || entry.kind == EntryKind.debit) {
+      final accum = accumFor(entry);
+      accum.transactionCount++;
+      if (entry.kind == EntryKind.credit) {
+        accum.creditPaise += entry.amountPaise;
+      } else {
+        accum.debitPaise += entry.amountPaise;
+      }
+    }
+
+    if (walletId != null) {
+      final touchesWallet =
+          entry.walletId == walletId || entry.destinationId == walletId;
+      if (!touchesWallet) continue;
+    }
+
     final bucket = _bucketIndex(
       bucketMicros,
       entry.occurredAt.millisecondsSinceEpoch,
     );
     if (bucket >= 0) {
-      netDelta[bucket] +=
-          entry.contributionTo(WalletKind.cash) +
-          entry.contributionTo(WalletKind.digital);
+      if (walletId != null) {
+        netDelta[bucket] += entry.contributionToId(walletId);
+      } else {
+        netDelta[bucket] +=
+            entry.contributionTo(WalletKind.cash) +
+            entry.contributionTo(WalletKind.digital);
+      }
     }
     if (entry.kind == EntryKind.transfer) {
       transfers++;
+      continue;
+    }
+    if (walletId != null && entry.walletId != walletId) {
       continue;
     }
     if (entry.kind == EntryKind.adjustment) {
       adjustments++;
       continue;
     }
+    if (entry.kind == EntryKind.debt) {
+      lentPaise += entry.amountPaise;
+      continue;
+    }
+    if (entry.kind == EntryKind.repayment) {
+      recoveredPaise += entry.amountPaise;
+      continue;
+    }
     if (entry.kind == EntryKind.credit) {
       credit[bucket] += entry.amountPaise;
     } else {
       debit[bucket] += entry.amountPaise;
-      if (entry.wallet == WalletKind.cash) {
+      if (entry.walletCategory == WalletKind.cash) {
         cashDebit += entry.amountPaise;
       } else {
         digitalDebit += entry.amountPaise;
       }
     }
   }
+
+  final breakdown = walletStats.values
+      .where(
+        (w) => !w.archived || w.transactionCount > 0 || w.walletId == walletId,
+      )
+      .map(
+        (w) => WalletPeriodStats(
+          walletId: w.walletId,
+          label: w.label,
+          creditPaise: w.creditPaise,
+          debitPaise: w.debitPaise,
+          transactionCount: w.transactionCount,
+          archived: w.archived,
+        ),
+      )
+      .toList(growable: false);
 
   return CashFlowReport(
     window: window,
@@ -207,6 +328,10 @@ CashFlowReport summarize(
     digitalDebitPaise: digitalDebit,
     adjustments: adjustments,
     transfers: transfers,
+    lentPaise: lentPaise,
+    recoveredPaise: recoveredPaise,
+    walletBreakdown: List<WalletPeriodStats>.unmodifiable(breakdown),
+    walletFilter: walletId,
   );
 }
 
@@ -215,6 +340,8 @@ Future<CashFlowReport> loadCashFlow(
   ReportPeriod period,
   DateTime anchor, {
   bool Function()? isCurrent,
+  String? walletId,
+  WalletBalance? balance,
 }) async {
   final window = reportWindow(period, anchor);
   final entries = <String, LedgerEntry>{};
@@ -241,7 +368,13 @@ Future<CashFlowReport> loadCashFlow(
     }
     next = page.next;
   } while (next != null);
-  return summarize(period, window, entries.values);
+  return summarize(
+    period,
+    window,
+    entries.values,
+    walletId: walletId,
+    balance: balance,
+  );
 }
 
 /// Reconstructs exact end-of-bucket total balances for the active period by

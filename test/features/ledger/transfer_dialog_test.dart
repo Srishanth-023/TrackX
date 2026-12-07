@@ -74,8 +74,8 @@ void main() {
       await tester.tap(button);
       await tester.pump();
       expect(ledger.attempts, hasLength(1));
-      expect(ledger.attempts.single.wallet, WalletKind.digital);
-      expect(ledger.attempts.single.destination, WalletKind.cash);
+      expect(ledger.attempts.single.walletCategory, WalletKind.digital);
+      expect(ledger.attempts.single.destinationCategory, WalletKind.cash);
       ledger.answer.completeError(
         const LedgerFailure('Connection interrupted.', uncertain: true),
       );

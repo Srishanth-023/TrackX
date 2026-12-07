@@ -6,85 +6,119 @@ import 'package:flutter/services.dart';
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 
-/// Verified Buy Me a Coffee creator page URL for voluntary developer support.
-const String trackxCreatorSupportUrl = 'https://buymeacoffee.com/srishanth23';
+/// Centralized developer UPI configuration for voluntary TrackX support.
+class UpiSupportConfig {
+  const UpiSupportConfig({
+    required this.upiId,
+    required this.recipientName,
+    this.currency = 'INR',
+    this.transactionNote = 'Support TrackX Development',
+  });
 
-/// Launches an external HTTPS support URL in the device browser.
-typedef SupportExternalLaunch = Future<void> Function(Uri uri);
+  final String upiId;
+  final String recipientName;
+  final String currency;
+  final String transactionNote;
+}
 
-/// Typed user-facing failure raised when the support page cannot be opened.
+/// Verified developer UPI destination for voluntary support contributions.
+const UpiSupportConfig trackxUpiSupportConfig = UpiSupportConfig(
+  upiId: 'srishanth232007@okicici',
+  recipientName: 'Srishanth',
+  currency: 'INR',
+  transactionNote: 'Support TrackX Development',
+);
+
+/// Launches a validated `upi://pay` URI via Android's intent chooser.
+typedef SupportUpiLaunch = Future<void> Function(Uri uri);
+
+/// Typed user-facing failure raised when a UPI payment intent cannot be launched.
 class SupportLaunchFailure implements Exception {
-  const SupportLaunchFailure(this.message);
+  const SupportLaunchFailure(this.message, {this.showFallback = false});
 
   final String message;
+  final bool showFallback;
 }
 
-final _supportSlug = RegExp(r'^/[A-Za-z0-9_.-]+/?$');
+final _upiIdPattern = RegExp(r'^[A-Za-z0-9._-]+@[A-Za-z0-9.-]{2,}$');
 
-/// Validates [rawUrl] as a strict HTTPS Buy Me a Coffee creator profile URI
-/// with no credentials, query parameters, fragments, or non-standard ports.
-Uri validatedSupportUri(String? rawUrl) {
-  final trimmed = rawUrl?.trim();
-  if (trimmed == null || trimmed.isEmpty) {
+/// Validates [config] and safely constructs a standard `upi://pay` URI with
+/// percent-encoded parameters and no amount (`am`) so supporters choose freely.
+Uri validatedSupportUpiUri(UpiSupportConfig? config) {
+  if (config == null) {
     throw const SupportLaunchFailure(
-      'The support link isn’t configured right now.',
+      'UPI support details aren’t configured right now.',
     );
   }
-  final uri = Uri.tryParse(trimmed);
-  final host = uri?.host.toLowerCase();
-  final validHost =
-      host == 'buymeacoffee.com' || host == 'www.buymeacoffee.com';
-  if (uri == null ||
-      uri.scheme != 'https' ||
-      !validHost ||
-      uri.userInfo.isNotEmpty ||
-      (uri.hasPort && uri.port != 443) ||
-      uri.hasQuery ||
-      uri.hasFragment ||
-      !_supportSlug.hasMatch(uri.path)) {
+  final pa = config.upiId.trim();
+  final pn = config.recipientName.trim();
+  final cu = config.currency.trim().toUpperCase();
+  final tn = config.transactionNote.trim();
+
+  if (pa.isEmpty || !_upiIdPattern.hasMatch(pa) || pn.isEmpty || cu != 'INR') {
     throw const SupportLaunchFailure(
-      'The support link isn’t available right now.',
+      'UPI support details aren’t properly configured right now.',
     );
   }
-  return uri;
+
+  final params = <String>[
+    'pa=${Uri.encodeComponent(pa)}',
+    'pn=${Uri.encodeComponent(pn)}',
+    'cu=${Uri.encodeComponent(cu)}',
+    if (tn.isNotEmpty) 'tn=${Uri.encodeComponent(tn)}',
+  ];
+  return Uri.parse('upi://pay?${params.join('&')}');
 }
 
-/// Opens [uri] externally via Android's `ACTION_VIEW` intent without sharing any
-/// TrackX account, financial, or telemetry data.
-Future<void> openExternalSupportUri(Uri uri) async {
+/// Launches [uri] via Android's `ACTION_VIEW` UPI chooser without passing any
+/// TrackX account, wallet, or transaction details.
+Future<void> openUpiSupportUri(Uri uri) async {
   try {
     await const MethodChannel('trackx/package')
-        .invokeMethod<void>('openSupportPage', uri.toString());
+        .invokeMethod<void>('openUpiPayment', uri.toString());
   } on PlatformException catch (error) {
-    throw SupportLaunchFailure(switch (error.code) {
-      'no_browser' => 'No browser app is available to open the support page.',
-      'browser_blocked' => 'Android prevented opening the external browser. Check app permissions and try again.',
-      'invalid_support_url' => 'The support link isn’t available right now.',
-      _ => 'Couldn’t open the support page. Check your browser settings and try again.',
-    });
+    throw switch (error.code) {
+      'no_upi_app' => const SupportLaunchFailure(
+        'No compatible UPI app was found on this device. You can copy the UPI ID below instead.',
+        showFallback: true,
+      ),
+      'upi_blocked' => const SupportLaunchFailure(
+        'Android prevented opening a UPI app. You can copy the UPI ID below instead.',
+        showFallback: true,
+      ),
+      'invalid_upi_uri' => const SupportLaunchFailure(
+        'UPI support details aren’t available right now.',
+      ),
+      _ => const SupportLaunchFailure(
+        'Couldn’t open a UPI app. You can copy the UPI ID below instead.',
+        showFallback: true,
+      ),
+    };
   } on MissingPluginException {
     throw const SupportLaunchFailure(
-      'Couldn’t open the support page on this device.',
+      'Direct UPI launch isn’t supported on this platform. You can copy the UPI ID below instead.',
+      showFallback: true,
     );
   } on TimeoutException {
     throw const SupportLaunchFailure(
-      'Couldn’t open the support page right now. Try again.',
+      'Couldn’t open a UPI app right now. Try again or copy the UPI ID below.',
+      showFallback: true,
     );
   }
 }
 
-/// Optional Settings section inviting users to support TrackX via Buy Me a Coffee.
+/// Optional Settings section inviting users to support TrackX via direct UPI.
 class SupportDevelopmentSection extends StatefulWidget {
   const SupportDevelopmentSection({
     super.key,
-    this.url = trackxCreatorSupportUrl,
+    this.config = trackxUpiSupportConfig,
     this.launch,
     this.now,
     this.cooldown = const Duration(milliseconds: 1200),
   });
 
-  final String? url;
-  final SupportExternalLaunch? launch;
+  final UpiSupportConfig? config;
+  final SupportUpiLaunch? launch;
   final DateTime Function()? now;
   final Duration cooldown;
 
@@ -101,6 +135,81 @@ class _SupportDevelopmentSectionState extends State<SupportDevelopmentSection> {
   DateTime? _lastLaunch;
   String? _error;
 
+  Future<void> _showFallbackDialog(UpiSupportConfig config) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Support via UPI'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Open any UPI app and pay directly using these details:',
+              style: Theme.of(dialogContext).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: TrackXSpace.m),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(dialogContext)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(TrackXSpace.m),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Recipient: ${config.recipientName}',
+                      style: Theme.of(dialogContext).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: TrackXSpace.xs),
+                    SelectableText(
+                      config.upiId,
+                      style: Theme.of(dialogContext).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: TrackXSpace.s),
+            Text(
+              'Personal UPI accounts may occasionally be subject to bank or app transfer limits.',
+              style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: config.upiId));
+              if (!dialogContext.mounted) return;
+              Navigator.of(dialogContext).pop();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context)
+                ..clearSnackBars()
+                ..showSnackBar(
+                  const SnackBar(content: Text('UPI ID copied to clipboard.')),
+                );
+            },
+            icon: const Icon(Icons.copy_rounded, size: 17),
+            label: const Text('Copy UPI ID'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openSupport() async {
     final currentNow = (widget.now ?? DateTime.now)();
     final recent =
@@ -115,21 +224,28 @@ class _SupportDevelopmentSectionState extends State<SupportDevelopmentSection> {
     });
 
     String? failure;
+    var showFallback = false;
     try {
-      final uri = validatedSupportUri(widget.url);
-      await (widget.launch ?? openExternalSupportUri)(uri);
+      final uri = validatedSupportUpiUri(widget.config);
+      await (widget.launch ?? openUpiSupportUri)(uri);
     } on SupportLaunchFailure catch (error) {
       _lastLaunch = null;
       failure = error.message;
+      showFallback = error.showFallback;
     } on Exception {
       _lastLaunch = null;
-      failure = 'Couldn’t open the support page. Check your browser settings and try again.';
+      failure =
+          'Couldn’t open a UPI app right now. You can copy the UPI ID instead.';
+      showFallback = true;
     } finally {
       if (mounted) {
         setState(() {
           _opening = false;
           _error = failure;
         });
+        if (showFallback && widget.config != null) {
+          await _showFallbackDialog(widget.config!);
+        }
       }
     }
   }

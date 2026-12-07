@@ -4,39 +4,54 @@ import 'package:flutter/services.dart';
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
-
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../home/home_view_model.dart';
+import '../wallets/wallets.dart';
 import 'ledger.dart';
 
 class LedgerDialog extends StatefulWidget {
-  const LedgerDialog({
+  LedgerDialog({
     super.key,
     required this.kind,
     required this.repository,
     required this.onUnconfirmed,
     this.onCommitted,
-    this.wallet = WalletKind.cash,
+    String? walletId,
+    WalletKind? wallet,
+    this.destinationId,
     this.balancePaise,
     this.cashPaise,
     this.digitalPaise,
+    this.balance,
     this.readBalance,
     this.retry,
     this.entry,
-  });
+    this.initialAmountPaise,
+    this.initialNote,
+    this.reminderId,
+    this.reminderOccurrenceKey,
+    this.reminderTitle,
+  }) : walletId = walletId ?? wallet?.name ?? cashWalletId;
 
   final EntryKind kind;
   final LedgerRepository repository;
   final ValueChanged<LedgerIntent?> onUnconfirmed;
   final ValueChanged<LedgerIntent>? onCommitted;
-  final WalletKind wallet;
+  final String walletId;
+  final String? destinationId;
   final int? balancePaise;
   final int? cashPaise;
   final int? digitalPaise;
+  final WalletBalance? balance;
   final Future<WalletBalance?> Function()? readBalance;
   final LedgerIntent? retry;
   final LedgerEntry? entry;
+  final int? initialAmountPaise;
+  final String? initialNote;
+  final String? reminderId;
+  final String? reminderOccurrenceKey;
+  final String? reminderTitle;
 
   @override
   State<LedgerDialog> createState() => _LedgerDialogState();
@@ -44,37 +59,67 @@ class LedgerDialog extends StatefulWidget {
 
 class _LedgerDialogState extends State<LedgerDialog> {
   final _form = GlobalKey<FormState>();
-  late WalletKind _wallet =
-      widget.retry?.wallet ?? widget.entry?.wallet ?? widget.wallet;
+  late WalletBalance? _balance =
+      widget.balance ??
+      switch ((widget.cashPaise, widget.digitalPaise)) {
+        (final cash?, final digital?) => WalletBalance(
+          cashPaise: cash,
+          digitalPaise: digital,
+        ),
+        _ => null,
+      };
+  late String _walletId =
+      widget.retry?.walletId ?? widget.entry?.walletId ?? widget.walletId;
+  late String? _destinationId = _initialDestination();
   late LedgerIntent? _intent = widget.retry;
   late bool _unconfirmed = widget.retry != null;
   late final _amount = TextEditingController(
     text: _input(widget.retry?.amountPaise ?? _initialPaise),
   );
   late final _note = TextEditingController(
-    text: widget.retry?.note ?? widget.entry?.note,
+    text: widget.retry?.note ?? widget.entry?.note ?? widget.initialNote,
   );
   late DateTime? _occurrence =
       widget.retry?.occurredAt ?? widget.entry?.occurredAt;
   String? _error;
   bool _busy = false;
-  late WalletBalance? _balance = switch ((
-    widget.cashPaise,
-    widget.digitalPaise,
-  )) {
-    (final cash?, final digital?) => WalletBalance(
-      cashPaise: cash,
-      digitalPaise: digital,
-    ),
-    _ => null,
-  };
   bool _loadingBalance = false;
 
   bool get _transfer => widget.kind == EntryKind.transfer;
 
+  List<WalletSummary> get _wallets =>
+      _balance?.activeSummaries ??
+      const [
+        WalletSummary(
+          id: cashWalletId,
+          name: 'Cash',
+          balancePaise: 0,
+          icon: Icons.payments_outlined,
+          color: WalletColor.emerald,
+        ),
+        WalletSummary(
+          id: defaultDigitalWalletId,
+          name: 'Digital',
+          balancePaise: 0,
+          icon: Icons.account_balance_outlined,
+          color: WalletColor.indigo,
+        ),
+      ];
+
+  String? _initialDestination() {
+    if (widget.kind != EntryKind.transfer) return null;
+    if (widget.retry?.destinationId case final d?) return d;
+    if (widget.entry?.destinationId case final d?) return d;
+    if (widget.destinationId case final d? when d != _walletId) return d;
+    return _wallets.firstWhere((w) => w.id != _walletId).id;
+  }
+
   int? get _initialPaise =>
       widget.entry?.amountPaise ??
-      (widget.kind == EntryKind.adjustment ? widget.balancePaise : null);
+      widget.initialAmountPaise ??
+      (widget.kind == EntryKind.adjustment
+          ? (widget.balancePaise ?? _balance?.balanceFor(_walletId))
+          : null);
 
   String? _input(int? paise) {
     if (paise == null) return null;
@@ -84,39 +129,59 @@ class _LedgerDialogState extends State<LedgerDialog> {
   @override
   void initState() {
     super.initState();
-    if (_transfer && _balance == null) _refreshBalance();
+    if ((_transfer || _balance == null) && widget.readBalance != null) {
+      if (_balance == null) _refreshBalance();
+    }
   }
 
   Future<void> _refreshBalance() async {
     final readBalance = widget.readBalance;
-    if (!_transfer || readBalance == null || _loadingBalance) return;
+    if (readBalance == null || _loadingBalance) return;
     setState(() => _loadingBalance = true);
-    WalletBalance? balance;
+    WalletBalance? latest;
     try {
-      balance = await readBalance();
+      latest = await readBalance();
     } on Exception {
-      // Saving still uses the authoritative wallet transaction.
+      // Saving still validates atomically against the server balance.
     } finally {
       if (mounted) {
         setState(() {
-          _balance = balance;
+          if (latest != null) _balance = latest;
           _loadingBalance = false;
         });
       }
     }
   }
 
-  LedgerIntent _newIntent(String id, int paise) => LedgerIntent(
-    operationId: id,
-    kind: widget.kind,
-    wallet: _wallet,
-    destination: _transfer ? _wallet.other : null,
-    amountPaise: paise,
-    note: _note.text.trim(),
-    occurredAt: _occurrence ?? DateTime.now(),
-    entryId: widget.entry?.id,
-    expectedRevision: widget.entry?.revision,
-  );
+  String _nameOf(String id) =>
+      _balance?.nameFor(id) ??
+      _wallets.where((w) => w.id == id).firstOrNull?.name ??
+      (isCashWalletId(id) ? 'Cash' : 'Digital');
+
+  LedgerIntent _newIntent(String id, int paise) {
+    final targetId = _transfer
+        ? (_destinationId ?? _otherThan(_walletId))
+        : null;
+    return LedgerIntent(
+      operationId: id,
+      kind: widget.kind,
+      walletId: _walletId,
+      destinationId: targetId,
+      walletNameSnapshot: _nameOf(_walletId),
+      destinationNameSnapshot: targetId == null ? null : _nameOf(targetId),
+      reminderId: widget.retry?.reminderId ?? widget.reminderId,
+      reminderOccurrenceKey:
+          widget.retry?.reminderOccurrenceKey ?? widget.reminderOccurrenceKey,
+      amountPaise: paise,
+      note: _note.text.trim(),
+      occurredAt: _occurrence ?? DateTime.now(),
+      entryId: widget.entry?.id,
+      expectedRevision: widget.entry?.revision,
+    );
+  }
+
+  String _otherThan(String id) =>
+      _wallets.firstWhere((w) => w.id != id, orElse: () => _wallets.first).id;
 
   @override
   void dispose() {
@@ -169,8 +234,30 @@ class _LedgerDialogState extends State<LedgerDialog> {
     if (!uncertain) _refreshBalance();
   }
 
-  void _setWallet(WalletKind wallet) => setState(() {
-    _wallet = wallet;
+  void _setSourceWallet(String walletId) => setState(() {
+    if (_transfer && walletId == _destinationId) {
+      _destinationId = _walletId;
+    }
+    _walletId = walletId;
+    if (widget.kind == EntryKind.adjustment) {
+      final bal = _balance?.balanceFor(walletId);
+      if (bal != null) _amount.text = _input(bal) ?? '';
+    }
+    _error = null;
+  });
+
+  void _setDestinationWallet(String targetId) => setState(() {
+    if (targetId == _walletId) {
+      _walletId = _destinationId ?? _otherThan(targetId);
+    }
+    _destinationId = targetId;
+    _error = null;
+  });
+
+  void _swapDirection() => setState(() {
+    final oldSource = _walletId;
+    _walletId = _destinationId ?? _otherThan(oldSource);
+    _destinationId = oldSource;
     _error = null;
   });
 
@@ -180,8 +267,9 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final figures = TrackXTypography.financial(
       Theme.of(context).textTheme.bodyMedium!,
     );
+    final dstId = _destinationId ?? _otherThan(_walletId);
     String? message;
-    WalletBalance? projected;
+    List<({String name, int afterPaise})>? projected;
     if (_unconfirmed) {
       message = 'Retry to confirm whether this transfer was saved.';
     } else if (_loadingBalance) {
@@ -195,13 +283,21 @@ class _LedgerDialogState extends State<LedgerDialog> {
         final mutation = planLedgerMutation(
           _newIntent('', paise),
           cashPaise: balance.cashPaise,
-          digitalPaise: balance.digitalPaise,
+          digitalBalances: balance.activeDigitalBalances,
           previous: widget.entry,
         );
-        projected = WalletBalance(
-          cashPaise: balance.cashPaise + mutation.cashDelta,
-          digitalPaise: balance.digitalPaise + mutation.digitalDelta,
-        );
+        int after(String id) {
+          final before = balance.balanceFor(id) ?? 0;
+          final delta = isCashWalletId(id)
+              ? mutation.cashDelta
+              : (mutation.digitalDeltas[id] ?? 0);
+          return before + delta;
+        }
+
+        projected = [
+          (name: _nameOf(_walletId), afterPaise: after(_walletId)),
+          (name: _nameOf(dstId), afterPaise: after(dstId)),
+        ];
       } on LedgerFailure catch (failure) {
         message = failure.message;
       }
@@ -212,15 +308,15 @@ class _LedgerDialogState extends State<LedgerDialog> {
         children: [
           const FinanceHeading('Transfer preview'),
           const SizedBox(height: TrackXSpace.s),
-          if (projected != null) ...[
-            Text('Cash  ${formatRupees(projected.cashPaise)}', style: figures),
-            Text(
-              'Digital  ${formatRupees(projected.digitalPaise)}',
-              style: figures,
-            ),
+          if (projected != null && balance != null) ...[
+            for (final item in projected)
+              Text(
+                '${item.name}  ${formatRupees(item.afterPaise)}',
+                style: figures,
+              ),
             const SizedBox(height: TrackXSpace.xs),
             Text(
-              'Total stays ${formatRupees(projected.totalPaise)}',
+              'Total stays ${formatRupees(balance.totalPaise)}',
               style: figures.copyWith(fontWeight: FontWeight.w600),
             ),
           ] else
@@ -274,21 +370,22 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final entry = widget.entry;
     final editing = entry != null || widget.retry?.isEdit == true;
     final editable = !_busy && !_unconfirmed;
-    final current = _wallet == WalletKind.cash
-        ? _balance?.cashPaise
-        : _balance?.digitalPaise;
+    final current = _balance?.balanceFor(_walletId);
     final fieldText = _input(_initialPaise) ?? '';
+    final dstId = _destinationId;
     final changed =
         editable &&
         (_amount.text != fieldText ||
-            _note.text != (entry?.note ?? '') ||
-            _wallet != (entry?.wallet ?? widget.wallet) ||
+            _note.text != (entry?.note ?? widget.initialNote ?? '') ||
+            _walletId != (entry?.walletId ?? widget.walletId) ||
+            dstId != entry?.destinationId ||
             _occurrence != entry?.occurredAt);
+    final walletName = _nameOf(_walletId);
     return PopScope(
       canPop: !_busy && !changed,
       child: FinanceSheet(
         title: adjustment
-            ? 'Edit ${_wallet.label} balance'
+            ? 'Edit $walletName balance'
             : _transfer && !editing
             ? 'Transfer between wallets'
             : editing
@@ -300,13 +397,40 @@ class _LedgerDialogState extends State<LedgerDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.reminderId != null && !editing) ...[
+                FinancePanel(
+                  padding: const EdgeInsets.all(TrackXSpace.m),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.event_repeat_outlined,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: TrackXSpace.m),
+                      Expanded(
+                        child: Text(
+                          widget.reminderTitle == null
+                              ? 'Confirm actual deduction before recording this scheduled debit.'
+                              : '${widget.reminderTitle} · Confirm actual deduction before saving.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: TrackXSpace.m),
+              ],
               if (_transfer && !editing) ...[
-                const Text('Move money between Cash and Digital.'),
+                Text(
+                  _wallets.length <= 2
+                      ? 'Move money between Cash and ${_nameOf(defaultDigitalWalletId)}.'
+                      : 'Move money between your active wallets.',
+                ),
                 const SizedBox(height: TrackXSpace.s),
               ],
               if (entry != null) ...[
                 Text(
-                  'Saved: ${formatRupees(entry.amountPaise)} · ${entry.walletLabel}',
+                  'Saved: ${formatRupees(entry.amountPaise)} · ${entry.walletLabelFor(_balance)}',
                   style: figures,
                 ),
                 Text(
@@ -321,17 +445,15 @@ class _LedgerDialogState extends State<LedgerDialog> {
                     IconButton(
                       tooltip: 'Switch transfer direction',
                       icon: const Icon(Icons.swap_vert_rounded),
-                      onPressed: editable
-                          ? () => _setWallet(_wallet.other)
-                          : null,
+                      onPressed: editable ? _swapDirection : null,
                     ),
                   ],
                 ),
-                _walletPicker(_wallet, editable ? _setWallet : null),
+                _walletPicker(_walletId, editable ? _setSourceWallet : null),
                 if (current != null) ...[
                   const SizedBox(height: TrackXSpace.s),
                   Text(
-                    'Available in ${_wallet.label}: ${formatRupees(current)}',
+                    'Available in $walletName: ${formatRupees(current)}',
                     style: figures,
                   ),
                 ],
@@ -339,14 +461,19 @@ class _LedgerDialogState extends State<LedgerDialog> {
                 const Text('To wallet'),
                 const SizedBox(height: TrackXSpace.xs),
                 _walletPicker(
-                  _wallet.other,
-                  editable ? (target) => _setWallet(target.other) : null,
+                  dstId ?? _otherThan(_walletId),
+                  editable ? _setDestinationWallet : null,
+                  excludeId: _wallets.length > 2 ? _walletId : null,
                 ),
                 const SizedBox(height: TrackXSpace.l),
               ],
               TextFormField(
                 controller: _amount,
-                autofocus: editable && !editing && !_transfer,
+                autofocus:
+                    editable &&
+                    !editing &&
+                    !_transfer &&
+                    widget.initialAmountPaise == null,
                 onChanged: (_) => setState(() {}),
                 enabled: editable,
                 style: TrackXTypography.financial(
@@ -387,11 +514,11 @@ class _LedgerDialogState extends State<LedgerDialog> {
                 const SizedBox(height: TrackXSpace.l),
                 Text('Wallet', style: Theme.of(context).textTheme.labelLarge),
                 const SizedBox(height: TrackXSpace.s),
-                _walletPicker(_wallet, editable ? _setWallet : null),
+                _walletPicker(_walletId, editable ? _setSourceWallet : null),
                 if (current != null) ...[
                   const SizedBox(height: TrackXSpace.s),
                   Text(
-                    'Available in ${_wallet.label}: ${formatRupees(current)}',
+                    'Available in $walletName: ${formatRupees(current)}',
                     style: figures,
                   ),
                 ],
@@ -413,7 +540,8 @@ class _LedgerDialogState extends State<LedgerDialog> {
                       : null,
                 ),
               ],
-              if (_occurrence case final occurrence? when editing)
+              if (_occurrence case final occurrence?
+                  when editing || widget.reminderId != null)
                 TextButton(
                   onPressed: editable ? _chooseOccurrence : null,
                   child: Text(
@@ -462,17 +590,42 @@ class _LedgerDialogState extends State<LedgerDialog> {
   }
 
   Widget _walletPicker(
-    WalletKind selected,
-    ValueChanged<WalletKind>? onChanged,
-  ) => SegmentedButton<WalletKind>(
-    segments: [
-      for (final wallet in WalletKind.values)
-        ButtonSegment(value: wallet, label: Text(wallet.label)),
-    ],
-    selected: {selected},
-    showSelectedIcon: false,
-    onSelectionChanged: onChanged == null
-        ? null
-        : (selection) => onChanged(selection.single),
-  );
+    String selected,
+    ValueChanged<String>? onChanged, {
+    String? excludeId,
+  }) {
+    final options = [
+      for (final w in _wallets)
+        if (w.id != excludeId) w,
+    ];
+    if (_wallets.length <= 2 && excludeId == null) {
+      return SegmentedButton<String>(
+        segments: [
+          for (final w in options)
+            ButtonSegment(value: w.id, label: Text(w.name)),
+        ],
+        selected: {
+          options.any((w) => w.id == selected) ? selected : options.first.id,
+        },
+        showSelectedIcon: false,
+        onSelectionChanged: onChanged == null
+            ? null
+            : (selection) => onChanged(selection.single),
+      );
+    }
+    final brightness = Theme.of(context).brightness;
+    return Wrap(
+      spacing: TrackXSpace.s,
+      runSpacing: TrackXSpace.s,
+      children: [
+        for (final w in options)
+          ChoiceChip(
+            label: Text(w.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            avatar: Icon(w.icon, size: 18, color: w.color.resolve(brightness)),
+            selected: w.id == selected,
+            onSelected: onChanged == null ? null : (_) => onChanged(w.id),
+          ),
+      ],
+    );
+  }
 }

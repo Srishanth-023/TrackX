@@ -11,9 +11,14 @@ import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
 import '../../core/firestore_requests.dart';
 import '../../data/mock_faults.dart';
+import '../home/home_view_model.dart';
+import '../ledger/ledger.dart';
 import '../onboarding/account_setup.dart';
 import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
+import '../reminders/reminders.dart';
+import '../wallets/manage_wallets_page.dart';
+import '../wallets/wallets.dart';
 import 'app_updates.dart';
 import 'app_updates_section.dart';
 import 'financial_export.dart';
@@ -42,8 +47,14 @@ class SettingsPage extends StatefulWidget {
     this.financialExport,
     this.updates,
     this.notifications,
-    this.supportUrl = trackxCreatorSupportUrl,
-    this.openSupportUrl,
+    this.supportConfig = trackxUpiSupportConfig,
+    this.openSupportUpi,
+    this.readBalance,
+    this.ledger,
+    this.walletManager,
+    this.reminders,
+    this.onWalletsChanged,
+    this.onCustomReminders,
   });
 
   final bool active;
@@ -64,8 +75,14 @@ class SettingsPage extends StatefulWidget {
   final FinancialExport? financialExport;
   final AppUpdates? updates;
   final AccountNotifications? notifications;
-  final String? supportUrl;
-  final SupportExternalLaunch? openSupportUrl;
+  final UpiSupportConfig? supportConfig;
+  final SupportUpiLaunch? openSupportUpi;
+  final Future<WalletBalance?> Function()? readBalance;
+  final LedgerRepository? ledger;
+  final WalletManagementRepository? walletManager;
+  final ReminderRepository? reminders;
+  final VoidCallback? onWalletsChanged;
+  final Future<void> Function()? onCustomReminders;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -279,6 +296,27 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _signingOut = false);
     }
+  }
+
+  Future<void> _openManageWallets(WalletManagementRepository manager) async {
+    final readBalance = widget.readBalance;
+    final ledger = widget.ledger;
+    if (readBalance == null ||
+        ledger == null ||
+        widget.hasUnconfirmedOperation) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ManageWalletsPage(
+          readBalance: readBalance,
+          ledger: ledger,
+          walletManager: manager,
+          reminders: widget.reminders,
+          onChanged: widget.onWalletsChanged,
+        ),
+      ),
+    );
   }
 
   Future<void> _openExport(FinancialExport source) async {
@@ -523,6 +561,25 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
+        if (widget.walletManager case final manager?
+            when widget.readBalance != null && widget.ledger != null)
+          _SettingsSection(
+            title: 'Wallets',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Manage wallets'),
+                subtitle: const Text(
+                  'Add, rename, reorder, adjust, or archive Digital wallets',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                enabled: !widget.hasUnconfirmedOperation,
+                onTap: widget.hasUnconfirmedOperation
+                    ? null
+                    : () => _openManageWallets(manager),
+              ),
+            ],
+          ),
         if (widget.clearCache != null ||
             widget.signOut != null ||
             widget.financialExport != null)
@@ -602,14 +659,28 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
-        if (widget.notifications case final notifications?)
+        if (widget.notifications != null || widget.onCustomReminders != null)
           _SettingsSection(
             title: 'Notifications',
             children: [
-              NotificationPreferencesTile(
-                service: notifications,
-                testing: kTrackXTestingStream,
-              ),
+              if (widget.notifications case final notifications?)
+                NotificationPreferencesTile(
+                  service: notifications,
+                  testing: kTrackXTestingStream,
+                  reminders: widget.reminders,
+                  onOpenCustomReminders: widget.onCustomReminders,
+                ),
+              if (widget.onCustomReminders case final openReminders?)
+                ListTile(
+                  leading: const Icon(Icons.event_repeat_outlined),
+                  title: const Text('Custom & SIP reminders'),
+                  subtitle: const Text(
+                    'Recurring investments, SIPs, EMIs & scheduled debits',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: !widget.hasUnconfirmedOperation,
+                  onTap: widget.hasUnconfirmedOperation ? null : openReminders,
+                ),
             ],
           ),
         if (widget.updates case final updates?) ...[
@@ -617,8 +688,8 @@ class _SettingsPageState extends State<SettingsPage> {
           AppUpdatesSection(updates: updates),
         ],
         SupportDevelopmentSection(
-          url: widget.supportUrl,
-          launch: widget.openSupportUrl,
+          config: widget.supportConfig,
+          launch: widget.openSupportUpi,
         ),
         if (kTrackXTestingStream)
           _SettingsSection(

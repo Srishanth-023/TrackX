@@ -9,6 +9,7 @@ import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 import '../ledger/reversal_sheet.dart';
+import '../wallets/wallets.dart';
 
 class LogsPage extends StatefulWidget {
   const LogsPage({
@@ -53,7 +54,8 @@ class _LogsPageState extends State<LogsPage> {
   late LedgerIntent? _unconfirmed = widget.initialPending;
   final _search = TextEditingController();
   EntryKind? _kind;
-  WalletKind? _wallet;
+  String? _wallet;
+  WalletBalance? _balance;
   DateTimeRange? _range;
   bool _filterOpen = false;
   bool _detailsOpen = false;
@@ -71,6 +73,7 @@ class _LogsPageState extends State<LogsPage> {
           entry.note,
           entry.kind.label,
           entry.walletLabel,
+          entry.walletLabelFor(_balance),
           entry.id,
           if (entry.reversedByEntryId case final reversal?)
             'Reversed $reversal',
@@ -84,8 +87,8 @@ class _LogsPageState extends State<LogsPage> {
     for (final entry in _entries) {
       if (_kind != null && entry.kind != _kind) continue;
       if (_wallet != null &&
-          entry.wallet != _wallet &&
-          entry.destination != _wallet) {
+          entry.walletId != _wallet &&
+          entry.destinationId != _wallet) {
         continue;
       }
       if (query.isNotEmpty &&
@@ -97,6 +100,68 @@ class _LogsPageState extends State<LogsPage> {
     }
     _visible = List<LedgerEntry>.unmodifiable(filtered);
     _dayLabels = List<String>.unmodifiable(labels);
+  }
+
+  String _walletFilterLabel(String walletId) {
+    if (walletId == cashWalletId) return 'Cash';
+    final balance = _balance;
+    if (balance != null) {
+      for (final w in balance.digitalWallets) {
+        if (w.id == walletId) return w.name;
+      }
+      for (final w in balance.archivedWallets) {
+        if (w.id == walletId) return '${w.name} (Archived)';
+      }
+    }
+    for (final entry in _entries) {
+      if (entry.walletId == walletId && entry.walletNameSnapshot != null) {
+        return entry.walletNameSnapshot!;
+      }
+      if (entry.destinationId == walletId &&
+          entry.destinationNameSnapshot != null) {
+        return entry.destinationNameSnapshot!;
+      }
+    }
+    return walletId == defaultDigitalWalletId ? 'Digital' : walletId;
+  }
+
+  List<({String id, String label})> _walletFilterOptions() {
+    final seen = <String, String>{cashWalletId: 'Cash'};
+    final balance = _balance;
+    if (balance != null) {
+      for (final w in balance.digitalWallets) {
+        seen[w.id] = w.name;
+      }
+      for (final w in balance.archivedWallets) {
+        seen.putIfAbsent(w.id, () => '${w.name} (Archived)');
+      }
+    } else {
+      seen[defaultDigitalWalletId] = 'Digital';
+    }
+    for (final entry in _entries) {
+      seen.putIfAbsent(
+        entry.walletId,
+        () =>
+            entry.walletNameSnapshot ??
+            (entry.walletId == defaultDigitalWalletId
+                ? 'Digital'
+                : entry.walletId),
+      );
+      if (entry.destinationId case final dest?) {
+        seen.putIfAbsent(
+          dest,
+          () =>
+              entry.destinationNameSnapshot ??
+              (dest == defaultDigitalWalletId ? 'Digital' : dest),
+        );
+      }
+    }
+    if (_wallet case final selected? when !seen.containsKey(selected)) {
+      seen[selected] = _walletFilterLabel(selected);
+    }
+    return seen.entries
+        .map((e) => (id: e.key, label: e.value))
+        .toList(growable: false);
   }
 
   @override
@@ -138,6 +203,14 @@ class _LogsPageState extends State<LogsPage> {
       _error = null;
     });
     try {
+      WalletBalance? latestBalance = _balance;
+      if (refresh && widget.readBalance != null) {
+        try {
+          latestBalance = await widget.readBalance!();
+        } on Exception {
+          // Retain cached wallet metadata if only balance lookup fails.
+        }
+      }
       final page = await widget.ledger.fetchPage(
         start: range == null
             ? null
@@ -154,6 +227,7 @@ class _LogsPageState extends State<LogsPage> {
       );
       if (!mounted || request != _request) return;
       setState(() {
+        _balance = latestBalance;
         final known = refresh
             ? <String, LedgerEntry>{}
             : {for (final entry in _entries) entry.id: entry};
@@ -234,7 +308,7 @@ class _LogsPageState extends State<LogsPage> {
               ),
               const SizedBox(height: TrackXSpace.s),
               Text(
-                '${entry.walletLabel} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
+                '${entry.walletLabelFor(_balance)} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
               ),
               if (entry.kind != EntryKind.reversal) ...[
                 const SizedBox(height: TrackXSpace.m),
@@ -266,7 +340,9 @@ class _LogsPageState extends State<LogsPage> {
                     Navigator.of(context).pop(_DetailAction.reverse),
                 child: const Text('Reverse transaction'),
               ),
-            if (canMutate)
+            if (canMutate &&
+                entry.kind != EntryKind.debt &&
+                entry.kind != EntryKind.repayment)
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(_DetailAction.edit),
                 child: const Text('Edit transaction'),
@@ -431,9 +507,11 @@ class _LogsPageState extends State<LogsPage> {
                                   _rebuildVisible();
                                 }),
                               ),
-                            if (_wallet case final wallet?)
+                            if (_wallet case final walletId?)
                               InputChip(
-                                label: Text('Wallet · ${wallet.label}'),
+                                label: Text(
+                                  'Wallet · ${_walletFilterLabel(walletId)}',
+                                ),
                                 deleteButtonTooltipMessage:
                                     'Remove wallet filter',
                                 onDeleted: () => setState(() {
@@ -493,13 +571,14 @@ class _LogsPageState extends State<LogsPage> {
                           const FinanceHeading('Wallet'),
                           Wrap(
                             spacing: TrackXSpace.s,
+                            runSpacing: TrackXSpace.xs,
                             children: [
-                              for (final wallet in WalletKind.values)
+                              for (final option in _walletFilterOptions())
                                 FilterChip(
-                                  label: Text(wallet.label),
-                                  selected: _wallet == wallet,
+                                  label: Text(option.label),
+                                  selected: _wallet == option.id,
                                   onSelected: (value) => setState(() {
-                                    _wallet = value ? wallet : null;
+                                    _wallet = value ? option.id : null;
                                     _rebuildVisible();
                                   }),
                                 ),
@@ -548,6 +627,7 @@ class _LogsPageState extends State<LogsPage> {
                         child: TransactionRow(
                           key: ValueKey(entry.id),
                           entry: entry,
+                          wallets: _balance,
                           onTap: () => _details(entry),
                         ),
                       ),

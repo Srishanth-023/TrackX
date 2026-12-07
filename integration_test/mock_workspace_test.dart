@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/main.dart' as app;
 
 void main() {
@@ -121,7 +120,7 @@ void main() {
         if (digital) {
           await press(
             find.descendant(
-              of: find.byType(SegmentedButton<WalletKind>),
+              of: find.byType(SegmentedButton<String>),
               matching: find.text('Digital'),
             ),
           );
@@ -291,6 +290,150 @@ void main() {
       await submit('Retry');
       expect(find.text('₹60.00'), findsWidgets);
       expect(Firebase.apps, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Android mock E2E supports multi-wallet v1->v2 migration, Home grid, transfers, Analytics, Logs & Custom Reminders',
+    (tester) async {
+      final email = 'mw-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      const password = 'demo-multi-password';
+
+      Future<void> press(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> fill(String label, String value) async {
+        final field = find.widgetWithText(TextField, label).last;
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> fillForm(String label, String value) async {
+        final field = find.widgetWithText(TextFormField, label).last;
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> select(String label) =>
+          press(find.widgetWithText(NavigationDestination, label));
+
+      Finder settingsScroll() => find.descendant(
+        of: find.byKey(const PageStorageKey<String>('settings')),
+        matching: find.byType(Scrollable),
+      );
+
+      Future<void> setting(String label) async {
+        final row = find.text(label);
+        if (row.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            row,
+            150,
+            scrollable: settingsScroll(),
+          );
+        }
+        await Scrollable.ensureVisible(tester.element(row), alignment: .35);
+        await tester.pumpAndSettle();
+        await tester.tap(row.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      app.main();
+      await tester.pumpAndSettle();
+
+      // Sign out cleanly if previous session is still signed in.
+      if (find
+          .widgetWithText(NavigationDestination, 'Settings')
+          .evaluate()
+          .isNotEmpty) {
+        await select('Settings');
+        await setting('Clear Local Data');
+        await press(find.widgetWithText(FilledButton, 'Clear and sign out'));
+      }
+
+      await press(find.widgetWithText(TextButton, 'Create account'));
+      await fill('Username', 'multi_e2e');
+      await fill('Nickname', 'Multi');
+      await fill('Email', email);
+      await fill('Password', password);
+      await press(find.widgetWithText(FilledButton, 'Create account'));
+      expect(find.textContaining(', Multi'), findsOneWidget);
+
+      // Single-Digital v1 layout starts without Home Manage shortcut.
+      expect(find.widgetWithText(TextButton, 'Manage'), findsNothing);
+
+      // Navigate Settings -> Wallets -> Manage wallets.
+      await select('Settings');
+      await setting('Manage wallets');
+      expect(find.text('Manage wallets'), findsOneWidget);
+
+      // Add a 2nd Digital wallet with ₹500.00 opening balance (lazy v1->v2 migration).
+      await press(find.text('Add wallet'));
+      await fillForm('Wallet name', 'HDFC Bank');
+      await fillForm('Opening balance', '500.00');
+      await press(find.widgetWithText(FilledButton, 'Save'));
+      expect(find.text('HDFC Bank'), findsWidgets);
+      expect(find.text('₹500.00'), findsWidgets);
+
+      // Add a 0-balance Temp Wallet and archive it cleanly.
+      await press(find.text('Add wallet'));
+      await fillForm('Wallet name', 'Temp Wallet');
+      await press(find.widgetWithText(FilledButton, 'Save'));
+      expect(find.text('Temp Wallet'), findsWidgets);
+      await press(find.widgetWithText(TextButton, 'Archive').last);
+      await press(find.widgetWithText(FilledButton, 'Archive'));
+      expect(find.textContaining('Archived wallets (1)'), findsOneWidget);
+
+      // Return to Home -> collapsed by default (only Cash + Digital(2) + Manage);
+      // tapping Digital expands individual wallets, tapping again collapses.
+      await press(find.byTooltip('Back'));
+      await select('Home');
+      expect(find.widgetWithText(TextButton, 'Manage'), findsOneWidget);
+      expect(find.text('HDFC Bank'), findsNothing);
+      await press(find.text('Digital'));
+      expect(find.text('HDFC Bank'), findsWidgets);
+      await press(find.text('Digital').first);
+      expect(find.text('HDFC Bank'), findsNothing);
+
+      // Record a Digital-to-Digital transfer from HDFC Bank -> Digital.
+      await press(find.text('Transfer'));
+      await fill('Amount', '100.00');
+      await press(find.widgetWithText(ChoiceChip, 'HDFC Bank').first);
+      await press(find.widgetWithText(FilledButton, 'Confirm transfer'));
+      expect(find.text('₹400.00'), findsWidgets);
+
+      // Verify Adaptive Analytics renders multi-wallet charts.
+      await select('Analytics');
+      expect(find.text('Wallet distribution'), findsOneWidget);
+      expect(find.text('Wallet comparison'), findsOneWidget);
+
+      // Verify Logs displays transactions with multi-wallet labels.
+      await select('Logs');
+      expect(find.text('HDFC Bank'), findsWidgets);
+
+      // Navigate Settings -> Notifications -> Custom & SIP reminders & create a reminder.
+      await select('Settings');
+      await setting('Custom & SIP reminders');
+      expect(find.text('Custom & SIP reminders'), findsWidgets);
+      await press(find.text('New reminder'));
+      await fill('Reminder title', 'Nifty 50 SIP');
+      await fill('Expected debit amount (INR)', '2500');
+      await press(find.widgetWithText(FilledButton, 'Save reminder'));
+      expect(find.text('Nifty 50 SIP'), findsWidgets);
+
+      // Return to Settings and verify Support Development UPI card renders intact.
+      await press(find.byTooltip('Back'));
+      await tester.scrollUntilVisible(
+        find.text('Buy me a coffee'),
+        150,
+        scrollable: settingsScroll(),
+      );
+      expect(find.text('Enjoying TrackX?'), findsOneWidget);
+      expect(find.text('Buy me a coffee'), findsOneWidget);
     },
   );
 }

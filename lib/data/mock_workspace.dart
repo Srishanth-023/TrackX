@@ -3,11 +3,14 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
+import '../features/reminders/reminders.dart';
 import '../features/settings/financial_export.dart';
+import '../features/wallets/wallets.dart';
 
 abstract interface class MockStorage {
   Future<String?> read();
@@ -37,23 +40,26 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
     identity: (realm: 'mock', uid: uid),
     isCurrentAccount: () => _state.uid == uid,
     ledger: ledgerFor(uid),
+    reminders: remindersFor(uid),
     readState: () async {
       final account = _state.accountFor(uid);
       final profile = account.profile;
       if (profile == null) {
         throw const ExportFailure('Your profile is unavailable.');
       }
+      final balance = account.toWalletBalance();
       return (
         username: profile.username,
         nickname: profile.nickname,
-        cashPaise: account.cashPaise,
-        digitalPaise: account.digitalPaise,
+        cashPaise: balance.cashPaise,
+        digitalPaise: balance.digitalPaise,
         revision: account.receipts.length,
         lastOperationId: account.receipts.keys.lastOrNull ?? '',
         profileStamp: '',
         walletStamp: '',
       );
     },
+    readWalletBalance: () async => _state.accountFor(uid).toWalletBalance(),
     readReceipts: () async => [
       for (final payload in _state.accountFor(uid).receipts.values)
         Map<String, Object?>.from(jsonDecode(payload) as Map),
@@ -292,6 +298,13 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
 
   LedgerRepository ledgerFor(String uid) => _MockLedger(this, uid);
 
+  WalletManagementRepository walletManagerFor(String uid) =>
+      _MockLedger(this, uid);
+
+  ReminderRepository remindersFor(String uid) => _MockReminders(this, uid);
+
+  DebtRepository debtsFor(String uid) => _MockDebts(this, uid);
+
   static void _seed(_MockAccount account) {
     final now = DateTime.now();
     for (final (age, kind, wallet, paise, note) in [
@@ -431,32 +444,77 @@ class _MockAccount {
     required this.salt,
     required this.digest,
     this.profile,
+    this.schemaVersion = 1,
     this.cashPaise = 0,
-    this.digitalPaise = 0,
+    List<DigitalWalletAccount>? digitalWallets,
+    List<DigitalWalletAccount>? archivedWallets,
+    int digitalPaise = 0,
     Map<String, LedgerEntry>? entries,
     Map<String, String>? receipts,
-  }) : entries = entries ?? {},
-       receipts = receipts ?? {};
+    Map<String, FinancialReminder>? reminders,
+    Map<String, ReminderOccurrenceRecord>? occurrences,
+    Map<String, DebtRecord>? debts,
+    Map<String, DebtRepayment>? debtRepayments,
+  }) : digitalWallets =
+           digitalWallets ??
+           [
+             DigitalWalletAccount(
+               id: defaultDigitalWalletId,
+               name: 'Digital',
+               balancePaise: digitalPaise,
+             ),
+           ],
+       archivedWallets = archivedWallets ?? [],
+       entries = entries ?? {},
+       receipts = receipts ?? {},
+       reminders = reminders ?? {},
+       occurrences = occurrences ?? {},
+       debts = debts ?? {},
+       debtRepayments = debtRepayments ?? {};
 
   final String email;
   String salt;
   String digest;
   ProfileDraft? profile;
+  int schemaVersion;
   int cashPaise;
-  int digitalPaise;
+  final List<DigitalWalletAccount> digitalWallets;
+  final List<DigitalWalletAccount> archivedWallets;
   final Map<String, LedgerEntry> entries;
   final Map<String, String> receipts;
+  final Map<String, FinancialReminder> reminders;
+  final Map<String, ReminderOccurrenceRecord> occurrences;
+  final Map<String, DebtRecord> debts;
+  final Map<String, DebtRepayment> debtRepayments;
   List<LedgerEntry>? _sortedEntries;
+
+  int get digitalPaise =>
+      digitalWallets.fold<int>(0, (sum, w) => sum + w.balancePaise);
+
+  WalletBalance toWalletBalance() => WalletBalance(
+    cashPaise: cashPaise,
+    digitalWallets: digitalWallets,
+    archivedWallets: archivedWallets,
+    schemaVersion: schemaVersion,
+    revision: receipts.length,
+    lastOperationId: receipts.keys.lastOrNull ?? '',
+  );
 
   _MockAccount clone() => _MockAccount(
     email: email,
     salt: salt,
     digest: digest,
     profile: profile,
+    schemaVersion: schemaVersion,
     cashPaise: cashPaise,
-    digitalPaise: digitalPaise,
+    digitalWallets: List<DigitalWalletAccount>.of(digitalWallets),
+    archivedWallets: List<DigitalWalletAccount>.of(archivedWallets),
     entries: Map<String, LedgerEntry>.of(entries),
     receipts: Map<String, String>.of(receipts),
+    reminders: Map<String, FinancialReminder>.of(reminders),
+    occurrences: Map<String, ReminderOccurrenceRecord>.of(occurrences),
+    debts: Map<String, DebtRecord>.of(debts),
+    debtRepayments: Map<String, DebtRepayment>.of(debtRepayments),
   ).._sortedEntries = _sortedEntries;
 
   List<LedgerEntry> get sortedEntries =>
@@ -466,12 +524,282 @@ class _MockAccount {
           return byDate == 0 ? right.id.compareTo(left.id) : byDate;
         });
 
+  bool _ensureV2Migrated() {
+    if (schemaVersion == 2) return false;
+    schemaVersion = 2;
+    final opId = LedgerIntent.newOperationId();
+    receipts[opId] = jsonEncode({
+      'version': 2,
+      'operationId': opId,
+      'action': 'migrate_v2',
+      'wallet': defaultDigitalWalletId,
+      'walletName': 'Digital',
+      'amountPaise': digitalPaise,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
+  bool addWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    required int openingBalancePaise,
+    required WalletIcon icon,
+    required WalletColor color,
+  }) {
+    if (profile == null) {
+      throw const LedgerFailure('Finish setting up your mock profile.');
+    }
+    if (receipts.containsKey(operationId)) return false;
+    if (!isValidDigitalWalletId(walletId) ||
+        walletId == defaultDigitalWalletId) {
+      throw const LedgerFailure('TrackX couldn’t identify the new wallet.');
+    }
+    if (openingBalancePaise < 0 || openingBalancePaise > maxWalletPaise) {
+      throw const LedgerFailure(
+        'Opening balance is outside the allowed range.',
+      );
+    }
+    _ensureV2Migrated();
+    if (digitalWallets.length >= maxActiveDigitalWallets) {
+      throw const LedgerFailure(
+        'You can have at most 5 active Digital wallets.',
+      );
+    }
+    if (digitalWallets.any((w) => w.id == walletId) ||
+        archivedWallets.any((w) => w.id == walletId)) {
+      throw const LedgerFailure('That wallet ID already exists.');
+    }
+    final trimmed = name.trim();
+    final err = validateWalletName(
+      trimmed,
+      existingNames: [
+        ...digitalWallets.map((w) => w.name),
+        ...archivedWallets.map((w) => w.name),
+      ],
+    );
+    if (err != null) throw LedgerFailure(err);
+
+    final now = DateTime.now().toUtc();
+    digitalWallets.add(
+      DigitalWalletAccount(
+        id: walletId,
+        name: trimmed,
+        balancePaise: openingBalancePaise,
+        icon: icon,
+        color: color,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    if (openingBalancePaise > 0) {
+      entries[operationId] = LedgerEntry(
+        id: operationId,
+        kind: EntryKind.adjustment,
+        walletId: walletId,
+        walletNameSnapshot: trimmed,
+        amountPaise: openingBalancePaise,
+        note: '',
+        occurredAt: now,
+        revision: 0,
+        adjustmentDirection: 1,
+      );
+      _sortedEntries = null;
+    }
+    receipts[operationId] = jsonEncode({
+      'version': 2,
+      'operationId': operationId,
+      'action': 'wallet_add',
+      'wallet': walletId,
+      'walletName': trimmed,
+      'amountPaise': openingBalancePaise,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
+  bool updateWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    required WalletIcon icon,
+    required WalletColor color,
+  }) {
+    if (receipts.containsKey(operationId)) return false;
+    _ensureV2Migrated();
+    final idx = digitalWallets.indexWhere((w) => w.id == walletId);
+    if (idx < 0) throw const LedgerFailure('Select an active Digital wallet.');
+    final trimmed = name.trim();
+    final err = validateWalletName(
+      trimmed,
+      existingNames: [
+        for (final w in digitalWallets)
+          if (w.id != walletId) w.name,
+        ...archivedWallets.map((w) => w.name),
+      ],
+    );
+    if (err != null) throw LedgerFailure(err);
+
+    digitalWallets[idx] = digitalWallets[idx].copyWith(
+      name: trimmed,
+      icon: icon,
+      color: color,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    receipts[operationId] = jsonEncode({
+      'version': 2,
+      'operationId': operationId,
+      'action': 'wallet_update',
+      'wallet': walletId,
+      'walletName': trimmed,
+      'amountPaise': 0,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
+  bool reorderWallets({
+    required String operationId,
+    required List<String> orderedIds,
+  }) {
+    if (receipts.containsKey(operationId)) return false;
+    _ensureV2Migrated();
+    final currentIds = digitalWallets.map((w) => w.id).toList();
+    if (orderedIds.length != currentIds.length ||
+        orderedIds.toSet().length != currentIds.length ||
+        !currentIds.toSet().containsAll(orderedIds)) {
+      throw const LedgerFailure(
+        'The wallet list changed. Refresh and try again.',
+      );
+    }
+    final byId = {for (final w in digitalWallets) w.id: w};
+    digitalWallets
+      ..clear()
+      ..addAll(orderedIds.map((id) => byId[id]!));
+    receipts[operationId] = jsonEncode({
+      'version': 2,
+      'operationId': operationId,
+      'action': 'wallet_reorder',
+      'wallet': orderedIds.first,
+      'walletName': digitalWallets.first.name,
+      'amountPaise': 0,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
+  bool archiveWallet({required String operationId, required String walletId}) {
+    if (receipts.containsKey(operationId)) return false;
+    _ensureV2Migrated();
+    if (reminders.values.any(
+      (r) => r.walletId == walletId && r.status == ReminderStatus.active,
+    )) {
+      throw const LedgerFailure(
+        'Pause or reassign active recurring reminders linked to this wallet before archiving.',
+      );
+    }
+    if (digitalWallets.length <= 1) {
+      throw const LedgerFailure('Keep at least one active Digital wallet.');
+    }
+    final idx = digitalWallets.indexWhere((w) => w.id == walletId);
+    if (idx < 0) throw const LedgerFailure('Select an active Digital wallet.');
+    final target = digitalWallets[idx];
+    if (target.balancePaise != 0) {
+      throw const LedgerFailure(
+        'Transfer the remaining balance to another wallet before archiving.',
+      );
+    }
+    digitalWallets.removeAt(idx);
+    archivedWallets.add(
+      target.copyWith(archived: true, archivedAt: DateTime.now().toUtc()),
+    );
+    receipts[operationId] = jsonEncode({
+      'version': 2,
+      'operationId': operationId,
+      'action': 'wallet_archive',
+      'wallet': walletId,
+      'walletName': target.name,
+      'amountPaise': 0,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
+  bool restoreWallet({required String operationId, required String walletId}) {
+    if (receipts.containsKey(operationId)) return false;
+    _ensureV2Migrated();
+    if (digitalWallets.length >= maxActiveDigitalWallets) {
+      throw const LedgerFailure(
+        'Archive or keep at most 5 active Digital wallets before restoring.',
+      );
+    }
+    final idx = archivedWallets.indexWhere((w) => w.id == walletId);
+    if (idx < 0) {
+      throw const LedgerFailure('Archived wallet could not be found.');
+    }
+    final arch = archivedWallets.removeAt(idx);
+    digitalWallets.add(
+      arch.copyWith(
+        archived: false,
+        balancePaise: 0,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    receipts[operationId] = jsonEncode({
+      'version': 2,
+      'operationId': operationId,
+      'action': 'wallet_restore',
+      'wallet': walletId,
+      'walletName': arch.name,
+      'amountPaise': 0,
+      'expectedRevision': receipts.length,
+      'resultRevision': receipts.length + 1,
+    });
+    return true;
+  }
+
   bool commit(LedgerIntent intent) {
     intent.validateAt(intent.occurredAt);
-    final payload = jsonEncode(intent.toRecoveryJson());
+    final balance = toWalletBalance();
+    final withSnapshots = LedgerIntent(
+      operationId: intent.operationId,
+      kind: intent.kind,
+      walletId: intent.walletId,
+      destinationId: intent.destinationId,
+      walletNameSnapshot:
+          intent.walletNameSnapshot ?? balance.nameFor(intent.walletId),
+      destinationNameSnapshot: intent.destinationId == null
+          ? null
+          : (intent.destinationNameSnapshot ??
+                balance.nameFor(intent.destinationId!)),
+      reminderId: intent.reminderId,
+      reminderOccurrenceKey: intent.reminderOccurrenceKey,
+      amountPaise: intent.amountPaise,
+      note: intent.note,
+      occurredAt: intent.occurredAt,
+      entryId: intent.entryId,
+      expectedRevision: intent.expectedRevision,
+    );
+    final payload = jsonEncode(withSnapshots.toRecoveryJson());
     final receipt = receipts[intent.operationId];
     if (receipt != null) {
       if (receipt == payload) return false;
+      final existing = jsonDecode(receipt) as Map<String, dynamic>;
+      if (existing['operationId'] == intent.operationId &&
+          existing['kind'] == intent.kind.name &&
+          existing['wallet'] == intent.walletId &&
+          existing['destination'] == intent.destinationId &&
+          existing['amountPaise'] == intent.amountPaise &&
+          existing['note'] == intent.note &&
+          existing['occurredAt'] == intent.occurredAt.millisecondsSinceEpoch) {
+        return false;
+      }
       throw const LedgerFailure(
         'This operation ID belongs to a different request.',
       );
@@ -485,17 +813,148 @@ class _MockAccount {
         'This operation ID belongs to a different request.',
       );
     }
+    if (!intent.isEdit &&
+        !intent.isReversal &&
+        intent.kind == EntryKind.debit &&
+        intent.reminderId != null &&
+        intent.reminderOccurrenceKey != null) {
+      final occId = reminderOccurrenceDocId(
+        intent.reminderId!,
+        intent.reminderOccurrenceKey!,
+      );
+      final existing = occurrences[occId];
+      if (existing != null && existing.state != OccurrenceState.snoozed) {
+        throw LedgerFailure(
+          'This reminder occurrence is already ${existing.state.name}.',
+        );
+      }
+    }
+
     final mutation = planLedgerMutation(
-      intent,
+      withSnapshots,
       cashPaise: cashPaise,
-      digitalPaise: digitalPaise,
+      digitalBalances: balance.activeDigitalBalances,
       previous: entries[intent.entryId ?? intent.operationId],
     );
     cashPaise += mutation.cashDelta;
-    digitalPaise += mutation.digitalDelta;
+    for (final d in mutation.digitalDeltas.entries) {
+      final idx = digitalWallets.indexWhere((w) => w.id == d.key);
+      digitalWallets[idx] = digitalWallets[idx].copyWith(
+        balancePaise: digitalWallets[idx].balancePaise + d.value,
+      );
+    }
     entries[mutation.entry.id] = mutation.entry;
     if (mutation.reversedOriginal case final original?) {
       entries[original.id] = original;
+    }
+    if (!intent.isEdit &&
+        !intent.isReversal &&
+        intent.kind == EntryKind.debit &&
+        intent.reminderId != null &&
+        intent.reminderOccurrenceKey != null) {
+      final occId = reminderOccurrenceDocId(
+        intent.reminderId!,
+        intent.reminderOccurrenceKey!,
+      );
+      occurrences[occId] = ReminderOccurrenceRecord(
+        reminderId: intent.reminderId!,
+        occurrenceKey: intent.reminderOccurrenceKey!,
+        scheduledAt: intent.occurredAt,
+        state: OccurrenceState.recorded,
+        walletId: mutation.entry.walletId,
+        entryId: mutation.entry.id,
+        operationId: intent.operationId,
+        recordedAmountPaise: mutation.entry.amountPaise,
+      );
+    } else if (intent.isReversal &&
+        mutation.reversedOriginal?.reminderId != null &&
+        mutation.reversedOriginal?.reminderOccurrenceKey != null) {
+      final occId = reminderOccurrenceDocId(
+        mutation.reversedOriginal!.reminderId!,
+        mutation.reversedOriginal!.reminderOccurrenceKey!,
+      );
+      final oldOcc = occurrences[occId];
+      if (oldOcc != null && oldOcc.entryId == mutation.reversedOriginal!.id) {
+        occurrences[occId] = ReminderOccurrenceRecord(
+          reminderId: oldOcc.reminderId,
+          occurrenceKey: oldOcc.occurrenceKey,
+          scheduledAt: oldOcc.scheduledAt,
+          state: oldOcc.state,
+          walletId: oldOcc.walletId,
+          entryId: oldOcc.entryId,
+          operationId: oldOcc.operationId,
+          recordedAmountPaise: oldOcc.recordedAmountPaise,
+          reversedByEntryId: mutation.entry.id,
+        );
+      }
+    }
+    if (intent.isReversal &&
+        mutation.reversedOriginal?.debtId != null &&
+        (mutation.reversedOriginal!.kind == EntryKind.debt ||
+            mutation.reversedOriginal!.kind == EntryKind.repayment)) {
+      final original = mutation.reversedOriginal!;
+      final debt = debts[original.debtId!];
+      if (debt != null) {
+        if (original.kind == EntryKind.debt) {
+          if (debt.repaidPaise > 0) {
+            throw const LedgerFailure(
+              'Reverse repayments before cancelling this debt.',
+            );
+          }
+          debts[debt.id] = DebtRecord(
+            id: debt.id,
+            borrowerName: debt.borrowerName,
+            amountLentPaise: debt.amountLentPaise,
+            repaidPaise: debt.repaidPaise,
+            sourceWalletId: debt.sourceWalletId,
+            sourceWalletNameSnapshot: debt.sourceWalletNameSnapshot,
+            lentAt: debt.lentAt,
+            expectedRepaymentDay: debt.expectedRepaymentDay,
+            note: debt.note,
+            reminderEnabled: debt.reminderEnabled,
+            reminderTimeMinutes: debt.reminderTimeMinutes,
+            entryId: debt.entryId,
+            cancelled: true,
+            createdAt: debt.createdAt,
+            updatedAt: DateTime.now().toUtc(),
+          );
+        } else if (original.kind == EntryKind.repayment) {
+          final nextRepaid = debt.repaidPaise - original.amountPaise;
+          if (nextRepaid < 0) {
+            throw const LedgerFailure('Repaid total cannot drop below zero.');
+          }
+          debts[debt.id] = DebtRecord(
+            id: debt.id,
+            borrowerName: debt.borrowerName,
+            amountLentPaise: debt.amountLentPaise,
+            repaidPaise: nextRepaid,
+            sourceWalletId: debt.sourceWalletId,
+            sourceWalletNameSnapshot: debt.sourceWalletNameSnapshot,
+            lentAt: debt.lentAt,
+            expectedRepaymentDay: debt.expectedRepaymentDay,
+            note: debt.note,
+            reminderEnabled: debt.reminderEnabled,
+            reminderTimeMinutes: debt.reminderTimeMinutes,
+            entryId: debt.entryId,
+            cancelled: debt.cancelled,
+            createdAt: debt.createdAt,
+            updatedAt: DateTime.now().toUtc(),
+          );
+          final oldRep = debtRepayments[original.id];
+          if (oldRep != null) {
+            debtRepayments[oldRep.id] = DebtRepayment(
+              id: oldRep.id,
+              debtId: oldRep.debtId,
+              amountPaise: oldRep.amountPaise,
+              walletId: oldRep.walletId,
+              walletNameSnapshot: oldRep.walletNameSnapshot,
+              note: oldRep.note,
+              occurredAt: oldRep.occurredAt,
+              reversed: true,
+            );
+          }
+        }
+      }
     }
     receipts[intent.operationId] = payload;
     _sortedEntries = null;
@@ -508,13 +967,41 @@ class _MockAccount {
     'digest': digest,
     'username': profile?.username,
     'nickname': profile?.nickname,
+    'schemaVersion': schemaVersion,
     'cashPaise': cashPaise,
     'digitalPaise': digitalPaise,
+    'digitalWallets': [
+      for (final w in digitalWallets)
+        {
+          'id': w.id,
+          'name': w.name,
+          'balancePaise': w.balancePaise,
+          'icon': w.icon.name,
+          'color': w.color.name,
+        },
+    ],
+    'archivedWallets': [
+      for (final w in archivedWallets)
+        {
+          'id': w.id,
+          'name': w.name,
+          'icon': w.icon.name,
+          'color': w.color.name,
+        },
+    ],
     'entries': entries.map(
       (id, entry) => MapEntry(id, {
         'kind': entry.kind.name,
-        'wallet': entry.wallet.name,
-        'destination': entry.destination?.name,
+        'wallet': entry.walletId,
+        'destination': entry.destinationId,
+        if (entry.walletNameSnapshot != null)
+          'walletNameSnapshot': entry.walletNameSnapshot,
+        if (entry.destinationNameSnapshot != null)
+          'destinationNameSnapshot': entry.destinationNameSnapshot,
+        if (entry.reminderId != null) 'reminderId': entry.reminderId,
+        if (entry.reminderOccurrenceKey != null)
+          'reminderOccurrenceKey': entry.reminderOccurrenceKey,
+        if (entry.debtId != null) 'debtId': entry.debtId,
         'amountPaise': entry.amountPaise,
         'note': entry.note,
         'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
@@ -525,43 +1012,236 @@ class _MockAccount {
       }),
     ),
     'receipts': receipts,
+    'reminders': [
+      for (final r in reminders.values)
+        {
+          'id': r.id,
+          'title': r.title,
+          'category': r.category.name,
+          'amountPaise': r.amountPaise,
+          'walletId': r.walletId,
+          'frequency': r.frequency.storageName,
+          'interval': r.interval,
+          'startDay': r.startDay,
+          'endDay': r.endDay,
+          'timeMinutes': r.timeMinutes,
+          'monthEndPolicy': r.monthEndPolicy.storageName,
+          'advanceDays': r.advanceDays,
+          'snoozeMinutes': r.snoozeMinutes,
+          'note': r.note,
+          'status': r.status.name,
+        },
+    ],
+    'occurrences': [
+      for (final o in occurrences.values)
+        {
+          'reminderId': o.reminderId,
+          'occurrenceKey': o.occurrenceKey,
+          'scheduledAt': o.scheduledAt.millisecondsSinceEpoch,
+          'state': o.state.name,
+          'walletId': o.walletId,
+          'snoozedUntil': o.snoozedUntil?.millisecondsSinceEpoch,
+          'entryId': o.entryId,
+          'operationId': o.operationId,
+          'recordedAmountPaise': o.recordedAmountPaise,
+          'reversedByEntryId': o.reversedByEntryId,
+        },
+    ],
+    'debts': [
+      for (final d in debts.values)
+        {
+          'id': d.id,
+          'borrowerName': d.borrowerName,
+          'amountLentPaise': d.amountLentPaise,
+          'repaidPaise': d.repaidPaise,
+          'sourceWalletId': d.sourceWalletId,
+          'sourceWalletNameSnapshot': d.sourceWalletNameSnapshot,
+          'lentAt': d.lentAt.millisecondsSinceEpoch,
+          'expectedRepaymentDay': d.expectedRepaymentDay,
+          'note': d.note,
+          'reminderEnabled': d.reminderEnabled,
+          'reminderTimeMinutes': d.reminderTimeMinutes,
+          'entryId': d.entryId,
+          'cancelled': d.cancelled,
+        },
+    ],
+    'debtRepayments': [
+      for (final rep in debtRepayments.values)
+        {
+          'id': rep.id,
+          'debtId': rep.debtId,
+          'amountPaise': rep.amountPaise,
+          'walletId': rep.walletId,
+          'walletNameSnapshot': rep.walletNameSnapshot,
+          'note': rep.note,
+          'occurredAt': rep.occurredAt.millisecondsSinceEpoch,
+          'reversed': rep.reversed,
+        },
+    ],
   };
 
-  factory _MockAccount.fromJson(Map<String, dynamic> json) => _MockAccount(
-    email: json['email'] as String,
-    salt: json['salt'] as String,
-    digest: json['digest'] as String,
-    profile: json['username'] == null
+  factory _MockAccount.fromJson(Map<String, dynamic> json) {
+    final rawDigital = json['digitalWallets'] as List<dynamic>?;
+    final digital = rawDigital == null
         ? null
-        : ProfileDraft(json['username'] as String, json['nickname'] as String),
-    cashPaise: json['cashPaise'] as int,
-    digitalPaise: json['digitalPaise'] as int,
-    receipts: Map<String, String>.from(json['receipts'] as Map),
-    entries: (json['entries'] as Map<String, dynamic>).map((id, value) {
-      final entry = value as Map<String, dynamic>;
-      return MapEntry(
-        id,
-        LedgerEntry(
-          id: id,
-          kind: EntryKind.values.byName(entry['kind'] as String),
-          wallet: WalletKind.values.byName(entry['wallet'] as String),
-          destination: entry['destination'] == null
-              ? null
-              : WalletKind.values.byName(entry['destination'] as String),
-          amountPaise: entry['amountPaise'] as int,
-          note: entry['note'] as String,
-          occurredAt: DateTime.fromMillisecondsSinceEpoch(
-            entry['occurredAt'] as int,
-            isUtc: true,
-          ),
-          revision: entry['revision'] as int,
-          adjustmentDirection: entry['adjustmentDirection'] as int,
-          reversesEntryId: entry['reversesEntryId'] as String?,
-          reversedByEntryId: entry['reversedByEntryId'] as String?,
+        : [
+            for (final item in rawDigital)
+              DigitalWalletAccount(
+                id: item['id'] as String,
+                name: item['name'] as String,
+                balancePaise: item['balancePaise'] as int,
+                icon: WalletIcon.fromStorage(item['icon']),
+                color: WalletColor.fromStorage(item['color']),
+              ),
+          ];
+    final rawArchived = json['archivedWallets'] as List<dynamic>? ?? const [];
+    final archived = [
+      for (final item in rawArchived)
+        DigitalWalletAccount(
+          id: item['id'] as String,
+          name: item['name'] as String,
+          balancePaise: 0,
+          icon: WalletIcon.fromStorage(item['icon']),
+          color: WalletColor.fromStorage(item['color']),
+          archived: true,
         ),
+    ];
+    final reminderMap = <String, FinancialReminder>{};
+    for (final raw in json['reminders'] as List<dynamic>? ?? const []) {
+      final r = raw as Map<String, dynamic>;
+      reminderMap[r['id'] as String] = FinancialReminder(
+        id: r['id'] as String,
+        title: r['title'] as String,
+        category: ReminderCategory.fromStorage(r['category']),
+        amountPaise: r['amountPaise'] as int,
+        walletId: r['walletId'] as String,
+        frequency: RecurrenceFrequency.fromStorage(r['frequency']),
+        interval: (r['interval'] as int?) ?? 1,
+        startDay: r['startDay'] as String,
+        endDay: r['endDay'] as String?,
+        timeMinutes: r['timeMinutes'] as int,
+        monthEndPolicy: MonthEndPolicy.fromStorage(r['monthEndPolicy']),
+        advanceDays: (r['advanceDays'] as int?) ?? 0,
+        snoozeMinutes: (r['snoozeMinutes'] as int?) ?? 60,
+        note: (r['note'] as String?) ?? '',
+        status: ReminderStatus.fromStorage(r['status']),
       );
-    }),
-  );
+    }
+    final occMap = <String, ReminderOccurrenceRecord>{};
+    for (final raw in json['occurrences'] as List<dynamic>? ?? const []) {
+      final o = raw as Map<String, dynamic>;
+      final rid = o['reminderId'] as String;
+      final key = o['occurrenceKey'] as String;
+      occMap[reminderOccurrenceDocId(rid, key)] = ReminderOccurrenceRecord(
+        reminderId: rid,
+        occurrenceKey: key,
+        scheduledAt: DateTime.fromMillisecondsSinceEpoch(
+          o['scheduledAt'] as int,
+          isUtc: true,
+        ),
+        state: OccurrenceState.values.byName(o['state'] as String),
+        walletId: o['walletId'] as String,
+        snoozedUntil: o['snoozedUntil'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                o['snoozedUntil'] as int,
+                isUtc: true,
+              ),
+        entryId: o['entryId'] as String?,
+        operationId: o['operationId'] as String?,
+        recordedAmountPaise: o['recordedAmountPaise'] as int?,
+        reversedByEntryId: o['reversedByEntryId'] as String?,
+      );
+    }
+    final debtMap = <String, DebtRecord>{};
+    for (final raw in json['debts'] as List<dynamic>? ?? const []) {
+      final d = raw as Map<String, dynamic>;
+      debtMap[d['id'] as String] = DebtRecord(
+        id: d['id'] as String,
+        borrowerName: d['borrowerName'] as String,
+        amountLentPaise: d['amountLentPaise'] as int,
+        repaidPaise: (d['repaidPaise'] as int?) ?? 0,
+        sourceWalletId: d['sourceWalletId'] as String,
+        sourceWalletNameSnapshot: d['sourceWalletNameSnapshot'] as String?,
+        lentAt: DateTime.fromMillisecondsSinceEpoch(
+          d['lentAt'] as int,
+          isUtc: true,
+        ),
+        expectedRepaymentDay: d['expectedRepaymentDay'] as String?,
+        note: (d['note'] as String?) ?? '',
+        reminderEnabled: d['reminderEnabled'] == true,
+        reminderTimeMinutes: (d['reminderTimeMinutes'] as int?) ?? 540,
+        entryId: d['entryId'] as String,
+        cancelled: d['cancelled'] == true,
+      );
+    }
+    final repMap = <String, DebtRepayment>{};
+    for (final raw in json['debtRepayments'] as List<dynamic>? ?? const []) {
+      final rep = raw as Map<String, dynamic>;
+      repMap[rep['id'] as String] = DebtRepayment(
+        id: rep['id'] as String,
+        debtId: rep['debtId'] as String,
+        amountPaise: rep['amountPaise'] as int,
+        walletId: rep['walletId'] as String,
+        walletNameSnapshot: rep['walletNameSnapshot'] as String?,
+        note: (rep['note'] as String?) ?? '',
+        occurredAt: DateTime.fromMillisecondsSinceEpoch(
+          rep['occurredAt'] as int,
+          isUtc: true,
+        ),
+        reversed: rep['reversed'] == true,
+      );
+    }
+    return _MockAccount(
+      email: json['email'] as String,
+      salt: json['salt'] as String,
+      digest: json['digest'] as String,
+      profile: json['username'] == null
+          ? null
+          : ProfileDraft(
+              json['username'] as String,
+              json['nickname'] as String,
+            ),
+      schemaVersion: (json['schemaVersion'] as int?) ?? 1,
+      cashPaise: json['cashPaise'] as int,
+      digitalPaise: json['digitalPaise'] as int,
+      digitalWallets: digital,
+      archivedWallets: archived,
+      receipts: Map<String, String>.from(json['receipts'] as Map),
+      reminders: reminderMap,
+      occurrences: occMap,
+      debts: debtMap,
+      debtRepayments: repMap,
+      entries: (json['entries'] as Map<String, dynamic>).map((id, value) {
+        final entry = value as Map<String, dynamic>;
+        return MapEntry(
+          id,
+          LedgerEntry(
+            id: id,
+            kind: EntryKind.values.byName(entry['kind'] as String),
+            walletId: entry['wallet'] as String,
+            destinationId: entry['destination'] as String?,
+            walletNameSnapshot: entry['walletNameSnapshot'] as String?,
+            destinationNameSnapshot:
+                entry['destinationNameSnapshot'] as String?,
+            reminderId: entry['reminderId'] as String?,
+            reminderOccurrenceKey: entry['reminderOccurrenceKey'] as String?,
+            debtId: entry['debtId'] as String?,
+            amountPaise: entry['amountPaise'] as int,
+            note: entry['note'] as String,
+            occurredAt: DateTime.fromMillisecondsSinceEpoch(
+              entry['occurredAt'] as int,
+              isUtc: true,
+            ),
+            revision: entry['revision'] as int,
+            adjustmentDirection: entry['adjustmentDirection'] as int,
+            reversesEntryId: entry['reversesEntryId'] as String?,
+            reversedByEntryId: entry['reversedByEntryId'] as String?,
+          ),
+        );
+      }),
+    );
+  }
 }
 
 class _MockAccountView implements WalletRepository, ProfileRepository {
@@ -574,10 +1254,7 @@ class _MockAccountView implements WalletRepository, ProfileRepository {
   Future<WalletBalance?> readBalance() async {
     final account = _workspace._state.accountFor(_uid);
     if (account.profile == null) return null;
-    return WalletBalance(
-      cashPaise: account.cashPaise,
-      digitalPaise: account.digitalPaise,
-    );
+    return account.toWalletBalance();
   }
 
   @override
@@ -585,7 +1262,7 @@ class _MockAccountView implements WalletRepository, ProfileRepository {
       _workspace._state.accountFor(_uid).profile?.nickname;
 }
 
-class _MockLedger implements LedgerRepository {
+class _MockLedger implements LedgerRepository, WalletManagementRepository {
   const _MockLedger(this._workspace, this._uid);
 
   final MockWorkspace _workspace;
@@ -605,6 +1282,86 @@ class _MockLedger implements LedgerRepository {
       );
     }
   }
+
+  @override
+  Future<void> addDigitalWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    int openingBalancePaise = 0,
+    WalletIcon icon = WalletIcon.bank,
+    WalletColor color = WalletColor.indigo,
+  }) => _workspace._change((state) {
+    if (state
+        .accountFor(_uid)
+        .addWallet(
+          operationId: operationId,
+          walletId: walletId,
+          name: name,
+          openingBalancePaise: openingBalancePaise,
+          icon: icon,
+          color: color,
+        )) {
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<void> updateDigitalWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    required WalletIcon icon,
+    required WalletColor color,
+  }) => _workspace._change((state) {
+    if (state
+        .accountFor(_uid)
+        .updateWallet(
+          operationId: operationId,
+          walletId: walletId,
+          name: name,
+          icon: icon,
+          color: color,
+        )) {
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<void> reorderDigitalWallets({
+    required String operationId,
+    required List<String> orderedIds,
+  }) => _workspace._change((state) {
+    if (state
+        .accountFor(_uid)
+        .reorderWallets(operationId: operationId, orderedIds: orderedIds)) {
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<void> archiveDigitalWallet({
+    required String operationId,
+    required String walletId,
+  }) => _workspace._change((state) {
+    if (state
+        .accountFor(_uid)
+        .archiveWallet(operationId: operationId, walletId: walletId)) {
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<void> restoreDigitalWallet({
+    required String operationId,
+    required String walletId,
+  }) => _workspace._change((state) {
+    if (state
+        .accountFor(_uid)
+        .restoreWallet(operationId: operationId, walletId: walletId)) {
+      state.changed = true;
+    }
+  });
 
   @override
   Future<LedgerPage> fetchPage({
@@ -635,4 +1392,294 @@ class _MockLedger implements LedgerRepository {
       last == null ? null : LedgerCursor(last.occurredAt, last.id),
     );
   }
+}
+
+class _MockReminders implements ReminderRepository {
+  const _MockReminders(this._workspace, this._uid);
+
+  final MockWorkspace _workspace;
+  final String _uid;
+
+  @override
+  Future<List<FinancialReminder>> fetchReminders() async {
+    final account = _workspace._state.accountFor(_uid);
+    return account.reminders.values.toList(growable: false);
+  }
+
+  @override
+  Future<List<ReminderOccurrenceRecord>> fetchOccurrences({
+    String? reminderId,
+  }) async {
+    final account = _workspace._state.accountFor(_uid);
+    return account.occurrences.values
+        .where((o) => reminderId == null || o.reminderId == reminderId)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> saveReminder(FinancialReminder reminder) =>
+      _workspace._change((state) {
+        final account = state.accountFor(_uid);
+        account.reminders[reminder.id] = reminder;
+        state.changed = true;
+      });
+
+  @override
+  Future<void> deleteReminder(String reminderId) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    account.reminders.remove(reminderId);
+    state.changed = true;
+  });
+
+  @override
+  Future<void> skipOccurrence({
+    required FinancialReminder reminder,
+    required String occurrenceKey,
+    required DateTime scheduledAt,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final id = reminderOccurrenceDocId(reminder.id, occurrenceKey);
+    final existing = account.occurrences[id];
+    if (existing?.state.isTerminal == true) return;
+    account.occurrences[id] = ReminderOccurrenceRecord(
+      reminderId: reminder.id,
+      occurrenceKey: occurrenceKey,
+      scheduledAt: scheduledAt,
+      state: OccurrenceState.skipped,
+      walletId: reminder.walletId,
+    );
+    state.changed = true;
+  });
+
+  @override
+  Future<void> snoozeOccurrence({
+    required FinancialReminder reminder,
+    required String occurrenceKey,
+    required DateTime scheduledAt,
+    required DateTime snoozedUntil,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final id = reminderOccurrenceDocId(reminder.id, occurrenceKey);
+    final existing = account.occurrences[id];
+    if (existing?.state.isTerminal == true) return;
+    account.occurrences[id] = ReminderOccurrenceRecord(
+      reminderId: reminder.id,
+      occurrenceKey: occurrenceKey,
+      scheduledAt: scheduledAt,
+      state: OccurrenceState.snoozed,
+      walletId: reminder.walletId,
+      snoozedUntil: snoozedUntil,
+    );
+    state.changed = true;
+  });
+}
+
+class _MockDebts implements DebtRepository {
+  _MockDebts(this._workspace, this._uid);
+
+  final MockWorkspace _workspace;
+  final String _uid;
+
+  @override
+  Future<List<DebtRecord>> fetchDebts() async {
+    final account = _workspace._state.accountFor(_uid);
+    final list = account.debts.values.toList()
+      ..sort((a, b) => b.lentAt.compareTo(a.lentAt));
+    return list;
+  }
+
+  @override
+  Future<List<DebtRepayment>> fetchRepayments({String? debtId}) async {
+    final account = _workspace._state.accountFor(_uid);
+    final list =
+        account.debtRepayments.values
+            .where((r) => debtId == null || r.debtId == debtId)
+            .toList()
+          ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    return list;
+  }
+
+  @override
+  Future<void> createDebt({
+    required String operationId,
+    required String debtId,
+    required String borrowerName,
+    required int amountPaise,
+    required String sourceWalletId,
+    required DateTime lentAt,
+    String? expectedRepaymentDay,
+    String note = '',
+    bool reminderEnabled = false,
+    int reminderTimeMinutes = 540,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    if (account.receipts.containsKey(operationId)) return;
+    final name = borrowerName.trim();
+    if (name.isEmpty || name.runes.length > maxBorrowerNameLength) {
+      throw const LedgerFailure('Enter a valid borrower name.');
+    }
+    if (!isValidDebtId(debtId)) {
+      throw const LedgerFailure('TrackX couldn’t identify this debt record.');
+    }
+    final trimmed = note.trim();
+    final ledgerNote = trimmed.isEmpty
+        ? 'Lent to $name'
+        : 'Lent to $name · $trimmed';
+    final capped = ledgerNote.runes.length > maxNoteLength
+        ? String.fromCharCodes(ledgerNote.runes.take(maxNoteLength))
+        : ledgerNote;
+    final snapName = account.toWalletBalance().nameFor(sourceWalletId);
+    final intent = LedgerIntent(
+      operationId: operationId,
+      kind: EntryKind.debt,
+      walletId: sourceWalletId,
+      walletNameSnapshot: snapName,
+      debtId: debtId,
+      amountPaise: amountPaise,
+      note: capped,
+      occurredAt: lentAt,
+    );
+    account.commit(intent);
+    account.debts[debtId] = DebtRecord(
+      id: debtId,
+      borrowerName: name,
+      amountLentPaise: amountPaise,
+      repaidPaise: 0,
+      sourceWalletId: sourceWalletId,
+      sourceWalletNameSnapshot: snapName,
+      lentAt: lentAt.toUtc(),
+      expectedRepaymentDay: expectedRepaymentDay,
+      note: trimmed,
+      reminderEnabled: reminderEnabled,
+      reminderTimeMinutes: reminderTimeMinutes,
+      entryId: operationId,
+    );
+    state.changed = true;
+  });
+
+  @override
+  Future<void> recordRepayment({
+    required String operationId,
+    required String debtId,
+    required int amountPaise,
+    required String receivingWalletId,
+    required DateTime occurredAt,
+    String note = '',
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    if (account.receipts.containsKey(operationId)) return;
+    final debt = account.debts[debtId];
+    if (debt == null) {
+      throw const LedgerFailure('This debt record could not be found.');
+    }
+    if (debt.cancelled) {
+      throw const LedgerFailure('This debt has already been cancelled.');
+    }
+    if (amountPaise < 1 || amountPaise > debt.outstandingPaise) {
+      throw const LedgerFailure(
+        'Repayment amount cannot exceed the remaining outstanding debt.',
+      );
+    }
+    final trimmed = note.trim();
+    final ledgerNote = trimmed.isEmpty
+        ? 'Repayment from ${debt.borrowerName}'
+        : 'Repayment from ${debt.borrowerName} · $trimmed';
+    final capped = ledgerNote.runes.length > maxNoteLength
+        ? String.fromCharCodes(ledgerNote.runes.take(maxNoteLength))
+        : ledgerNote;
+    final snapName = account.toWalletBalance().nameFor(receivingWalletId);
+    final intent = LedgerIntent(
+      operationId: operationId,
+      kind: EntryKind.repayment,
+      walletId: receivingWalletId,
+      walletNameSnapshot: snapName,
+      debtId: debtId,
+      amountPaise: amountPaise,
+      note: capped,
+      occurredAt: occurredAt,
+    );
+    account.commit(intent);
+    account.debts[debtId] = DebtRecord(
+      id: debt.id,
+      borrowerName: debt.borrowerName,
+      amountLentPaise: debt.amountLentPaise,
+      repaidPaise: debt.repaidPaise + amountPaise,
+      sourceWalletId: debt.sourceWalletId,
+      sourceWalletNameSnapshot: debt.sourceWalletNameSnapshot,
+      lentAt: debt.lentAt,
+      expectedRepaymentDay: debt.expectedRepaymentDay,
+      note: debt.note,
+      reminderEnabled: debt.reminderEnabled,
+      reminderTimeMinutes: debt.reminderTimeMinutes,
+      entryId: debt.entryId,
+      cancelled: debt.cancelled,
+    );
+    account.debtRepayments[operationId] = DebtRepayment(
+      id: operationId,
+      debtId: debtId,
+      amountPaise: amountPaise,
+      walletId: receivingWalletId,
+      walletNameSnapshot: snapName,
+      note: trimmed,
+      occurredAt: occurredAt.toUtc(),
+    );
+    state.changed = true;
+  });
+
+  @override
+  Future<void> updateDebt({
+    required String debtId,
+    required String borrowerName,
+    String? expectedRepaymentDay,
+    required String note,
+    required bool reminderEnabled,
+    required int reminderTimeMinutes,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final debt = account.debts[debtId];
+    if (debt == null) {
+      throw const LedgerFailure('This debt record could not be found.');
+    }
+    final name = borrowerName.trim();
+    if (name.isEmpty || name.runes.length > maxBorrowerNameLength) {
+      throw const LedgerFailure('Enter a valid borrower name.');
+    }
+    account.debts[debtId] = DebtRecord(
+      id: debt.id,
+      borrowerName: name,
+      amountLentPaise: debt.amountLentPaise,
+      repaidPaise: debt.repaidPaise,
+      sourceWalletId: debt.sourceWalletId,
+      sourceWalletNameSnapshot: debt.sourceWalletNameSnapshot,
+      lentAt: debt.lentAt,
+      expectedRepaymentDay: expectedRepaymentDay,
+      note: note.trim(),
+      reminderEnabled: reminderEnabled,
+      reminderTimeMinutes: reminderTimeMinutes,
+      entryId: debt.entryId,
+      cancelled: debt.cancelled,
+    );
+    state.changed = true;
+  });
+
+  @override
+  Future<void> cancelDebt({
+    required String operationId,
+    required DebtRecord debt,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final current = account.debts[debt.id];
+    if (current == null || current.cancelled) return;
+    if (current.repaidPaise > 0) {
+      throw const LedgerFailure(
+        'Reverse repayments before cancelling this debt.',
+      );
+    }
+    final entry = account.entries[current.entryId];
+    if (entry == null) {
+      throw const LedgerFailure('The original debt transaction was not found.');
+    }
+    account.commit(LedgerIntent.reverse(entry));
+    state.changed = true;
+  });
 }

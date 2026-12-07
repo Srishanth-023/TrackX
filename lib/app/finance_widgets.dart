@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format_rupees.dart';
 import '../core/reporting_time.dart';
+import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import 'trackx_theme.dart';
 import 'trackx_typography.dart';
@@ -210,12 +211,14 @@ class TransactionRow extends StatelessWidget {
   const TransactionRow({
     super.key,
     required this.entry,
+    this.wallets,
     this.onTap,
     this.showAmount = true,
     this.showDate = false,
   });
 
   final LedgerEntry entry;
+  final WalletBalance? wallets;
   final VoidCallback? onTap;
   final bool showAmount;
   final bool showDate;
@@ -252,16 +255,27 @@ class TransactionRow extends StatelessWidget {
         theme.colorScheme.primary,
         theme.colorScheme.primaryContainer,
       ),
+      EntryKind.debt => (
+        Icons.handshake_outlined,
+        palette.debit,
+        palette.debitContainer,
+      ),
+      EntryKind.repayment => (
+        Icons.handshake_outlined,
+        palette.credit,
+        palette.creditContainer,
+      ),
     };
     final transfer = entry.kind == EntryKind.transfer;
+    final resolvedLabel = entry.walletLabelFor(wallets);
     final title = transfer
-        ? entry.walletLabel
+        ? resolvedLabel
         : entry.note.isEmpty
         ? entry.kind.label
         : entry.note;
     final details = [
       if (transfer || entry.note.isNotEmpty) entry.kind.label,
-      if (!transfer) entry.walletLabel,
+      if (!transfer) resolvedLabel,
       if (reversed) 'Reversed',
       if (showDate) reportingDateLabel(entry.occurredAt),
       reportingClock(entry.occurredAt),

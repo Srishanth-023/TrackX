@@ -14,38 +14,38 @@ import 'package:trackx/features/settings/settings_page.dart';
 import 'package:trackx/features/settings/support_development.dart';
 
 void main() {
-  test('validates centralized Buy Me a Coffee URL strictly', () {
+  test('validates centralized UPI config and encodes standard URI without amount or user data', () {
+    final uri = validatedSupportUpiUri(trackxUpiSupportConfig);
     expect(
-      validatedSupportUri(trackxCreatorSupportUrl).toString(),
-      'https://buymeacoffee.com/srishanth23',
+      uri.toString(),
+      'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&tn=Support%20TrackX%20Development',
     );
-    expect(
-      validatedSupportUri('https://www.buymeacoffee.com/srishanth23/').host,
-      'www.buymeacoffee.com',
-    );
+    expect(uri.queryParameters['am'], isNull);
+    expect(uri.queryParameters['pa'], 'srishanth232007@okicici');
+    expect(uri.queryParameters['pn'], 'Srishanth');
+    expect(uri.queryParameters['cu'], 'INR');
+    expect(uri.queryParameters['tn'], 'Support TrackX Development');
 
     for (final invalid in [
       null,
-      '',
-      '   ',
-      'http://buymeacoffee.com/srishanth23',
-      'https://buymeacoffee.com:8443/srishanth23',
-      'https://user@buymeacoffee.com/srishanth23',
-      'https://example.test/srishanth23',
-      'https://buymeacoffee.com/',
-      'https://buymeacoffee.com/srishanth23?email=user@example.test',
-      'https://buymeacoffee.com/srishanth23#uid=123',
+      const UpiSupportConfig(upiId: '', recipientName: 'Srishanth'),
+      const UpiSupportConfig(upiId: 'invalid-upi', recipientName: 'Srishanth'),
+      const UpiSupportConfig(upiId: 'a@b', recipientName: ''),
+      const UpiSupportConfig(
+        upiId: 'srishanth232007@okicici',
+        recipientName: 'Srishanth',
+        currency: 'USD',
+      ),
     ]) {
       expect(
-        () => validatedSupportUri(invalid),
+        () => validatedSupportUpiUri(invalid),
         throwsA(isA<SupportLaunchFailure>()),
-        reason: 'Expected invalid URL rejection for "$invalid"',
       );
     }
   });
 
   testWidgets(
-    'renders branded support card cleanly across themes, 320dp width, and 2x scale',
+    'preserves branded support card cleanly across themes, 320dp width, and 2x scale',
     (tester) async {
       for (final brightness in [Brightness.light, Brightness.dark]) {
         tester.view.physicalSize = const Size(320, 640);
@@ -112,7 +112,7 @@ void main() {
   );
 
   testWidgets(
-    'launches external browser without user data and prevents rapid duplicate taps',
+    'launches direct UPI intent without user data and prevents rapid duplicate taps',
     (tester) async {
       const channel = MethodChannel('trackx/package');
       final messenger =
@@ -120,7 +120,7 @@ void main() {
       final calls = <Object?>[];
       Completer<void>? pendingLaunch;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'openSupportPage') {
+        if (call.method == 'openUpiPayment') {
           calls.add(call.arguments);
           if (pendingLaunch case final pending?) {
             await pending.future;
@@ -143,15 +143,14 @@ void main() {
               hasUnconfirmedOperation: false,
               appearance: ThemeMode.dark,
               onAppearance: (_) {},
-              openSupportUrl: null,
-              supportUrl: trackxCreatorSupportUrl,
+              openSupportUpi: null,
+              supportConfig: trackxUpiSupportConfig,
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Scroll support card into view inside Settings and verify About stays absent.
       expect(find.text('About TrackX'), findsNothing);
       final supportButton = find.text('Buy me a coffee');
       await tester.scrollUntilVisible(
@@ -166,9 +165,11 @@ void main() {
 
       await tester.tap(supportButton);
       await tester.pumpAndSettle();
-      expect(calls, ['https://buymeacoffee.com/srishanth23']);
+      expect(calls, [
+        'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&tn=Support%20TrackX%20Development',
+      ]);
 
-      // Simulate returning to TrackX from the external browser.
+      // Simulate returning to TrackX after payment/cancellation.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
@@ -222,13 +223,11 @@ void main() {
       pendingLaunch.complete();
       await tester.pumpAndSettle();
 
-      // Still within 1200ms cooldown after launch start.
       now = now.add(const Duration(milliseconds: 500));
       await tester.tap(find.text('Buy me a coffee'));
       await tester.pump();
       expect(calls.length, 1);
 
-      // Succeeds again once cooldown passes.
       now = now.add(const Duration(milliseconds: 800));
       pendingLaunch = Completer<void>()..complete();
       await tester.tap(find.text('Buy me a coffee'));
@@ -238,41 +237,38 @@ void main() {
   );
 
   testWidgets(
-    'shows clear error feedback on missing URL, unavailable browser, offline failure, and allows retry',
+    'shows fallback dialog with Copy UPI ID when UPI app is unavailable or blocked, and recovers on retry',
     (tester) async {
       const channel = MethodChannel('trackx/package');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       String? failCode;
+      String? copiedClipboard;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'openSupportPage') {
+        if (call.method == 'openUpiPayment') {
           if (failCode case final code?) {
             throw PlatformException(code: code);
           }
         }
         return null;
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedClipboard = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
 
-      // 1. Missing URL.
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(body: SupportDevelopmentSection(url: '')),
-        ),
-      );
-      await tester.tap(find.text('Buy me a coffee'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('The support link isn’t configured right now.'),
-        findsOneWidget,
-      );
-
-      // 2. Invalid URL.
+      // 1. Missing/invalid UPI config.
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
             body: SupportDevelopmentSection(
-              url: 'http://buymeacoffee.com/srishanth23',
+              config: UpiSupportConfig(upiId: '', recipientName: 'Srishanth'),
             ),
           ),
         ),
@@ -280,49 +276,40 @@ void main() {
       await tester.tap(find.text('Buy me a coffee'));
       await tester.pumpAndSettle();
       expect(
-        find.text('The support link isn’t available right now.'),
+        find.text('UPI support details aren’t properly configured right now.'),
         findsOneWidget,
       );
 
-      // 3. Unavailable browser, blocked browser, offline/generic error, then recovery.
+      // 2. No UPI app installed -> opens compact fallback dialog with Copy UPI ID.
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: SupportDevelopmentSection())),
       );
 
-      failCode = 'no_browser';
+      failCode = 'no_upi_app';
       await tester.tap(find.text('Buy me a coffee'));
       await tester.pumpAndSettle();
-      expect(
-        find.text('No browser app is available to open the support page.'),
-        findsOneWidget,
-      );
+      expect(find.text('Support via UPI'), findsOneWidget);
+      expect(find.text('Recipient: Srishanth'), findsOneWidget);
+      expect(find.text('srishanth232007@okicici'), findsOneWidget);
 
-      failCode = 'browser_blocked';
+      await tester.tap(find.text('Copy UPI ID'));
+      await tester.pumpAndSettle();
+      expect(copiedClipboard, 'srishanth232007@okicici');
+      expect(find.text('UPI ID copied to clipboard.'), findsOneWidget);
+
+      // 3. Blocked intent -> opens fallback dialog; retry after clearing error clears banner.
+      failCode = 'upi_blocked';
       await tester.tap(find.text('Buy me a coffee'));
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Android prevented opening the external browser.'),
-        findsOneWidget,
-      );
-
-      failCode = 'offline';
-      await tester.tap(find.text('Buy me a coffee'));
+      expect(find.text('Support via UPI'), findsOneWidget);
+      await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'Couldn’t open the support page. Check your browser settings and try again.',
-        ),
-        findsOneWidget,
-      );
 
-      // Successful retry clears inline error banner.
       failCode = null;
       await tester.tap(find.text('Buy me a coffee'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Couldn’t open the support page. Check your browser settings and try again.',
-        ),
+        find.textContaining('Android prevented opening a UPI app.'),
         findsNothing,
       );
     },
@@ -351,7 +338,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Home, Analytics, and Logs show zero donation prompts.
     expect(find.text('Buy me a coffee'), findsNothing);
     expect(find.text('Enjoying TrackX?'), findsNothing);
 

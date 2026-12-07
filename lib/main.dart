@@ -13,8 +13,10 @@ import 'data/app_recovery_store.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_cloud.dart';
+import 'data/firebase_debt_repository.dart';
 import 'data/firebase_emulator.dart';
 import 'data/firebase_ledger_repository.dart';
+import 'data/firebase_reminder_repository.dart';
 import 'data/mock_faults.dart';
 import 'data/mock_workspace.dart';
 import 'data/recoverable_ledger.dart';
@@ -122,6 +124,10 @@ Future<AppDependencies> _initialize() async {
       ),
       ledgerFor: (uid) =>
           FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
+      walletManagerFor: (uid) =>
+          FaultInjectingWalletManager(workspace.walletManagerFor(uid), faults),
+      remindersFor: workspace.remindersFor,
+      debtsFor: workspace.debtsFor,
       exportFor: workspace.exportFor,
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
@@ -142,10 +148,15 @@ Future<AppDependencies> _initialize() async {
       FirebaseLedgerRepository(firebase.firestore, uid),
       AndroidPendingLedgerStore(firebase.firestore.app.options.projectId, uid),
     ),
+    walletManagerFor: (uid) =>
+        FirebaseLedgerRepository(firebase.firestore, uid),
+    remindersFor: (uid) => FirebaseReminderRepository(firebase.firestore, uid),
+    debtsFor: (uid) => FirebaseDebtRepository(firebase.firestore, uid),
     exportFor: (uid) =>
         FirebaseLedgerRepository(firebase.firestore, uid).exportFor(
           () => firebase.auth.currentUser?.uid == uid,
           environment: environment.name,
+          reminders: FirebaseReminderRepository(firebase.firestore, uid),
         ),
   );
 }

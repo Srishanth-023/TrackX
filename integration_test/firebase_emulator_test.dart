@@ -613,13 +613,13 @@ void main() {
     final transfer = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.kind == EntryKind.transfer,
     );
-    expect(transfer.wallet, WalletKind.cash);
-    expect(transfer.destination, WalletKind.digital);
+    expect(transfer.walletCategory, WalletKind.cash);
+    expect(transfer.destinationCategory, WalletKind.digital);
     final replay = LedgerIntent(
       operationId: transfer.id,
       kind: EntryKind.transfer,
-      wallet: transfer.wallet,
-      destination: transfer.destination,
+      wallet: transfer.walletCategory,
+      destination: transfer.destinationCategory,
       amountPaise: transfer.amountPaise,
       note: transfer.note,
       occurredAt: transfer.occurredAt,

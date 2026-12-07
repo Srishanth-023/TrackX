@@ -14,10 +14,69 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/wallets/current;
     }
 
+    function archivedWalletPath(uid, walletId) {
+      return /databases/$(database)/documents/users/$(uid)/archivedWallets/$(walletId);
+    }
+
+    function operationPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/operations/$(id);
+    }
+
+    function walletOpPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/walletOps/$(id);
+    }
+
+    function entryPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/transactions/$(id);
+    }
+
+    function occurrencePath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/reminderOccurrences/$(id);
+    }
+
     function validProfileName(value) {
       return value is string && value.size() <= 40 &&
         value.matches('[^[:space:]](.*[^[:space:]])?') &&
         !value.matches('.*[[:cntrl:]].*');
+    }
+
+    function validWalletName(value) {
+      return value is string && value.size() >= 1 && value.size() <= 32 &&
+        value.matches('[^[:space:]](.*[^[:space:]])?') &&
+        !value.matches('.*[[:cntrl:]].*') &&
+        value.lower() != 'cash';
+    }
+
+    function validDigitalWalletId(id) {
+      return id is string && (id == 'digital' || id.matches('dw_[0-9a-f]{12}'));
+    }
+
+    function validWalletId(id) {
+      return id is string && (id == 'cash' || id == 'digital' || id.matches('dw_[0-9a-f]{12}'));
+    }
+
+    function validAmount(value, minimum) {
+      return value is int && value >= minimum && value <= 100000000;
+    }
+
+    function uniqueDigitalIds(ids) {
+      return ids is list && ids.size() >= 1 && ids.size() <= 5 &&
+        validDigitalWalletId(ids[0]) &&
+        (ids.size() < 2 || (validDigitalWalletId(ids[1]) && ids[0] != ids[1])) &&
+        (ids.size() < 3 || (validDigitalWalletId(ids[2]) && ids[0] != ids[2] && ids[1] != ids[2])) &&
+        (ids.size() < 4 || (validDigitalWalletId(ids[3]) && ids[0] != ids[3] && ids[1] != ids[3] && ids[2] != ids[3])) &&
+        (ids.size() < 5 || (validDigitalWalletId(ids[4]) && ids[0] != ids[4] && ids[1] != ids[4] && ids[2] != ids[4] && ids[3] != ids[4]));
+    }
+
+    function validDigitalWalletEntry(w) {
+      return w is map &&
+        w.keys().hasOnly(['name', 'balancePaise', 'icon', 'color', 'createdAt', 'updatedAt']) &&
+        validWalletName(w.name) &&
+        validAmount(w.balancePaise, 0) &&
+        w.icon in ['bank', 'card', 'upi', 'wallet', 'savings'] &&
+        w.color in ['indigo', 'teal', 'amber', 'emerald', 'rose', 'slate'] &&
+        w.createdAt is timestamp &&
+        w.updatedAt is timestamp;
     }
 
     function newProfile(data) {
@@ -35,48 +94,82 @@ service cloud.firestore {
         data.schemaVersion is int && data.schemaVersion == 1 && data.updatedAt == request.time;
     }
 
-    function operationPath(uid, id) {
-      return /databases/$(database)/documents/users/$(uid)/operations/$(id);
+    function isActiveWallet(walletDoc, wid) {
+      return wid == 'cash' || (walletDoc.schemaVersion == 1
+        ? wid == 'digital'
+        : wid in walletDoc.activeDigitalIds);
     }
 
-    function entryPath(uid, id) {
-      return /databases/$(database)/documents/users/$(uid)/transactions/$(id);
+    function walletAmount(walletDoc, wid) {
+      return wid == 'cash'
+        ? walletDoc.cashPaise
+        : (walletDoc.schemaVersion == 1
+            ? walletDoc.digitalPaise
+            : walletDoc.digitalWallets[wid].balancePaise);
     }
 
-    function validAmount(value, minimum) {
-      return value is int && value >= minimum && value <= 100000000;
+    function signedAmount(entry) {
+      return entry.kind in ['adjustment', 'reversal'] ? entry.adjustmentDirection * entry.amountPaise :
+        (entry.kind in ['credit', 'repayment'] ? entry.amountPaise : -entry.amountPaise);
     }
 
-    function walletAmount(wallet, name) {
-      return name == 'cash' ? wallet.cashPaise : wallet.digitalPaise;
+    function contribution(entry, wid) {
+      return entry == null ? 0 : (entry.wallet == wid ? signedAmount(entry) :
+        (entry.kind == 'transfer' && entry.destination == wid ? entry.amountPaise : 0));
     }
 
-    function validWallets(data) {
-      return data.wallet in ['cash', 'digital'] &&
-        (data.kind == 'transfer'
-          ? data.destination in ['cash', 'digital'] && data.destination != data.wallet
-          : !data.keys().hasAny(['destination']));
+    function digitalSumDelta(entry) {
+      return entry == null ? 0 :
+        ((entry.wallet != 'cash' ? signedAmount(entry) : 0) +
+         (entry.kind == 'transfer' && entry.destination != 'cash' ? entry.amountPaise : 0));
     }
 
-    function validEntry(entry) {
-      return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'amountPaise', 'adjustmentDirection', 'note',
-        'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion', 'lastOperationId', 'reversesEntryId']) &&
-        validWallets(entry) &&
-        entry.kind in ['credit', 'debit', 'adjustment', 'transfer', 'reversal'] &&
+    function validEntrySelf(entry, isNew) {
+      return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'walletNameSnapshot',
+          'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey', 'debtId',
+          'amountPaise', 'adjustmentDirection', 'note',
+          'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion',
+          'lastOperationId', 'reversesEntryId']) &&
+        validWalletId(entry.wallet) &&
+        (entry.kind == 'transfer'
+          ? 'destination' in entry && validWalletId(entry.destination) && entry.destination != entry.wallet
+          : !entry.keys().hasAny(['destination'])) &&
+        (!entry.keys().hasAny(['walletNameSnapshot']) ||
+          (entry.walletNameSnapshot is string && entry.walletNameSnapshot.size() <= 32)) &&
+        (!entry.keys().hasAny(['destinationNameSnapshot']) ||
+          (entry.kind == 'transfer' && entry.destinationNameSnapshot is string &&
+            entry.destinationNameSnapshot.size() <= 32)) &&
+        ((!entry.keys().hasAny(['reminderId']) && !entry.keys().hasAny(['reminderOccurrenceKey'])) ||
+          ('reminderId' in entry && 'reminderOccurrenceKey' in entry &&
+            entry.kind in ['debit', 'reversal'] &&
+            entry.reminderId is string && entry.reminderId.matches('rm_[0-9a-f]{24}') &&
+            entry.reminderOccurrenceKey is string &&
+            entry.reminderOccurrenceKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))) &&
+        (!entry.keys().hasAny(['debtId']) ||
+          (entry.kind in ['debt', 'repayment', 'reversal'] &&
+            entry.debtId is string && entry.debtId.matches('db_[0-9a-f]{24}'))) &&
+        entry.kind in ['credit', 'debit', 'adjustment', 'transfer', 'reversal', 'debt', 'repayment'] &&
         (entry.kind == 'reversal' ? entry.reversesEntryId is string :
           !entry.keys().hasAny(['reversesEntryId'])) &&
         validAmount(entry.amountPaise, 1) &&
         entry.adjustmentDirection is int &&
         (entry.kind in ['adjustment', 'reversal'] ? entry.adjustmentDirection in [-1, 1] : entry.adjustmentDirection == 0) &&
         entry.note is string && entry.note.size() <= 200 &&
-        entry.occurredAt is timestamp && entry.createdAt is timestamp && entry.updatedAt == request.time &&
-        entry.revision is int && entry.schemaVersion is int && entry.schemaVersion == 1;
+        entry.occurredAt is timestamp && entry.updatedAt == request.time &&
+        (isNew ? entry.createdAt == request.time : entry.createdAt is timestamp) &&
+        entry.revision is int && entry.schemaVersion in [1, 2];
     }
 
-    function validReceipt(receipt, id) {
-      return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination', 'amountPaise', 'note',
-        'occurredAt', 'expectedRevision', 'resultRevision', 'createdAt', 'reversesEntryId']) &&
-        receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') && validWallets(receipt) &&
+    function validReceiptSelf(receipt, id) {
+      return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination',
+          'walletNameSnapshot', 'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey',
+          'debtId', 'amountPaise', 'note', 'occurredAt', 'expectedRevision', 'resultRevision',
+          'createdAt', 'reversesEntryId']) &&
+        receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') &&
+        validWalletId(receipt.wallet) &&
+        (receipt.kind == 'transfer'
+          ? 'destination' in receipt && validWalletId(receipt.destination) && receipt.destination != receipt.wallet
+          : !receipt.keys().hasAny(['destination'])) &&
         receipt.action in ['create', 'adjust', 'edit', 'reverse'] &&
         (receipt.action == 'reverse'
           ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
@@ -89,34 +182,167 @@ service cloud.firestore {
         receipt.createdAt == request.time;
     }
 
-    function signedAmount(entry) {
-      return entry.kind in ['adjustment', 'reversal'] ? entry.adjustmentDirection * entry.amountPaise :
-        (entry.kind == 'credit' ? entry.amountPaise : -entry.amountPaise);
+    function validReminderClaim(uid, entry, receipt, id) {
+      let occPath = occurrencePath(uid, receipt.reminderId + '_' + receipt.reminderOccurrenceKey);
+      let occAfter = getAfter(occPath).data;
+      return entry.kind == 'debit' && receipt.action == 'create' &&
+        (!exists(occPath) || get(occPath).data.state == 'snoozed') &&
+        existsAfter(occPath) &&
+        occAfter.schemaVersion == 1 &&
+        occAfter.reminderId == receipt.reminderId &&
+        occAfter.occurrenceKey == receipt.reminderOccurrenceKey &&
+        occAfter.state == 'recorded' &&
+        occAfter.entryId == id &&
+        occAfter.operationId == id &&
+        occAfter.walletId == entry.wallet &&
+        occAfter.recordedAmountPaise == entry.amountPaise;
     }
 
-    function matchesCreation(entry, receipt, wallet) {
+    function slotUpdated(bw, aw, delta) {
+      return aw.balancePaise == bw.balancePaise + delta &&
+        aw.balancePaise >= 0 && aw.balancePaise <= 100000000 &&
+        aw.updatedAt == request.time &&
+        aw.diff(bw).affectedKeys().hasOnly(['balancePaise', 'updatedAt']);
+    }
+
+    function walletHeaderV2(before, after, id, cashAfter, digitalAfter) {
+      return cashAfter >= 0 && cashAfter <= 100000000 &&
+        digitalAfter >= 0 &&
+        after.cashPaise == cashAfter &&
+        after.digitalPaise == digitalAfter &&
+        after.updatedAt == request.time &&
+        after.lastOperationId == id &&
+        after.schemaVersion == 2 &&
+        after.revision is int && after.revision == before.revision + 1 && after.revision <= 2147483647 &&
+        after.activeDigitalIds == before.activeDigitalIds &&
+        after.keys().hasOnly(['cashPaise', 'digitalPaise', 'activeDigitalIds', 'digitalWallets',
+          'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']);
+    }
+
+    function singleWalletV2(before, after, w, s, id) {
+      return w == 'cash'
+        ? walletHeaderV2(before, after, id, before.cashPaise + s, before.digitalPaise) &&
+          after.digitalWallets == before.digitalWallets
+        : walletHeaderV2(before, after, id, before.cashPaise, before.digitalPaise + s) &&
+          after.digitalWallets.diff(before.digitalWallets).affectedKeys().hasOnly([w]) &&
+          slotUpdated(before.digitalWallets[w], after.digitalWallets[w], s);
+    }
+
+    function transferV2(before, after, w, dst, amt, id) {
+      return walletHeaderV2(
+          before, after, id,
+          before.cashPaise + (dst == 'cash' ? amt : (w == 'cash' ? -amt : 0)),
+          before.digitalPaise + (w == 'cash' ? amt : (dst == 'cash' ? -amt : 0))
+        ) &&
+        after.digitalWallets.diff(before.digitalWallets).affectedKeys().hasOnly([w, dst]) &&
+        (w == 'cash' || slotUpdated(before.digitalWallets[w], after.digitalWallets[w], -amt)) &&
+        (dst == 'cash' || slotUpdated(before.digitalWallets[dst], after.digitalWallets[dst], amt));
+    }
+
+    function editDelta(entry, prev, wid) {
+      return contribution(entry, wid) - contribution(prev, wid);
+    }
+
+    function slotIfTouched(bwMap, awMap, wid, d) {
+      return d == 0
+        ? awMap[wid] == bwMap[wid]
+        : slotUpdated(bwMap[wid], awMap[wid], d);
+    }
+
+    function walletMatchesEditV2(before, after, entry, previous, id) {
+      let w1 = entry.wallet;
+      let w2 = entry.get('destination', '');
+      let w3 = previous.wallet;
+      let w4 = previous.get('destination', '');
+      return walletHeaderV2(
+          before, after, id,
+          before.cashPaise + editDelta(entry, previous, 'cash'),
+          before.digitalPaise + digitalSumDelta(entry) - digitalSumDelta(previous)
+        ) &&
+        after.digitalWallets.diff(before.digitalWallets).affectedKeys().hasOnly([w1, w2, w3, w4]) &&
+        (w1 == 'cash' || slotIfTouched(before.digitalWallets, after.digitalWallets, w1, editDelta(entry, previous, w1))) &&
+        (w2 == '' || w2 == 'cash' || w2 == w1 || slotIfTouched(before.digitalWallets, after.digitalWallets, w2, editDelta(entry, previous, w2))) &&
+        (w3 == 'cash' || w3 == w1 || w3 == w2 || slotIfTouched(before.digitalWallets, after.digitalWallets, w3, editDelta(entry, previous, w3))) &&
+        (w4 == '' || w4 == 'cash' || w4 == w1 || w4 == w2 || w4 == w3 || slotIfTouched(before.digitalWallets, after.digitalWallets, w4, editDelta(entry, previous, w4)));
+    }
+
+    function walletMatchesV1(before, after, entry, previous, id) {
+      return after.keys().hasOnly(['cashPaise', 'digitalPaise', 'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']) &&
+        validAmount(after.cashPaise, 0) && validAmount(after.digitalPaise, 0) &&
+        after.cashPaise == before.cashPaise + contribution(entry, 'cash') - contribution(previous, 'cash') &&
+        after.digitalPaise == before.digitalPaise + contribution(entry, 'digital') - contribution(previous, 'digital') &&
+        after.updatedAt == request.time && after.lastOperationId == id &&
+        after.schemaVersion == 1 && after.revision is int &&
+        after.revision == before.revision + 1 && after.revision <= 2147483647;
+    }
+
+    function entryMatchesReceipt(entry, receipt, id) {
+      return entry.lastOperationId == id &&
+        entry.revision == receipt.resultRevision &&
+        entry.kind == receipt.kind &&
+        entry.wallet == receipt.wallet &&
+        entry.get('destination', '') == receipt.get('destination', '') &&
+        entry.note == receipt.note &&
+        entry.occurredAt == receipt.occurredAt;
+    }
+
+    function validLedgerOp(uid, id, receipt) {
+      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
+      let editing = receipt.action == 'edit';
+      let previous = editing ? get(entryPath(uid, receipt.entryId)).data : null;
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      return id is string && id.matches('[0-9a-f]{32}') &&
+        !exists(operationPath(uid, id)) &&
+        validReceiptSelf(receipt, id) &&
+        existsAfter(entryPath(uid, receipt.entryId)) &&
+        existsAfter(walletPath(uid)) &&
+        isActiveWallet(before, receipt.wallet) &&
+        (receipt.kind != 'transfer' || isActiveWallet(before, receipt.destination)) &&
+        entryMatchesReceipt(entry, receipt, id) &&
+        (!receipt.keys().hasAny(['reminderId']) || receipt.action != 'create' ||
+          validReminderClaim(uid, entry, receipt, id)) &&
+        (editing
+          ? previous.kind in ['credit', 'debit', 'transfer'] && entry.kind == previous.kind &&
+            previous.schemaVersion in [1, 2] &&
+            entry.schemaVersion in [previous.schemaVersion, before.schemaVersion] &&
+            !previous.keys().hasAny(['reversedByEntryId']) &&
+            !receipt.keys().hasAny(['reminderId', 'reminderOccurrenceKey']) &&
+            receipt.expectedRevision == previous.revision && entry.createdAt == previous.createdAt &&
+            entry.occurredAt <= request.time + duration.value(5, 'm') &&
+            validAmount(receipt.amountPaise, 1) && receipt.amountPaise == entry.amountPaise
+          : !exists(entryPath(uid, id)) &&
+            (receipt.action == 'reverse'
+              ? matchesReversal(uid, entry, receipt, id, before)
+              : matchesCreation(entry, receipt, before))) &&
+        (before.schemaVersion == 1
+          ? walletMatchesV1(before, after, entry, previous, id)
+          : before.schemaVersion == 2 &&
+            (editing
+              ? walletMatchesEditV2(before, after, entry, previous, id)
+              : (entry.kind == 'transfer'
+                  ? transferV2(before, after, entry.wallet, entry.destination, entry.amountPaise, id)
+                  : singleWalletV2(before, after, entry.wallet, signedAmount(entry), id))));
+    }
+
+    function matchesCreation(entry, receipt, before) {
       return receipt.expectedRevision == -1 && entry.createdAt == request.time &&
+        entry.schemaVersion == before.schemaVersion &&
         (receipt.action == 'adjust'
           ? entry.kind == 'adjustment' && receipt.note == '' && validAmount(receipt.amountPaise, 0) &&
-            walletAmount(wallet, entry.wallet) + signedAmount(entry) == receipt.amountPaise
-          : entry.kind in ['credit', 'debit', 'transfer'] && validAmount(receipt.amountPaise, 1) &&
+            !receipt.keys().hasAny(['reminderId', 'reminderOccurrenceKey']) &&
+            walletAmount(before, entry.wallet) + signedAmount(entry) == receipt.amountPaise
+          : entry.kind in ['credit', 'debit', 'transfer', 'debt', 'repayment'] && validAmount(receipt.amountPaise, 1) &&
             receipt.amountPaise == entry.amountPaise);
     }
 
-    function matchesEdit(before, after, receipt) {
-      return before.kind in ['credit', 'debit', 'transfer'] && after.kind == before.kind &&
-        !before.keys().hasAny(['reversedByEntryId']) &&
-        receipt.expectedRevision == before.revision && after.createdAt == before.createdAt &&
-        after.occurredAt <= request.time + duration.value(5, 'm') &&
-        validAmount(receipt.amountPaise, 1) && receipt.amountPaise == after.amountPaise;
-    }
-
-    function matchesReversal(uid, entry, receipt, id) {
+    function matchesReversal(uid, entry, receipt, id, before) {
       let path = entryPath(uid, receipt.reversesEntryId);
       let original = get(path).data;
       let marked = getAfter(path).data;
       return entry.kind == 'reversal' && entry.reversesEntryId == receipt.reversesEntryId &&
-        original.kind in ['credit', 'debit'] && original.revision == receipt.expectedRevision &&
+        entry.schemaVersion == before.schemaVersion &&
+        original.kind in ['credit', 'debit', 'debt', 'repayment'] && original.revision == receipt.expectedRevision &&
         !original.keys().hasAny(['reversedByEntryId']) &&
         marked.diff(original).affectedKeys().hasOnly(['reversedByEntryId']) &&
         marked.reversedByEntryId == id &&
@@ -126,47 +352,236 @@ service cloud.firestore {
         entry.createdAt == request.time && entry.occurredAt <= request.time + duration.value(5, 'm');
     }
 
-    function validReversalMark(uid, originalId, id) {
-      let receipt = getAfter(operationPath(uid, id)).data;
-      return receipt.action == 'reverse' && receipt.reversesEntryId == originalId &&
-        validLedgerMutation(uid, id, null);
+    function walletOpHeaderOk(uid, id, receipt, before, after) {
+      return id is string && id.matches('[0-9a-f]{32}') &&
+        !exists(walletOpPath(uid, id)) &&
+        receipt.keys().hasOnly(['action', 'wallet', 'walletName', 'amountPaise',
+          'expectedRevision', 'resultRevision', 'createdAt']) &&
+        validDigitalWalletId(receipt.wallet) &&
+        validWalletName(receipt.walletName) &&
+        validAmount(receipt.amountPaise, 0) &&
+        receipt.expectedRevision is int && receipt.expectedRevision == before.revision &&
+        receipt.resultRevision is int && receipt.resultRevision == before.revision + 1 &&
+        receipt.resultRevision <= 2147483647 &&
+        receipt.createdAt == request.time &&
+        after.keys().hasOnly(['cashPaise', 'digitalPaise', 'activeDigitalIds', 'digitalWallets',
+          'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']) &&
+        after.lastOperationId == id &&
+        after.revision is int && after.revision == before.revision + 1 && after.revision <= 2147483647 &&
+        after.updatedAt == request.time;
     }
 
-    function contribution(entry, wallet) {
-      return entry == null ? 0 : (entry.wallet == wallet ? signedAmount(entry) :
-        (entry.kind == 'transfer' && entry.destination == wallet ? entry.amountPaise : 0));
-    }
-
-    function walletMatches(before, after, id, cashDelta, digitalDelta) {
-      return after.keys().hasOnly(['cashPaise', 'digitalPaise', 'revision', 'lastOperationId', 'schemaVersion', 'updatedAt']) &&
-        validAmount(after.cashPaise, 0) && validAmount(after.digitalPaise, 0) &&
-        after.cashPaise == before.cashPaise + cashDelta && after.digitalPaise == before.digitalPaise + digitalDelta &&
-        after.updatedAt == request.time && after.lastOperationId == id &&
-        after.schemaVersion is int && after.schemaVersion == before.schemaVersion &&
-        after.revision is int && after.revision == before.revision + 1 && after.revision <= 2147483647;
-    }
-
-    function validLedgerMutation(uid, id, entryId) {
-      let receipt = getAfter(operationPath(uid, id)).data;
-      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
-      let editing = receipt.action == 'edit';
-      let previous = editing ? get(entryPath(uid, receipt.entryId)).data : null;
+    function validMigrateV2Op(uid, id, receipt) {
       let before = get(walletPath(uid)).data;
       let after = getAfter(walletPath(uid)).data;
-      return id is string && id.matches('[0-9a-f]{32}') &&
-        (entryId == null || entryId == receipt.entryId) && !exists(operationPath(uid, id)) &&
-        validReceipt(receipt, id) && validEntry(entry) &&
-        entry.lastOperationId == id && entry.revision == receipt.resultRevision &&
-        receipt.kind == entry.kind && receipt.wallet == entry.wallet &&
-        receipt.get('destination', '') == entry.get('destination', '') &&
-        receipt.note == entry.note && receipt.occurredAt == entry.occurredAt &&
-        (editing ? matchesEdit(previous, entry, receipt) :
-          !exists(entryPath(uid, receipt.entryId)) &&
-            (receipt.action == 'reverse' ? matchesReversal(uid, entry, receipt, id) :
-              matchesCreation(entry, receipt, before))) &&
-        walletMatches(before, after, id,
-          contribution(entry, 'cash') - contribution(previous, 'cash'),
-          contribution(entry, 'digital') - contribution(previous, 'digital'));
+      let dw = after.digitalWallets['digital'];
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 1 && after.schemaVersion == 2 &&
+        receipt.wallet == 'digital' && receipt.walletName == 'Digital' &&
+        receipt.amountPaise == before.digitalPaise &&
+        after.cashPaise == before.cashPaise && after.digitalPaise == before.digitalPaise &&
+        after.activeDigitalIds == ['digital'] &&
+        after.digitalWallets.keys().hasOnly(['digital']) &&
+        validDigitalWalletEntry(dw) && dw.name == 'Digital' && dw.balancePaise == before.digitalPaise &&
+        dw.createdAt == request.time && dw.updatedAt == request.time;
+    }
+
+    function validWalletAddOp(uid, id, receipt) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let newW = after.digitalWallets[receipt.wallet];
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 2 && after.schemaVersion == 2 &&
+        before.activeDigitalIds.size() < 5 &&
+        receipt.wallet != 'digital' &&
+        !(receipt.wallet in before.activeDigitalIds) &&
+        !exists(archivedWalletPath(uid, receipt.wallet)) &&
+        after.activeDigitalIds == before.activeDigitalIds.concat([receipt.wallet]) &&
+        after.digitalWallets.diff(before.digitalWallets).addedKeys().hasOnly([receipt.wallet]) &&
+        after.digitalWallets.diff(before.digitalWallets).changedKeys().size() == 0 &&
+        after.digitalWallets.diff(before.digitalWallets).removedKeys().size() == 0 &&
+        validDigitalWalletEntry(newW) &&
+        newW.name == receipt.walletName &&
+        newW.balancePaise == receipt.amountPaise &&
+        newW.createdAt == request.time && newW.updatedAt == request.time &&
+        after.cashPaise == before.cashPaise &&
+        after.digitalPaise == before.digitalPaise + receipt.amountPaise &&
+        (receipt.amountPaise == 0
+          ? !existsAfter(entryPath(uid, id))
+          : !exists(entryPath(uid, id)) &&
+            existsAfter(entryPath(uid, id)) &&
+            getAfter(entryPath(uid, id)).data.kind == 'adjustment' &&
+            getAfter(entryPath(uid, id)).data.wallet == receipt.wallet &&
+            getAfter(entryPath(uid, id)).data.amountPaise == receipt.amountPaise &&
+            getAfter(entryPath(uid, id)).data.adjustmentDirection == 1 &&
+            getAfter(entryPath(uid, id)).data.revision == 0 &&
+            getAfter(entryPath(uid, id)).data.schemaVersion == 2 &&
+            getAfter(entryPath(uid, id)).data.lastOperationId == id);
+    }
+
+    function validWalletUpdateOp(uid, id, receipt) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let bw = before.digitalWallets[receipt.wallet];
+      let aw = after.digitalWallets[receipt.wallet];
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 2 && after.schemaVersion == 2 &&
+        receipt.wallet in before.activeDigitalIds &&
+        receipt.amountPaise == 0 &&
+        after.activeDigitalIds == before.activeDigitalIds &&
+        after.cashPaise == before.cashPaise && after.digitalPaise == before.digitalPaise &&
+        after.digitalWallets.diff(before.digitalWallets).affectedKeys().hasOnly([receipt.wallet]) &&
+        aw.diff(bw).affectedKeys().hasOnly(['name', 'icon', 'color', 'updatedAt']) &&
+        validDigitalWalletEntry(aw) &&
+        aw.name == receipt.walletName &&
+        aw.balancePaise == bw.balancePaise &&
+        aw.createdAt == bw.createdAt &&
+        aw.updatedAt == request.time;
+    }
+
+    function validWalletReorderOp(uid, id, receipt) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 2 && after.schemaVersion == 2 &&
+        receipt.amountPaise == 0 &&
+        receipt.wallet in before.activeDigitalIds &&
+        after.activeDigitalIds.size() == before.activeDigitalIds.size() &&
+        uniqueDigitalIds(after.activeDigitalIds) &&
+        after.activeDigitalIds.hasAll(before.activeDigitalIds) &&
+        before.activeDigitalIds.hasAll(after.activeDigitalIds) &&
+        after.digitalWallets == before.digitalWallets &&
+        after.cashPaise == before.cashPaise && after.digitalPaise == before.digitalPaise;
+    }
+
+    function validWalletArchiveOp(uid, id, receipt) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let bw = before.digitalWallets[receipt.wallet];
+      let archPath = archivedWalletPath(uid, receipt.wallet);
+      let arch = getAfter(archPath).data;
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 2 && after.schemaVersion == 2 &&
+        before.activeDigitalIds.size() >= 2 &&
+        receipt.wallet in before.activeDigitalIds &&
+        !(receipt.wallet in after.activeDigitalIds) &&
+        receipt.amountPaise == 0 &&
+        bw.balancePaise == 0 &&
+        receipt.walletName == bw.name &&
+        after.activeDigitalIds.size() == before.activeDigitalIds.size() - 1 &&
+        uniqueDigitalIds(after.activeDigitalIds) &&
+        before.activeDigitalIds.hasAll(after.activeDigitalIds) &&
+        after.digitalWallets.diff(before.digitalWallets).removedKeys().hasOnly([receipt.wallet]) &&
+        after.digitalWallets.diff(before.digitalWallets).addedKeys().size() == 0 &&
+        after.digitalWallets.diff(before.digitalWallets).changedKeys().size() == 0 &&
+        after.cashPaise == before.cashPaise && after.digitalPaise == before.digitalPaise &&
+        !exists(archPath) && existsAfter(archPath) &&
+        arch.keys().hasOnly(['name', 'icon', 'color', 'createdAt', 'archivedAt', 'lastOperationId']) &&
+        arch.name == bw.name && arch.icon == bw.icon && arch.color == bw.color &&
+        arch.createdAt == bw.createdAt && arch.archivedAt == request.time && arch.lastOperationId == id;
+    }
+
+    function validWalletRestoreOp(uid, id, receipt) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let archPath = archivedWalletPath(uid, receipt.wallet);
+      let arch = get(archPath).data;
+      let restored = after.digitalWallets[receipt.wallet];
+      return walletOpHeaderOk(uid, id, receipt, before, after) &&
+        before.schemaVersion == 2 && after.schemaVersion == 2 &&
+        before.activeDigitalIds.size() < 5 &&
+        !(receipt.wallet in before.activeDigitalIds) &&
+        receipt.amountPaise == 0 &&
+        exists(archPath) && !existsAfter(archPath) &&
+        after.activeDigitalIds == before.activeDigitalIds.concat([receipt.wallet]) &&
+        after.digitalWallets.diff(before.digitalWallets).addedKeys().hasOnly([receipt.wallet]) &&
+        after.digitalWallets.diff(before.digitalWallets).changedKeys().size() == 0 &&
+        after.digitalWallets.diff(before.digitalWallets).removedKeys().size() == 0 &&
+        validDigitalWalletEntry(restored) &&
+        restored.name == arch.name && restored.name == receipt.walletName &&
+        restored.icon == arch.icon && restored.color == arch.color &&
+        restored.balancePaise == 0 &&
+        restored.createdAt == arch.createdAt && restored.updatedAt == request.time &&
+        after.cashPaise == before.cashPaise && after.digitalPaise == before.digitalPaise;
+    }
+
+    function hasFreshOperation(uid, opId) {
+      return opId is string && opId.matches('[0-9a-f]{32}') &&
+        !exists(operationPath(uid, opId)) &&
+        existsAfter(operationPath(uid, opId));
+    }
+
+    function hasFreshWalletOp(uid, opId) {
+      return opId is string && opId.matches('[0-9a-f]{32}') &&
+        !exists(walletOpPath(uid, opId)) &&
+        existsAfter(walletOpPath(uid, opId));
+    }
+
+    function validReminderDoc(data, id) {
+      return id is string && id.matches('rm_[0-9a-f]{24}') &&
+        data.keys().hasOnly(['schemaVersion', 'title', 'category', 'amountPaise', 'walletId',
+          'frequency', 'interval', 'startDay', 'endDay', 'timeMinutes', 'monthEndPolicy',
+          'advanceDays', 'snoozeMinutes', 'note', 'status', 'snoozedOccurrenceKey', 'snoozedUntil',
+          'createdAt', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+        data.title.matches('[^[:space:]](.*[^[:space:]])?') &&
+        !data.title.matches('.*[[:cntrl:]].*') &&
+        data.category in ['sip', 'stocks', 'mutualFunds', 'emi', 'insurance', 'rent', 'subscription', 'other'] &&
+        validAmount(data.amountPaise, 1) &&
+        validWalletId(data.walletId) &&
+        data.frequency in ['once', 'daily', 'weekly', 'monthly', 'yearly', 'custom_days', 'custom_months'] &&
+        data.interval is int && data.interval >= 1 && data.interval <= 365 &&
+        data.startDay is string && data.startDay.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        (!data.keys().hasAny(['endDay']) || data.endDay == null ||
+          (data.endDay is string && data.endDay.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))) &&
+        data.timeMinutes is int && data.timeMinutes >= 0 && data.timeMinutes <= 1439 &&
+        data.monthEndPolicy in ['last_valid_day', 'skip'] &&
+        data.advanceDays in [0, 1, 2, 3, 7] &&
+        data.note is string && data.note.size() <= 200 &&
+        data.status in ['active', 'paused'] &&
+        (!data.keys().hasAny(['snoozedOccurrenceKey']) || data.snoozedOccurrenceKey == null ||
+          (data.snoozedOccurrenceKey is string &&
+            data.snoozedOccurrenceKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))) &&
+        (!data.keys().hasAny(['snoozedUntil']) || data.snoozedUntil == null ||
+          data.snoozedUntil is timestamp) &&
+        data.createdAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function validOccurrenceBase(data, id) {
+      return data.schemaVersion == 1 &&
+        data.reminderId is string && data.reminderId.matches('rm_[0-9a-f]{24}') &&
+        data.occurrenceKey is string && data.occurrenceKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        id == data.reminderId + '_' + data.occurrenceKey &&
+        data.scheduledAt is timestamp &&
+        validWalletId(data.walletId) &&
+        data.updatedAt == request.time;
+    }
+
+    function validOccurrenceMutation(uid, before, after, id) {
+      let keys = ['schemaVersion', 'reminderId', 'occurrenceKey', 'scheduledAt', 'state',
+        'walletId', 'snoozedUntil', 'entryId', 'operationId', 'recordedAmountPaise',
+        'reversedByEntryId', 'createdAt', 'updatedAt'];
+      let creating = before == null;
+      return after.keys().hasOnly(keys) &&
+        validOccurrenceBase(after, id) &&
+        (creating ? after.createdAt == request.time : after.createdAt == before.createdAt) &&
+        after.state in ['snoozed', 'skipped', 'recorded'] &&
+        (before == null || before.state != 'skipped') &&
+        (before != null && before.state == 'recorded'
+          ? !before.keys().hasAny(['reversedByEntryId']) &&
+            after.diff(before).affectedKeys().hasOnly(['reversedByEntryId', 'updatedAt']) &&
+            hasFreshOperation(uid, after.reversedByEntryId) &&
+            getAfter(operationPath(uid, after.reversedByEntryId)).data.action == 'reverse' &&
+            getAfter(operationPath(uid, after.reversedByEntryId)).data.reversesEntryId == before.entryId
+          : after.state == 'recorded'
+            ? after.entryId is string && after.operationId is string &&
+              after.entryId == after.operationId &&
+              validAmount(after.recordedAmountPaise, 1) &&
+              !after.keys().hasAny(['reversedByEntryId']) &&
+              hasFreshOperation(uid, after.operationId)
+            : !after.keys().hasAny(['entryId', 'operationId', 'recordedAmountPaise', 'reversedByEntryId']) &&
+              (after.state == 'snoozed' ? after.snoozedUntil is timestamp : true));
     }
 
     match /users/{uid} {
@@ -184,24 +599,153 @@ service cloud.firestore {
         allow get: if isOwner(uid);
         allow create: if isOwner(uid) && openingWallet(request.resource.data) &&
           !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
-        allow update: if isOwner(uid) && validLedgerMutation(uid, request.resource.data.lastOperationId, null);
+        allow update: if isOwner(uid) &&
+          'lastOperationId' in request.resource.data &&
+          (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
+           hasFreshWalletOp(uid, request.resource.data.lastOperationId));
+      }
+
+      match /archivedWallets/{walletId} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && validDigitalWalletId(walletId) &&
+          'lastOperationId' in request.resource.data &&
+          hasFreshWalletOp(uid, request.resource.data.lastOperationId) &&
+          getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.action == 'wallet_archive' &&
+          getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.wallet == walletId;
+        allow delete: if isOwner(uid) && validDigitalWalletId(walletId) &&
+          existsAfter(walletPath(uid)) &&
+          'lastOperationId' in getAfter(walletPath(uid)).data &&
+          hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
+          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
+          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId;
       }
 
       match /transactions/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validLedgerMutation(uid, request.resource.data.lastOperationId, id);
+        allow create: if isOwner(uid) &&
+          'lastOperationId' in request.resource.data &&
+          validEntrySelf(request.resource.data, true) &&
+          ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
+            getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id) ||
+           (request.resource.data.lastOperationId == id &&
+            hasFreshWalletOp(uid, id) &&
+            getAfter(walletOpPath(uid, id)).data.action == 'wallet_add' &&
+            getAfter(walletOpPath(uid, id)).data.amountPaise > 0));
         allow update: if isOwner(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
           (request.resource.data.keys().hasAny(['reversedByEntryId'])
-            ? validReversalMark(uid, id, request.resource.data.reversedByEntryId)
-            : validLedgerMutation(uid, request.resource.data.lastOperationId, id));
+            ? hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
+              getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
+              getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.reversesEntryId == id
+            : 'lastOperationId' in request.resource.data &&
+              validEntrySelf(request.resource.data, false) &&
+              hasFreshOperation(uid, request.resource.data.lastOperationId) &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.action == 'edit' &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id);
       }
 
       match /operations/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validLedgerMutation(uid, id, null);
+        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+          request.resource.data.action in ['create', 'adjust', 'edit', 'reverse'] &&
+          validLedgerOp(uid, id, request.resource.data);
+      }
+
+      match /walletOps/{id} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int &&
+          request.query.limit >= 1 && request.query.limit <= 100;
+        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+          (request.resource.data.action == 'migrate_v2'
+            ? validMigrateV2Op(uid, id, request.resource.data)
+            : request.resource.data.action == 'wallet_add'
+            ? validWalletAddOp(uid, id, request.resource.data)
+            : request.resource.data.action == 'wallet_update'
+            ? validWalletUpdateOp(uid, id, request.resource.data)
+            : request.resource.data.action == 'wallet_reorder'
+            ? validWalletReorderOp(uid, id, request.resource.data)
+            : request.resource.data.action == 'wallet_archive'
+            ? validWalletArchiveOp(uid, id, request.resource.data)
+            : request.resource.data.action == 'wallet_restore' &&
+              validWalletRestoreOp(uid, id, request.resource.data));
+      }
+
+      match /reminders/{id} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(uid);
+      }
+
+      match /reminderOccurrences/{id} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
+        allow update: if isOwner(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+      }
+
+      match /debts/{id} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'borrowerName', 'amountLentPaise',
+            'repaidPaise', 'sourceWalletId', 'sourceWalletNameSnapshot', 'lentAt',
+            'expectedRepaymentDay', 'note', 'reminderEnabled', 'reminderTimeMinutes',
+            'entryId', 'cancelled', 'createdAt', 'updatedAt']) &&
+          request.resource.data.schemaVersion == 1 &&
+          request.resource.data.borrowerName is string &&
+          request.resource.data.borrowerName.size() >= 1 &&
+          request.resource.data.borrowerName.size() <= 60 &&
+          validAmount(request.resource.data.amountLentPaise, 1) &&
+          request.resource.data.repaidPaise == 0 &&
+          request.resource.data.cancelled == false &&
+          validWalletId(request.resource.data.sourceWalletId) &&
+          request.resource.data.entryId is string &&
+          request.resource.data.entryId.matches('[0-9a-f]{32}') &&
+          existsAfter(entryPath(uid, request.resource.data.entryId)) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'borrowerName', 'expectedRepaymentDay', 'note', 'reminderEnabled',
+            'reminderTimeMinutes', 'repaidPaise', 'cancelled', 'updatedAt'
+          ]) &&
+          request.resource.data.borrowerName is string &&
+          request.resource.data.borrowerName.size() >= 1 &&
+          request.resource.data.borrowerName.size() <= 60 &&
+          request.resource.data.repaidPaise is int &&
+          request.resource.data.repaidPaise >= 0 &&
+          request.resource.data.repaidPaise <= resource.data.amountLentPaise &&
+          request.resource.data.cancelled is bool &&
+          request.resource.data.updatedAt == request.time;
+      }
+
+      match /debtRepayments/{id} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'debtId', 'amountPaise',
+            'walletId', 'walletNameSnapshot', 'note', 'occurredAt', 'reversed',
+            'createdAt', 'updatedAt']) &&
+          request.resource.data.schemaVersion == 1 &&
+          request.resource.data.debtId is string &&
+          request.resource.data.debtId.matches('db_[0-9a-f]{24}') &&
+          validAmount(request.resource.data.amountPaise, 1) &&
+          validWalletId(request.resource.data.walletId) &&
+          request.resource.data.reversed == false &&
+          existsAfter(entryPath(uid, id)) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed', 'updatedAt']) &&
+          request.resource.data.reversed == true &&
+          request.resource.data.updatedAt == request.time;
       }
     }
 

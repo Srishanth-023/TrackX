@@ -25,7 +25,7 @@ void main() {
       LedgerIntent(
         operationId: id(number),
         kind: EntryKind.reversal,
-        wallet: original.wallet,
+        wallet: original.walletCategory,
         amountPaise: original.amountPaise,
         note: '',
         occurredAt: at ?? date,
@@ -154,7 +154,8 @@ void main() {
         final original = reverseExisting
             ? entries[live[random.nextInt(live.length)]]
             : null;
-        final wallet = original?.wallet ?? WalletKind.values[random.nextInt(2)];
+        final wallet =
+            original?.walletCategory ?? WalletKind.values[random.nextInt(2)];
         final int effect;
         final LedgerIntent intent;
         if (original != null) {

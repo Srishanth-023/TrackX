@@ -82,7 +82,7 @@ void main() {
       expect(mutation.cashDelta, cashDelta);
       expect(mutation.digitalDelta, digitalDelta);
       expect((250 + mutation.cashDelta) + (150 + mutation.digitalDelta), 400);
-      expect(mutation.entry.destination, source.other);
+      expect(mutation.entry.destinationCategory, source.other);
       expect(mutation.entry.amountPaise, amount);
     }
   });
@@ -184,8 +184,8 @@ void main() {
       final previous = journal[prior?.id] ?? (0, 0);
       final effect = [0, 0];
       effect[source] = switch (kind) {
-        EntryKind.credit => amount,
-        EntryKind.debit || EntryKind.transfer => -amount,
+        EntryKind.credit || EntryKind.repayment => amount,
+        EntryKind.debit || EntryKind.transfer || EntryKind.debt => -amount,
         EntryKind.adjustment => amount - balances[source],
         EntryKind.reversal => throw StateError(
           'Reversals use a separate journal test.',
@@ -206,6 +206,7 @@ void main() {
         LedgerEntry? reversedOriginal,
         int cashDelta,
         int digitalDelta,
+        Map<String, int> digitalDeltas,
       })
       apply() {
         intent.validate();

@@ -2,8 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/firestore_requests.dart';
 import '../features/home/home_view_model.dart';
-import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
+import 'firebase_wallet_codec.dart';
 import '../features/onboarding/auth_session.dart';
 
 class FirebaseAccountSetupRepository implements AccountSetupRepository {
@@ -167,23 +167,21 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
 
   @override
   Future<WalletBalance?> readBalance() => _requests.read(() async {
-    final snapshot = await _wallet.get(const GetOptions(source: Source.server));
+    const server = GetOptions(source: Source.server);
+    final snapshot = await _wallet.get(server);
     final data = snapshot.data();
-    final cash = data?['cashPaise'];
-    final digital = data?['digitalPaise'];
-    if (cash is! int ||
-        digital is! int ||
-        cash < 0 ||
-        cash > maxWalletPaise ||
-        digital < 0 ||
-        digital > maxWalletPaise) {
-      throw const FormatException('Invalid wallet.');
+    List<DocumentSnapshot<Map<String, dynamic>>> archivedDocs = const [];
+    if (data?['schemaVersion'] == 2) {
+      final arch = await _profile
+          .collection('archivedWallets')
+          .orderBy('archivedAt', descending: true)
+          .limit(100)
+          .get(server);
+      archivedDocs = arch.docs;
     }
-    return WalletBalance(
-      cashPaise: cash,
-      digitalPaise: digital,
-      confirmed:
-          !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites,
+    return decodeFirestoreWalletBalance(
+      snapshot,
+      archivedSnapshots: archivedDocs,
     );
   });
 }

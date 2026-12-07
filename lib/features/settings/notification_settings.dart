@@ -6,6 +6,7 @@ import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../ledger/ledger.dart';
+import '../reminders/reminders.dart';
 
 class AccountNotifications {
   const AccountNotifications(this.owner, this.scope);
@@ -46,9 +47,13 @@ class NotificationPreferencesTile extends StatefulWidget {
     super.key,
     required this.service,
     required this.testing,
+    this.reminders,
+    this.onOpenCustomReminders,
   });
   final AccountNotifications service;
   final bool testing;
+  final ReminderRepository? reminders;
+  final Future<void> Function()? onOpenCustomReminders;
 
   @override
   State<NotificationPreferencesTile> createState() =>
@@ -79,6 +84,8 @@ class _NotificationPreferencesTileState
             builder: (_) => NotificationSettings(
               service: widget.service,
               testing: widget.testing,
+              reminders: widget.reminders,
+              onOpenCustomReminders: widget.onOpenCustomReminders,
             ),
           ),
         );
@@ -95,9 +102,13 @@ class NotificationSettings extends StatefulWidget {
     super.key,
     required this.service,
     required this.testing,
+    this.reminders,
+    this.onOpenCustomReminders,
   });
   final AccountNotifications service;
   final bool testing;
+  final ReminderRepository? reminders;
+  final Future<void> Function()? onOpenCustomReminders;
 
   @override
   State<NotificationSettings> createState() => _NotificationSettingsState();
@@ -106,6 +117,7 @@ class NotificationSettings extends StatefulWidget {
 class _NotificationSettingsState extends State<NotificationSettings>
     with WidgetsBindingObserver {
   Map<Object?, Object?>? _prefs;
+  int? _activeReminderCount;
   bool _saving = false;
   bool _loaded = false;
 
@@ -129,9 +141,19 @@ class _NotificationSettingsState extends State<NotificationSettings>
 
   Future<void> _refresh() async {
     final state = await widget.service.call<Map<Object?, Object?>>('refresh');
+    int? count = _activeReminderCount;
+    if (widget.reminders case final repo?) {
+      try {
+        final list = await repo.fetchReminders();
+        count = list.where((r) => !r.isPaused).length;
+      } on Exception {
+        // Retain prior count if offline/transiently unavailable.
+      }
+    }
     if (mounted && !_saving) {
       setState(() {
         _prefs = state;
+        _activeReminderCount = count;
         _loaded = true;
       });
     }
@@ -320,6 +342,23 @@ class _NotificationSettingsState extends State<NotificationSettings>
                     120: '2 hours',
                   }),
                 ]),
+                if (widget.onOpenCustomReminders case final openCustom?)
+                  _group('Custom reminders', [
+                    ListTile(
+                      leading: const Icon(Icons.event_repeat_outlined),
+                      title: const Text('Custom reminders'),
+                      subtitle: Text(
+                        _activeReminderCount == null
+                            ? 'Schedule reminders for SIPs, investments and recurring payments.'
+                            : 'Schedule reminders for SIPs, investments and recurring payments. · $_activeReminderCount active',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await openCustom();
+                        if (mounted) await _refresh();
+                      },
+                    ),
+                  ]),
                 _group('Financial summaries', [
                   _toggle('weekly', 'Weekly summary reminder'),
                   _choice('weeklyDay', 'Weekly reminder day', 'weekly', const {

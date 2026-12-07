@@ -1,9 +1,12 @@
 import '../data/fake_repositories.dart';
+import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
+import '../features/reminders/reminders.dart';
 import '../features/settings/financial_export.dart';
+import '../features/wallets/wallets.dart';
 import 'app_environment.dart';
 
 class AppDependencies {
@@ -12,6 +15,9 @@ class AppDependencies {
     required this.hasSampleData,
     this.onboarding,
     this.ledgerFor,
+    this.walletManagerFor,
+    this.remindersFor,
+    this.debtsFor,
     this.exportFor,
     this.environment,
     this.resetMockPassword,
@@ -25,6 +31,9 @@ class AppDependencies {
     required ({AuthSessionRepository sessions, AccountSetupRepository accounts})
     onboarding,
     required LedgerRepository Function(String uid) ledgerFor,
+    WalletManagementRepository Function(String uid)? walletManagerFor,
+    ReminderRepository Function(String uid)? remindersFor,
+    DebtRepository Function(String uid)? debtsFor,
     FinancialExport Function(String uid)? exportFor,
     Future<void> Function(String, String)? resetMockPassword,
     Object? mockFaults,
@@ -39,6 +48,9 @@ class AppDependencies {
       hasSampleData: false,
       onboarding: onboarding,
       ledgerFor: ledgerFor,
+      walletManagerFor: walletManagerFor,
+      remindersFor: remindersFor,
+      debtsFor: debtsFor,
       exportFor: exportFor,
       environment: environment,
       resetMockPassword: resetMockPassword,
@@ -53,6 +65,9 @@ class AppDependencies {
   final ({AuthSessionRepository sessions, AccountSetupRepository accounts})?
   onboarding;
   final LedgerRepository Function(String uid)? ledgerFor;
+  final WalletManagementRepository Function(String uid)? walletManagerFor;
+  final ReminderRepository Function(String uid)? remindersFor;
+  final DebtRepository Function(String uid)? debtsFor;
   final FinancialExport Function(String uid)? exportFor;
   final AppEnvironment? environment;
   final Future<void> Function(String, String)? resetMockPassword;

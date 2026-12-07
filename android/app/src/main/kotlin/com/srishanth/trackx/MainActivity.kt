@@ -118,7 +118,35 @@ class MainActivity : FlutterActivity() {
         notificationChannel = MethodChannel(messenger, "trackx/notifications").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 try {
-                    result.success(TrackXNotifications(this).call(call.method, call.arguments as? Map<*, *> ?: emptyMap<String, Any>(), this))
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
+                    val custom = TrackXCustomReminders(this)
+                    when (call.method) {
+                        "syncCustomReminders" -> {
+                            custom.sync(args)
+                            result.success(null)
+                        }
+                        "consumeReminderActions" -> result.success(custom.consumeActions())
+                        "clearCustomReminders" -> {
+                            custom.clearAccount()
+                            result.success(null)
+                        }
+                        "route" -> {
+                            val customRoute = custom.consumeActivityRoute(this@MainActivity.intent)
+                            result.success(
+                                customRoute ?: TrackXNotifications(this).call(call.method, args, this)
+                            )
+                        }
+                        "refresh" -> {
+                            val res = TrackXNotifications(this).call(call.method, args, this)
+                            custom.rescheduleAll()
+                            result.success(res)
+                        }
+                        "clear" -> {
+                            custom.clearAccount()
+                            result.success(TrackXNotifications(this).call(call.method, args, this))
+                        }
+                        else -> result.success(TrackXNotifications(this).call(call.method, args, this))
+                    }
                 } catch (_: Exception) {
                     result.error("notifications", "Android notification settings could not be applied.", null)
                 }
@@ -154,14 +182,37 @@ class MainActivity : FlutterActivity() {
                     "Unknown release download.",
                     result,
                 )
-            } else if (call.method == "openSupportPage") {
-                openExternalBrowser(
-                    call.arguments as? String,
-                    Regex("""https://(?:www\.)?buymeacoffee\.com/[A-Za-z0-9_.-]+/?"""),
-                    "invalid_support_url",
-                    "The support link isn't properly configured.",
-                    result,
-                )
+            } else if (call.method == "openUpiPayment") {
+                val raw = call.arguments as? String
+                val uri = raw?.let { Uri.parse(it) }
+                val pa = uri?.getQueryParameter("pa")?.trim()
+                val pn = uri?.getQueryParameter("pn")?.trim()
+                val cu = uri?.getQueryParameter("cu")?.trim()
+                val validUpi = uri != null &&
+                    uri.scheme == "upi" &&
+                    uri.host == "pay" &&
+                    pa != null &&
+                    Regex("""^[A-Za-z0-9._-]+@[A-Za-z0-9.-]{2,}$""").matches(pa) &&
+                    !pn.isNullOrEmpty() &&
+                    cu == "INR" &&
+                    uri.getQueryParameter("am") == null
+                if (!validUpi) {
+                    result.error("invalid_upi_uri", "UPI support configuration is invalid.", null)
+                    return@setMethodCallHandler
+                }
+                val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+                if (viewIntent.resolveActivity(packageManager) == null) {
+                    result.error("no_upi_app", "No compatible UPI app is installed on this device.", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    startActivity(Intent.createChooser(viewIntent, "Support TrackX via UPI"))
+                    result.success(null)
+                } catch (_: ActivityNotFoundException) {
+                    result.error("no_upi_app", "No compatible UPI app is installed on this device.", null)
+                } catch (_: SecurityException) {
+                    result.error("upi_blocked", "Android prevented opening the UPI payment app.", null)
+                }
             } else {
                 result.notImplemented()
             }

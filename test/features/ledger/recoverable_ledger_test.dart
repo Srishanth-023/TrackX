@@ -205,7 +205,7 @@ void main() {
       final restored = RecoverableLedger(server, store);
       final pending = (await restored.loadPending())!;
       expect(pending.toRecoveryJson(), original.toRecoveryJson());
-      expect(pending.destination, WalletKind.cash);
+      expect(pending.destinationCategory, WalletKind.cash);
       server.loseResponse = false;
       await restored.commit(pending);
       expect(server.receipts, {original.operationId});
@@ -229,7 +229,7 @@ void main() {
       expect(restored.note, intent.note);
       expect(restored.occurredAt, intent.occurredAt);
       expect(restored.kind, intent.kind);
-      expect(restored.wallet, intent.wallet);
+      expect(restored.walletCategory, intent.walletCategory);
       expect(restored.entryId, intent.entryId);
       expect(restored.expectedRevision, intent.expectedRevision);
 

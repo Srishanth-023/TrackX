@@ -1,5 +1,8 @@
 import 'dart:math';
 
+import '../home/home_view_model.dart';
+import '../wallets/wallets.dart';
+
 const maxWalletPaise = 100000000;
 const maxNoteLength = 200;
 
@@ -18,12 +21,15 @@ enum EntryKind {
   debit('Debit'),
   adjustment('Balance adjustment'),
   transfer('Internal transfer'),
-  reversal('Reversal');
+  reversal('Reversal'),
+  debt('Debt lent'),
+  repayment('Debt repayment');
 
   const EntryKind(this.label);
   final String label;
 
-  bool get canReverse => this == credit || this == debit;
+  bool get canReverse =>
+      this == credit || this == debit || this == debt || this == repayment;
 }
 
 class LedgerFailure implements Exception {
@@ -37,27 +43,49 @@ class LedgerIntent {
   LedgerIntent({
     required this.operationId,
     required this.kind,
-    required this.wallet,
+    String? walletId,
+    WalletKind? wallet,
     required this.amountPaise,
     required this.note,
     required DateTime occurredAt,
-    this.destination,
+    String? destinationId,
+    WalletKind? destination,
+    this.walletNameSnapshot,
+    this.destinationNameSnapshot,
+    this.reminderId,
+    this.reminderOccurrenceKey,
+    this.debtId,
     this.entryId,
     this.expectedRevision,
-  }) : occurredAt = DateTime.fromMillisecondsSinceEpoch(
+  }) : walletId = walletId ?? wallet?.name ?? cashWalletId,
+       destinationId = destinationId ?? destination?.name,
+       occurredAt = DateTime.fromMillisecondsSinceEpoch(
          occurredAt.millisecondsSinceEpoch,
          isUtc: true,
        );
 
   final String operationId;
   final EntryKind kind;
-  final WalletKind wallet;
-  final WalletKind? destination;
+  final String walletId;
+  final String? destinationId;
+  final String? walletNameSnapshot;
+  final String? destinationNameSnapshot;
+  final String? reminderId;
+  final String? reminderOccurrenceKey;
+  final String? debtId;
   final int amountPaise;
   final String note;
   final DateTime occurredAt;
   final String? entryId;
   final int? expectedRevision;
+
+  WalletKind get walletCategory =>
+      isCashWalletId(walletId) ? WalletKind.cash : WalletKind.digital;
+
+  WalletKind? get destinationCategory => destinationId == null
+      ? null
+      : (isCashWalletId(destinationId!) ? WalletKind.cash : WalletKind.digital);
+
   bool get isReversal => kind == EntryKind.reversal;
   bool get isEdit => entryId != null && !isReversal;
   String get resultEntryId => isEdit ? entryId! : operationId;
@@ -66,12 +94,15 @@ class LedgerIntent {
   factory LedgerIntent.reverse(LedgerEntry entry) => LedgerIntent(
     operationId: newOperationId(),
     kind: EntryKind.reversal,
-    wallet: entry.wallet,
+    walletId: entry.walletId,
+    walletNameSnapshot: entry.walletNameSnapshot,
     amountPaise: entry.amountPaise,
     note: '',
     occurredAt: DateTime.now(),
     entryId: entry.id,
     expectedRevision: entry.revision,
+    reminderId: entry.reminderId,
+    reminderOccurrenceKey: entry.reminderOccurrenceKey,
   );
 
   static String newOperationId() {
@@ -87,8 +118,13 @@ class LedgerIntent {
     'version': 1,
     'operationId': operationId,
     'kind': kind.name,
-    'wallet': wallet.name,
-    if (destination case final target?) 'destination': target.name,
+    'wallet': walletId,
+    'destination': ?destinationId,
+    'walletNameSnapshot': ?walletNameSnapshot,
+    'destinationNameSnapshot': ?destinationNameSnapshot,
+    'reminderId': ?reminderId,
+    'reminderOccurrenceKey': ?reminderOccurrenceKey,
+    'debtId': ?debtId,
     'amountPaise': amountPaise,
     'note': note,
     'occurredAt': occurredAt.millisecondsSinceEpoch,
@@ -97,18 +133,29 @@ class LedgerIntent {
   };
 
   factory LedgerIntent.fromRecoveryJson(Map<String, dynamic> json) {
-    if (json['version'] != 1) {
+    final version = json['version'];
+    if (version != 1 && version != 2) {
       throw const FormatException('Unsupported recovery format.');
     }
+    final rawWallet = json['wallet'] as String;
+    if (!isValidWalletId(rawWallet)) {
+      throw const FormatException('Invalid source wallet.');
+    }
+    final rawDest = switch (json['destination']) {
+      final String target when isValidWalletId(target) => target,
+      null => null,
+      _ => throw const FormatException('Invalid destination wallet.'),
+    };
     return LedgerIntent(
       operationId: json['operationId'] as String,
       kind: EntryKind.values.byName(json['kind'] as String),
-      wallet: WalletKind.values.byName(json['wallet'] as String),
-      destination: switch (json['destination']) {
-        final String target => WalletKind.values.byName(target),
-        null => null,
-        _ => throw const FormatException('Invalid destination wallet.'),
-      },
+      walletId: rawWallet,
+      destinationId: rawDest,
+      walletNameSnapshot: json['walletNameSnapshot'] as String?,
+      destinationNameSnapshot: json['destinationNameSnapshot'] as String?,
+      reminderId: json['reminderId'] as String?,
+      reminderOccurrenceKey: json['reminderOccurrenceKey'] as String?,
+      debtId: json['debtId'] as String?,
       amountPaise: json['amountPaise'] as int,
       note: json['note'] as String,
       occurredAt: DateTime.fromMillisecondsSinceEpoch(
@@ -125,6 +172,12 @@ class LedgerIntent {
   void validateAt(DateTime referenceTime) {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(operationId)) {
       throw const LedgerFailure('TrackX couldn’t identify this operation.');
+    }
+    if (!isValidWalletId(walletId)) {
+      throw const LedgerFailure('Choose a valid wallet.');
+    }
+    if (destinationId != null && !isValidWalletId(destinationId!)) {
+      throw const LedgerFailure('Choose a valid destination wallet.');
     }
     if (isEdit || isReversal) {
       final id = entryId;
@@ -148,9 +201,21 @@ class LedgerIntent {
     } else if (expectedRevision != null) {
       throw const LedgerFailure('TrackX couldn’t identify this operation.');
     }
+    if ((reminderId == null) != (reminderOccurrenceKey == null)) {
+      throw const LedgerFailure(
+        'TrackX couldn’t verify the reminder occurrence details.',
+      );
+    }
+    if (reminderId != null &&
+        !isReversal &&
+        (kind != EntryKind.debit || isEdit)) {
+      throw const LedgerFailure(
+        'Reminder actions can only record a new debit.',
+      );
+    }
     if (kind == EntryKind.transfer
-        ? destination != wallet.other
-        : destination != null) {
+        ? (destinationId == null || destinationId == walletId)
+        : destinationId != null) {
       throw const LedgerFailure('Choose two different wallets for a transfer.');
     }
     final minimum = kind == EntryKind.adjustment ? 0 : 1;
@@ -179,8 +244,10 @@ int? parseRupees(String input) {
 
 int ledgerDelta(LedgerIntent intent, int currentPaise) {
   final delta = switch (intent.kind) {
-    EntryKind.credit => intent.amountPaise,
-    EntryKind.debit || EntryKind.transfer => -intent.amountPaise,
+    EntryKind.credit || EntryKind.repayment => intent.amountPaise,
+    EntryKind.debit ||
+    EntryKind.transfer ||
+    EntryKind.debt => -intent.amountPaise,
     EntryKind.adjustment => intent.amountPaise - currentPaise,
     EntryKind.reversal => throw const LedgerFailure(
       'A reversal needs the original transaction.',
@@ -197,14 +264,21 @@ int ledgerDelta(LedgerIntent intent, int currentPaise) {
   LedgerEntry entry,
   LedgerEntry? reversedOriginal,
   int cashDelta,
+  Map<String, int> digitalDeltas,
   int digitalDelta,
 })
 planLedgerMutation(
   LedgerIntent intent, {
   required int cashPaise,
-  required int digitalPaise,
+  int? digitalPaise,
+  Map<String, int>? digitalBalances,
   LedgerEntry? previous,
 }) {
+  final activeDigital =
+      digitalBalances ?? {defaultDigitalWalletId: digitalPaise ?? 0};
+  int? currentBalanceFor(String walletId) =>
+      isCashWalletId(walletId) ? cashPaise : activeDigital[walletId];
+
   if ((intent.isEdit || intent.isReversal) != (previous != null)) {
     throw const LedgerFailure('TrackX couldn’t verify this operation.');
   }
@@ -221,23 +295,54 @@ planLedgerMutation(
   }
   if (intent.isReversal &&
       (!previous!.kind.canReverse ||
-          previous.wallet != intent.wallet ||
+          previous.walletId != intent.walletId ||
           previous.amountPaise != intent.amountPaise)) {
     throw const LedgerFailure(
       'TrackX couldn’t verify the original transaction.',
     );
   }
+  final sourceBefore = currentBalanceFor(intent.walletId);
+  if (sourceBefore == null) {
+    throw LedgerFailure(
+      intent.isReversal
+          ? 'Restore that wallet before reversing this transaction.'
+          : 'This wallet is no longer active. Select an active wallet.',
+    );
+  }
+  if (intent.destinationId case final targetId?) {
+    if (currentBalanceFor(targetId) == null) {
+      throw const LedgerFailure('The destination wallet is no longer active.');
+    }
+  }
+  if (previous != null) {
+    if (currentBalanceFor(previous.walletId) == null) {
+      throw const LedgerFailure(
+        'Restore the original wallet before editing this transaction.',
+      );
+    }
+    if (previous.destinationId case final prevDest?) {
+      if (currentBalanceFor(prevDest) == null) {
+        throw const LedgerFailure(
+          'Restore the original destination wallet before editing this transfer.',
+        );
+      }
+    }
+  }
+
   final adjustment = intent.kind == EntryKind.adjustment
-      ? ledgerDelta(
-          intent,
-          intent.wallet == WalletKind.cash ? cashPaise : digitalPaise,
-        )
+      ? ledgerDelta(intent, sourceBefore)
       : 0;
   final entry = LedgerEntry(
     id: intent.resultEntryId,
     kind: intent.kind,
-    wallet: intent.wallet,
-    destination: intent.destination,
+    walletId: intent.walletId,
+    destinationId: intent.destinationId,
+    walletNameSnapshot: intent.walletNameSnapshot,
+    destinationNameSnapshot: intent.destinationNameSnapshot,
+    reminderId: intent.reminderId ?? previous?.reminderId,
+    reminderOccurrenceKey:
+        intent.reminderOccurrenceKey ?? previous?.reminderOccurrenceKey,
+    debtId: intent.debtId ?? previous?.debtId,
     amountPaise: adjustment == 0 ? intent.amountPaise : adjustment.abs(),
     note: intent.note,
     occurredAt: intent.occurredAt,
@@ -248,24 +353,46 @@ planLedgerMutation(
     reversesEntryId: intent.isReversal ? previous!.id : null,
   );
   final replaced = intent.isEdit ? previous : null;
+  final touchedIds = <String>{
+    entry.walletId,
+    ?entry.destinationId,
+    ?replaced?.walletId,
+    ?replaced?.destinationId,
+  };
   final cashDelta =
-      entry.contributionTo(WalletKind.cash) -
-      (replaced?.contributionTo(WalletKind.cash) ?? 0);
-  final digitalDelta =
-      entry.contributionTo(WalletKind.digital) -
-      (replaced?.contributionTo(WalletKind.digital) ?? 0);
-  // Check the source first so an unaffordable transfer reports insufficient funds.
-  if (entry.kind == EntryKind.transfer && entry.wallet == WalletKind.digital) {
-    validateWalletBalance(digitalPaise + digitalDelta);
+      entry.contributionToId(cashWalletId) -
+      (replaced?.contributionToId(cashWalletId) ?? 0);
+  final digitalDeltas = <String, int>{};
+  for (final id in touchedIds) {
+    if (isCashWalletId(id)) continue;
+    final delta =
+        entry.contributionToId(id) - (replaced?.contributionToId(id) ?? 0);
+    if (delta != 0) digitalDeltas[id] = delta;
   }
+
+  // Check source headroom first so unaffordable transfers report insufficient funds.
+  final sourceDelta =
+      entry.contributionToId(entry.walletId) -
+      (replaced?.contributionToId(entry.walletId) ?? 0);
+  validateWalletBalance(sourceBefore + sourceDelta);
+
   validateWalletBalance(cashPaise + cashDelta);
-  validateWalletBalance(digitalPaise + digitalDelta);
+  var digitalDelta = 0;
+  for (final id in activeDigital.keys) {
+    final d = digitalDeltas[id] ?? 0;
+    digitalDelta += d;
+    if (d != 0) {
+      validateWalletBalance(activeDigital[id]! + d);
+    }
+  }
+
   return (
     entry: entry,
     reversedOriginal: intent.isReversal
         ? previous!.markReversed(entry.id)
         : null,
     cashDelta: cashDelta,
+    digitalDeltas: Map<String, int>.unmodifiable(digitalDeltas),
     digitalDelta: digitalDelta,
   );
 }
@@ -281,29 +408,72 @@ void validateWalletBalance(int balancePaise) {
 
 void verifyWalletInvariant(int cashPaise, int digitalPaise) {
   validateWalletBalance(cashPaise);
-  validateWalletBalance(digitalPaise);
+  if (digitalPaise < 0) {
+    throw const LedgerFailure('This wallet has insufficient funds.');
+  }
 }
 
-({int cashPaise, int digitalPaise, int totalPaise, bool matches})
+void verifyMultiWalletInvariant(WalletBalance balance) {
+  validateWalletBalance(balance.cashPaise);
+  for (final wallet in balance.digitalWallets) {
+    validateWalletBalance(wallet.balancePaise);
+  }
+}
+
+({
+  int cashPaise,
+  int digitalPaise,
+  Map<String, int> digitalBalances,
+  int totalPaise,
+  bool matches,
+})
 reconcileLedgerEntries(
   Iterable<LedgerEntry> entries, {
   required int cashPaise,
-  required int digitalPaise,
+  int? digitalPaise,
+  Map<String, int>? digitalBalances,
   int openingCashPaise = 0,
-  int openingDigitalPaise = 0,
+  Map<String, int> openingDigitalBalances = const {},
 }) {
+  final expectedDigital =
+      digitalBalances ?? {defaultDigitalWalletId: digitalPaise ?? 0};
   var cash = openingCashPaise;
-  var digital = openingDigitalPaise;
+  final perDigital = <String, int>{
+    for (final entry in expectedDigital.entries)
+      entry.key: openingDigitalBalances[entry.key] ?? 0,
+  };
   for (final entry in entries) {
-    cash += entry.contributionTo(WalletKind.cash);
-    digital += entry.contributionTo(WalletKind.digital);
+    cash += entry.contributionToId(cashWalletId);
+    if (!isCashWalletId(entry.walletId)) {
+      perDigital[entry.walletId] =
+          (perDigital[entry.walletId] ?? 0) +
+          entry.contributionToId(entry.walletId);
+    }
+    if (entry.destinationId case final target? when !isCashWalletId(target)) {
+      perDigital[target] =
+          (perDigital[target] ?? 0) + entry.contributionToId(target);
+    }
   }
-  final total = cash + digital;
+  final digitalSum = perDigital.values.fold<int>(
+    0,
+    (sum, value) => sum + value,
+  );
+  final expectedDigitalSum = expectedDigital.values.fold<int>(
+    0,
+    (sum, value) => sum + value,
+  );
+  final perWalletMatches = expectedDigital.entries.every(
+    (item) => (perDigital[item.key] ?? 0) == item.value,
+  );
   return (
     cashPaise: cash,
-    digitalPaise: digital,
-    totalPaise: total,
-    matches: cash == cashPaise && digital == digitalPaise,
+    digitalPaise: digitalSum,
+    digitalBalances: Map<String, int>.unmodifiable(perDigital),
+    totalPaise: cash + digitalSum,
+    matches:
+        cash == cashPaise &&
+        digitalSum == expectedDigitalSum &&
+        perWalletMatches,
   );
 }
 
@@ -319,24 +489,37 @@ abstract interface class LedgerRepository {
 }
 
 class LedgerEntry {
-  const LedgerEntry({
+  LedgerEntry({
     required this.id,
     required this.kind,
-    required this.wallet,
+    String? walletId,
+    WalletKind? wallet,
     required this.amountPaise,
     required this.note,
     required this.occurredAt,
     required this.revision,
     required this.adjustmentDirection,
-    this.destination,
+    String? destinationId,
+    WalletKind? destination,
+    this.walletNameSnapshot,
+    this.destinationNameSnapshot,
+    this.reminderId,
+    this.reminderOccurrenceKey,
+    this.debtId,
     this.reversesEntryId,
     this.reversedByEntryId,
-  });
+  }) : walletId = walletId ?? wallet!.name,
+       destinationId = destinationId ?? destination?.name;
 
   final String id;
   final EntryKind kind;
-  final WalletKind wallet;
-  final WalletKind? destination;
+  final String walletId;
+  final String? destinationId;
+  final String? walletNameSnapshot;
+  final String? destinationNameSnapshot;
+  final String? reminderId;
+  final String? reminderOccurrenceKey;
+  final String? debtId;
   final int amountPaise;
   final String note;
   final DateTime occurredAt;
@@ -345,11 +528,23 @@ class LedgerEntry {
   final String? reversesEntryId;
   final String? reversedByEntryId;
 
+  WalletKind get walletCategory =>
+      isCashWalletId(walletId) ? WalletKind.cash : WalletKind.digital;
+
+  WalletKind? get destinationCategory => destinationId == null
+      ? null
+      : (isCashWalletId(destinationId!) ? WalletKind.cash : WalletKind.digital);
+
   LedgerEntry markReversed(String reversalId) => LedgerEntry(
     id: id,
     kind: kind,
-    wallet: wallet,
-    destination: destination,
+    walletId: walletId,
+    destinationId: destinationId,
+    walletNameSnapshot: walletNameSnapshot,
+    destinationNameSnapshot: destinationNameSnapshot,
+    reminderId: reminderId,
+    reminderOccurrenceKey: reminderOccurrenceKey,
+    debtId: debtId,
     amountPaise: amountPaise,
     note: note,
     occurredAt: occurredAt,
@@ -358,21 +553,49 @@ class LedgerEntry {
     reversedByEntryId: reversalId,
   );
 
-  String get walletLabel => switch (destination) {
-    final target? => '${wallet.label} → ${target.label}',
-    null => wallet.label,
-  };
+  String walletName(WalletBalance? wallets) =>
+      wallets?.nameFor(walletId, snapshot: walletNameSnapshot) ??
+      walletNameSnapshot ??
+      (isCashWalletId(walletId) ? 'Cash' : 'Digital');
+
+  String? destinationName(WalletBalance? wallets) {
+    final target = destinationId;
+    if (target == null) return null;
+    return wallets?.nameFor(target, snapshot: destinationNameSnapshot) ??
+        destinationNameSnapshot ??
+        (isCashWalletId(target) ? 'Cash' : 'Digital');
+  }
+
+  String walletLabelFor(WalletBalance? wallets) {
+    final source = walletName(wallets);
+    final target = destinationName(wallets);
+    return target == null ? source : '$source → $target';
+  }
+
+  String get walletLabel => walletLabelFor(null);
 
   int get signedPaise => switch (kind) {
-    EntryKind.credit => amountPaise,
-    EntryKind.debit || EntryKind.transfer => -amountPaise,
+    EntryKind.credit || EntryKind.repayment => amountPaise,
+    EntryKind.debit || EntryKind.transfer || EntryKind.debt => -amountPaise,
     EntryKind.adjustment ||
     EntryKind.reversal => amountPaise * adjustmentDirection,
   };
 
+  int contributionToId(String targetWalletId) {
+    if (walletId == targetWalletId) return signedPaise;
+    return destinationId == targetWalletId ? amountPaise : 0;
+  }
+
   int contributionTo(WalletKind target) {
-    if (wallet == target) return signedPaise;
-    return destination == target ? amountPaise : 0;
+    if (target == WalletKind.cash) {
+      return contributionToId(cashWalletId);
+    }
+    var sum = 0;
+    if (!isCashWalletId(walletId)) sum += signedPaise;
+    if (destinationId != null && !isCashWalletId(destinationId!)) {
+      sum += amountPaise;
+    }
+    return sum;
   }
 }
 

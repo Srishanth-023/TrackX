@@ -7,10 +7,13 @@ import '../core/app_reliability.dart';
 import '../data/app_recovery_store.dart';
 import '../features/analytics/analytics_page.dart';
 import '../features/analytics/cash_flow.dart';
+import '../features/debts/debt_management_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
 import '../features/onboarding/account_setup.dart';
+import '../features/reminders/custom_reminders_page.dart';
+import '../features/reminders/reminder_scheduler.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/app_updates_section.dart';
 import '../features/settings/notification_settings.dart';
@@ -18,6 +21,7 @@ import '../features/home/home_view_model.dart';
 import '../core/reporting_time.dart';
 import 'finance_widgets.dart';
 import '../features/settings/settings_page.dart';
+import '../features/wallets/manage_wallets_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
 
@@ -82,6 +86,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           widget.dependencies.environment?.name ?? 'unknown',
         );
   int _debitRequest = 0;
+  DebitPrefill? _debitPrefill;
+  int _prefillSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
 
   @override
@@ -109,6 +115,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _notifyRecovery(_pending ?? widget.initialPending);
     _notifyUpdate();
     _readNoticeRoute();
+    unawaited(_syncAndConsumeReminders());
   }
 
   @override
@@ -117,6 +124,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_notices?.call<void>('refresh'));
     _readNoticeRoute();
     _notifyUpdate();
+    unawaited(_syncAndConsumeReminders());
+  }
+
+  Future<void> _syncAndConsumeReminders() async {
+    final uid = widget.uid;
+    final repo = uid == null
+        ? null
+        : widget.dependencies.remindersFor?.call(uid);
+    if (repo == null) return;
+    await consumeOfflineReminderActions(
+      repository: repo,
+      notifications: _notices,
+    );
+    await syncCustomRemindersToPlatform(
+      repository: repo,
+      debtRepository: widget.dependencies.debtsFor?.call(uid!),
+      readBalance: widget.dependencies.home.wallet.readBalance,
+      notifications: _notices,
+    );
   }
 
   void _notifyBalances(WalletBalance balance) {
@@ -162,6 +188,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _select(_Destination.home);
         if (!_unconfirmedHome && !_unconfirmedLog) {
           setState(() => _debitRequest++);
+        }
+      case 'reminder_debit':
+        final reminderId = payload?['reminderId'] as String?;
+        final occurrenceKey = payload?['occurrenceKey'] as String?;
+        final amountRaw = payload?['amountPaise'];
+        final amountPaise = amountRaw is int
+            ? amountRaw
+            : amountRaw is num
+            ? amountRaw.toInt()
+            : null;
+        final walletId = payload?['walletId'] as String?;
+        final note = payload?['note'] as String?;
+        final title = payload?['title'] as String?;
+        _select(_Destination.home);
+        if (!_unconfirmedHome && !_unconfirmedLog && reminderId != null) {
+          setState(() {
+            _debitPrefill = DebitPrefill(
+              token: _prefillSeq++,
+              amountPaise: amountPaise,
+              walletId: walletId,
+              note: note,
+              reminderId: reminderId,
+              reminderOccurrenceKey: occurrenceKey,
+              reminderTitle: title,
+            );
+          });
         }
       case 'wallet':
         _select(_Destination.home);
@@ -272,6 +324,87 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (logs) _logsRevision++;
       _analyticsRevision++;
     });
+    unawaited(_syncAndConsumeReminders());
+  }
+
+  Future<void> _openDebts() async {
+    final uid = widget.uid;
+    final debts = uid == null ? null : widget.dependencies.debtsFor?.call(uid);
+    if (debts == null || _unconfirmedHome || _unconfirmedLog) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DebtManagementPage(
+          debts: debts,
+          readBalance: widget.dependencies.home.wallet.readBalance,
+          onChanged: _invalidate,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCustomReminders() async {
+    final uid = widget.uid;
+    final repo = uid == null
+        ? null
+        : widget.dependencies.remindersFor?.call(uid);
+    if (repo == null || _unconfirmedHome || _unconfirmedLog) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => CustomRemindersPage(
+          reminders: repo,
+          readBalance: widget.dependencies.home.wallet.readBalance,
+          notifications: _notices,
+          pendingIntent: _pending,
+          onChanged: _invalidate,
+          onRecordDebit: widget.ledger == null
+              ? null
+              : (prefill) async {
+                  _select(_Destination.home);
+                  if (!_unconfirmedHome && !_unconfirmedLog && mounted) {
+                    setState(() {
+                      _debitPrefill = DebitPrefill(
+                        token: _prefillSeq++,
+                        amountPaise: prefill.amountPaise,
+                        walletId: prefill.walletId,
+                        note: prefill.note,
+                        reminderId: prefill.reminderId,
+                        reminderOccurrenceKey: prefill.reminderOccurrenceKey,
+                        reminderTitle: prefill.reminderTitle,
+                      );
+                    });
+                  }
+                },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openManageWallets() async {
+    final uid = widget.uid;
+    final ledger = widget.ledger;
+    final manager = uid == null
+        ? null
+        : widget.dependencies.walletManagerFor?.call(uid);
+    if (ledger == null ||
+        manager == null ||
+        _unconfirmedHome ||
+        _unconfirmedLog) {
+      return;
+    }
+    final reminders = uid == null
+        ? null
+        : widget.dependencies.remindersFor?.call(uid);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ManageWalletsPage(
+          readBalance: widget.dependencies.home.wallet.readBalance,
+          ledger: ledger,
+          walletManager: manager,
+          reminders: reminders,
+          onChanged: _invalidate,
+        ),
+      ),
+    );
   }
 
   Widget _destinationIcon(_Destination destination, {required bool selected}) {
@@ -312,6 +445,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               viewModel: widget.dependencies.home,
               onVerifiedBalance: _notifyBalances,
               debitRequest: _debitRequest,
+              debitPrefill: _debitPrefill,
               onPendingOperation: _notifyRecovery,
               hasSampleData: widget.dependencies.hasSampleData,
               ledger: widget.ledger,
@@ -324,6 +458,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               onUnconfirmed: (pending) =>
                   setState(() => _unconfirmedHome = pending),
               onProfile: () => _select(_Destination.settings, profile: true),
+              onManageWallets:
+                  widget.uid == null ||
+                      widget.ledger == null ||
+                      widget.dependencies.walletManagerFor == null
+                  ? null
+                  : _openManageWallets,
+              debts: widget.uid == null
+                  ? null
+                  : widget.dependencies.debtsFor?.call(widget.uid!),
+              onOpenDebts:
+                  widget.uid == null || widget.dependencies.debtsFor == null
+                  ? null
+                  : _openDebts,
               onViewLogs: () => _select(_Destination.logs),
               onLedgerChanged: () => _invalidate(home: false),
               monthlySnapshot: _monthly,
@@ -371,6 +518,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               financialExport: widget.uid == null
                   ? null
                   : widget.dependencies.exportFor?.call(widget.uid!),
+              readBalance: widget.dependencies.home.wallet.readBalance,
+              ledger: widget.ledger,
+              walletManager: widget.uid == null
+                  ? null
+                  : widget.dependencies.walletManagerFor?.call(widget.uid!),
+              reminders: widget.uid == null
+                  ? null
+                  : widget.dependencies.remindersFor?.call(widget.uid!),
+              onWalletsChanged: _invalidate,
+              onCustomReminders:
+                  widget.uid == null || widget.dependencies.remindersFor == null
+                  ? null
+                  : _openCustomReminders,
               active: _selected == _Destination.settings,
               readProfile: widget.readProfile,
               saveProfile: widget.saveProfile == null

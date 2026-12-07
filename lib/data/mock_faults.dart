@@ -5,6 +5,7 @@ import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
+import '../features/wallets/wallets.dart';
 
 enum MockCommitFault {
   none('Normal'),
@@ -287,4 +288,91 @@ class FaultInjectingLedgerRepository implements LedgerRepository {
     }
     return _inner.fetchPage(start: start, end: end, after: after, limit: limit);
   }
+}
+
+class FaultInjectingWalletManager implements WalletManagementRepository {
+  const FaultInjectingWalletManager(this._inner, this._faults);
+
+  final WalletManagementRepository _inner;
+  final MockFaultController _faults;
+
+  Future<T> _guard<T>(Future<T> Function() run) async {
+    await _faults.delayIfConfigured();
+    if (_faults.networkOffline) {
+      throw const LedgerFailure('No internet connection. Please try again.');
+    }
+    if (_faults.consumeReadFailure()) {
+      throw const LedgerFailure('Simulated wallet management failure.');
+    }
+    return run();
+  }
+
+  @override
+  Future<void> addDigitalWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    int openingBalancePaise = 0,
+    WalletIcon icon = WalletIcon.bank,
+    WalletColor color = WalletColor.indigo,
+  }) => _guard(
+    () => _inner.addDigitalWallet(
+      operationId: operationId,
+      walletId: walletId,
+      name: name,
+      openingBalancePaise: openingBalancePaise,
+      icon: icon,
+      color: color,
+    ),
+  );
+
+  @override
+  Future<void> updateDigitalWallet({
+    required String operationId,
+    required String walletId,
+    required String name,
+    required WalletIcon icon,
+    required WalletColor color,
+  }) => _guard(
+    () => _inner.updateDigitalWallet(
+      operationId: operationId,
+      walletId: walletId,
+      name: name,
+      icon: icon,
+      color: color,
+    ),
+  );
+
+  @override
+  Future<void> reorderDigitalWallets({
+    required String operationId,
+    required List<String> orderedIds,
+  }) => _guard(
+    () => _inner.reorderDigitalWallets(
+      operationId: operationId,
+      orderedIds: orderedIds,
+    ),
+  );
+
+  @override
+  Future<void> archiveDigitalWallet({
+    required String operationId,
+    required String walletId,
+  }) => _guard(
+    () => _inner.archiveDigitalWallet(
+      operationId: operationId,
+      walletId: walletId,
+    ),
+  );
+
+  @override
+  Future<void> restoreDigitalWallet({
+    required String operationId,
+    required String walletId,
+  }) => _guard(
+    () => _inner.restoreDigitalWallet(
+      operationId: operationId,
+      walletId: walletId,
+    ),
+  );
 }

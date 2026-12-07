@@ -54,12 +54,14 @@ class _ReversalSheetState extends State<ReversalSheet> {
     final result = planLedgerMutation(
       widget.intent,
       cashPaise: balance.cashPaise,
-      digitalPaise: balance.digitalPaise,
+      digitalBalances: balance.activeDigitalBalances,
       previous: widget.original,
     );
-    return widget.intent.wallet == WalletKind.cash
-        ? balance.cashPaise + result.cashDelta
-        : balance.digitalPaise + result.digitalDelta;
+    final wid = widget.intent.walletId;
+    return (balance.balanceFor(wid) ?? 0) +
+        (widget.intent.walletCategory == WalletKind.cash
+            ? result.cashDelta
+            : (result.digitalDeltas[wid] ?? 0));
   }
 
   Future<void> _submit() async {
@@ -106,8 +108,11 @@ class _ReversalSheetState extends State<ReversalSheet> {
           children: [
             Text(
               widget.showAmount
-                  ? '$amount · ${intent.wallet.label}'
-                  : intent.wallet.label,
+                  ? '$amount · ${intent.walletNameSnapshot ?? (intent.walletCategory == WalletKind.cash ? 'Cash' : 'Digital')}'
+                  : (intent.walletNameSnapshot ??
+                        (intent.walletCategory == WalletKind.cash
+                            ? 'Cash'
+                            : 'Digital')),
             ),
             if (original != null) ...[
               const SizedBox(height: TrackXSpace.s),

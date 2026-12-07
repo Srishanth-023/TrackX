@@ -51,6 +51,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           .firstOrNull ??
       ReportPeriod.general;
   DateTime _anchor = DateTime.now();
+  String? _walletFilter;
   Future<({CashFlowReport report, WalletBalance? balance})>? _result;
   final Map<String, CashFlowReport> _reportCache = {};
   WalletBalance? _cachedBalance;
@@ -88,8 +89,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     if (widget.active && _result == null) _result = _load()..ignore();
   }
 
-  String _cacheKey(ReportPeriod period, DateWindow window) =>
-      '${period.name}:${window.start.millisecondsSinceEpoch}:${window.end.millisecondsSinceEpoch}';
+  String _cacheKey(ReportPeriod period, DateWindow window, String? walletId) =>
+      '${period.name}:${window.start.millisecondsSinceEpoch}:${window.end.millisecondsSinceEpoch}:${walletId ?? 'all'}';
 
   void _storeCachedReport(String key, CashFlowReport report) {
     _reportCache.remove(key);
@@ -104,8 +105,9 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   }) async {
     final period = _period;
     final anchor = _anchor;
+    final walletFilter = _walletFilter;
     final window = reportWindow(period, anchor);
-    final key = _cacheKey(period, window);
+    final key = _cacheKey(period, window, walletFilter);
     if (!forceRefresh && _balanceLoaded && _reportCache.containsKey(key)) {
       return (report: _reportCache[key]!, balance: _cachedBalance);
     }
@@ -113,6 +115,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     bool isCurrent() => mounted && widget.active && generation == _generation;
     _loading = true;
     try {
+      final balance = (!forceRefresh && _balanceLoaded)
+          ? _cachedBalance
+          : await widget.home.wallet.readBalance();
+      if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
+      _cachedBalance = balance;
+      _balanceLoaded = true;
       final report = (!forceRefresh && _reportCache.containsKey(key))
           ? _reportCache[key]!
           : await loadCashFlow(
@@ -120,16 +128,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               period,
               anchor,
               isCurrent: isCurrent,
+              walletId: walletFilter,
+              balance: balance,
             );
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
       _storeCachedReport(key, report);
-      final balance = (!forceRefresh && _balanceLoaded)
-          ? _cachedBalance
-          : await widget.home.wallet.readBalance();
-      if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
-      _cachedBalance = balance;
-      _balanceLoaded = true;
-      if (period == ReportPeriod.monthly &&
+      if (walletFilter == null &&
+          period == ReportPeriod.monthly &&
           report.window.contains(DateTime.now())) {
         widget.onMonthlySnapshot?.call(report);
       }
@@ -143,11 +148,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     ReportPeriod period,
     DateTime anchor, {
     bool forceRefresh = false,
+    String? walletFilter,
+    bool updateWalletFilter = false,
   }) {
     final periodChanged = _period != period;
     setState(() {
       _period = period;
       _anchor = anchor;
+      if (updateWalletFilter) _walletFilter = walletFilter;
       _result = _load(forceRefresh: forceRefresh)..ignore();
     });
     if (periodChanged) widget.onPeriodChanged?.call(period);
@@ -267,7 +275,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             final result = snapshot.data;
             if (result == null) {
               final error = snapshot.error;
-              final cached = _reportCache[_cacheKey(_period, window)];
+              final cached =
+                  _reportCache[_cacheKey(_period, window, _walletFilter)];
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -294,6 +303,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       report: cached,
                       balance: _cachedBalance,
                       onRecordTransaction: null,
+                      onSelectWallet: (walletId) => _change(
+                        _period,
+                        _anchor,
+                        walletFilter: walletId,
+                        updateWalletFilter: true,
+                      ),
                     ),
                   ],
                 ],
@@ -304,6 +319,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               report: result.report,
               balance: result.balance,
               onRecordTransaction: widget.onRecordTransaction,
+              onSelectWallet: (walletId) => _change(
+                _period,
+                _anchor,
+                walletFilter: walletId,
+                updateWalletFilter: true,
+              ),
             );
           },
         ),
@@ -318,9 +339,11 @@ class _CashFlowContent extends StatelessWidget {
     required this.report,
     required this.balance,
     this.onRecordTransaction,
+    this.onSelectWallet,
   });
 
   final VoidCallback? onRecordTransaction;
+  final ValueChanged<String?>? onSelectWallet;
   final ReportPeriod period;
   final CashFlowReport report;
   final WalletBalance? balance;
@@ -341,9 +364,42 @@ class _CashFlowContent extends StatelessWidget {
     final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final palette = TrackXColors.of(context);
     final hasActivity = report.creditPaise != 0 || report.debitPaise != 0;
+    final wallet = balance;
+    final showMultiWallet =
+        wallet != null &&
+        (!wallet.isSingleDigital ||
+            wallet.archivedWallets.isNotEmpty ||
+            report.walletBreakdown.length > 2 ||
+            report.walletFilter != null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showMultiWallet && onSelectWallet != null) ...[
+          Wrap(
+            spacing: TrackXSpace.s,
+            runSpacing: TrackXSpace.xs,
+            children: [
+              ChoiceChip(
+                label: const Text('All wallets'),
+                selected: report.walletFilter == null,
+                onSelected: (selected) {
+                  if (selected) onSelectWallet!(null);
+                },
+              ),
+              for (final stat in report.walletBreakdown)
+                ChoiceChip(
+                  label: Text(
+                    stat.archived ? '${stat.label} (Archived)' : stat.label,
+                  ),
+                  selected: report.walletFilter == stat.walletId,
+                  onSelected: (selected) {
+                    if (selected) onSelectWallet!(stat.walletId);
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: TrackXSpace.m),
+        ],
         FinancePanel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -381,6 +437,12 @@ class _CashFlowContent extends StatelessWidget {
                   report.transfers == 1
                       ? '1 internal transfer excluded from cash flow.'
                       : '${report.transfers} internal transfers excluded from cash flow.',
+                ),
+              ],
+              if (report.lentPaise > 0 || report.recoveredPaise > 0) ...[
+                const SizedBox(height: TrackXSpace.s),
+                Text(
+                  'Debt activity · Lent ${formatRupees(report.lentPaise)} · Recovered ${formatRupees(report.recoveredPaise)} (excluded from income & expenses).',
                 ),
               ],
             ],
@@ -474,6 +536,32 @@ class _CashFlowContent extends StatelessWidget {
           digitalDebitPaise: report.digitalDebitPaise,
           onRecordTransaction: onRecordTransaction,
         ),
+        if (wallet != null && !wallet.isSingleDigital) ...[
+          const SizedBox(height: TrackXSpace.l),
+          const FinanceHeading(
+            'Wallet distribution',
+            description: 'Cash and individual Digital wallets',
+          ),
+          const SizedBox(height: TrackXSpace.s),
+          MultiWalletDistributionCard(
+            balance: wallet,
+            onRecordTransaction: onRecordTransaction,
+          ),
+        ],
+        if (showMultiWallet && report.walletBreakdown.isNotEmpty) ...[
+          const SizedBox(height: TrackXSpace.l),
+          const FinanceHeading(
+            'Wallet comparison',
+            description: 'Period credits, debits, and net flow by wallet',
+          ),
+          const SizedBox(height: TrackXSpace.s),
+          WalletComparisonCard(
+            breakdown: report.walletBreakdown,
+            selectedWalletId: report.walletFilter,
+            onSelectWallet: onSelectWallet,
+            onRecordTransaction: onRecordTransaction,
+          ),
+        ],
       ],
     );
   }
