@@ -13,6 +13,7 @@ import '../debts/debts.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 import '../ledger/reversal_sheet.dart';
+import '../tutorial/tutorial_models.dart';
 import '../wallets/wallets.dart';
 import 'home_view_model.dart';
 
@@ -58,6 +59,9 @@ class HomePage extends StatefulWidget {
     this.onViewLogs,
     this.onLedgerChanged,
     this.monthlySnapshot,
+    this.tutorialKeyFor,
+    this.onTutorialModalChanged,
+    this.onTutorialSnackBarChanged,
   });
 
   final HomeViewModel viewModel;
@@ -79,6 +83,9 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onViewLogs;
   final VoidCallback? onLedgerChanged;
   final ValueNotifier<CashFlowReport?>? monthlySnapshot;
+  final GlobalKey Function(TutorialTargetId)? tutorialKeyFor;
+  final ValueChanged<bool>? onTutorialModalChanged;
+  final ValueChanged<bool>? onTutorialSnackBarChanged;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -211,6 +218,7 @@ class _HomePageState extends State<HomePage> {
     final debts = widget.debts;
     if (_editing || widget.blockedByOtherOperation || debts == null) return;
     _editing = true;
+    widget.onTutorialModalChanged?.call(true);
     try {
       final saved = await showCreateDebtSheet(
         context: context,
@@ -224,6 +232,7 @@ class _HomePageState extends State<HomePage> {
       }
     } finally {
       _editing = false;
+      widget.onTutorialModalChanged?.call(false);
     }
   }
 
@@ -263,6 +272,7 @@ class _HomePageState extends State<HomePage> {
     final selectedWalletId = balance != null && balance.isActiveWallet(walletId)
         ? walletId
         : cashWalletId;
+    widget.onTutorialModalChanged?.call(true);
     try {
       await showFinanceSheet<bool>(
         context: context,
@@ -288,6 +298,7 @@ class _HomePageState extends State<HomePage> {
       );
     } finally {
       _editing = false;
+      widget.onTutorialModalChanged?.call(false);
     }
     final intent = committed;
     if (!mounted || intent == null) return;
@@ -307,6 +318,7 @@ class _HomePageState extends State<HomePage> {
         (isCashWalletId(saved.walletId) ? 'Cash' : 'Digital');
     final messenger = ScaffoldMessenger.of(context);
     messenger.clearSnackBars();
+    widget.onTutorialSnackBarChanged?.call(true);
     final notice = messenger.showSnackBar(
       SnackBar(
         content: Text('$label$amount $direction $walletName.'),
@@ -341,7 +353,10 @@ class _HomePageState extends State<HomePage> {
     _undoMessenger = messenger;
     _undoNotice = notice;
     notice.closed.then((_) {
-      if (identical(_undoNotice, notice)) _undoNotice = null;
+      if (identical(_undoNotice, notice)) {
+        _undoNotice = null;
+        if (mounted) widget.onTutorialSnackBarChanged?.call(false);
+      }
     });
   }
 
@@ -485,6 +500,9 @@ class _HomePageState extends State<HomePage> {
                       )
                     else if (balance != null) ...[
                       RepaintBoundary(
+                        key: widget.tutorialKeyFor?.call(
+                          TutorialTargetId.totalBalanceBanner,
+                        ),
                         child: _HeroBalance(
                           balance: balance,
                           visible: _showBalance,
@@ -502,175 +520,186 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       const SizedBox(height: TrackXSpace.l),
-                      FinanceHeading(
-                        'Wallets',
-                        action:
-                            balance.isMultiWallet &&
-                                widget.onManageWallets != null
-                            ? TextButton(
-                                onPressed: widget.onManageWallets,
-                                child: const Text('Manage'),
-                              )
-                            : null,
-                      ),
-                      const SizedBox(height: TrackXSpace.s),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final narrow =
-                              constraints.maxWidth < 310 ||
-                              MediaQuery.textScalerOf(context).scale(14) > 18;
-                          final cashCard = _WalletCard(
-                            label: 'Cash',
-                            icon: Icons.payments_outlined,
-                            paise: balance.cashPaise,
-                            visible: _showBalance,
-                            onEdit: canWrite
-                                ? () => _open(
-                                    EntryKind.adjustment,
-                                    walletId: cashWalletId,
-                                    balance: balance,
+                      Column(
+                        key: widget.tutorialKeyFor?.call(
+                          TutorialTargetId.walletsSection,
+                        ),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          FinanceHeading(
+                            'Wallets',
+                            action:
+                                balance.isMultiWallet &&
+                                    widget.onManageWallets != null
+                                ? TextButton(
+                                    onPressed: widget.onManageWallets,
+                                    child: const Text('Manage'),
                                   )
                                 : null,
-                          );
-                          if (balance.isSingleDigital) {
-                            final onlyDigital = balance.primaryDigital;
-                            final digitalCard = _WalletCard(
-                              label: onlyDigital.name,
-                              icon:
-                                  onlyDigital.icon == WalletIcon.bank &&
-                                      onlyDigital.name == 'Digital'
-                                  ? Icons.account_balance_wallet_outlined
-                                  : onlyDigital.icon.iconData,
-                              paise: onlyDigital.balancePaise,
-                              visible: _showBalance,
-                              onEdit: canWrite
-                                  ? () => _open(
-                                      EntryKind.adjustment,
-                                      walletId: onlyDigital.id,
-                                      balance: balance,
-                                    )
-                                  : null,
-                            );
-                            if (narrow) {
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  cashCard,
-                                  const SizedBox(height: TrackXSpace.s),
-                                  digitalCard,
-                                ],
-                              );
-                            }
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: cashCard),
-                                const SizedBox(width: TrackXSpace.m),
-                                Expanded(child: digitalCard),
-                              ],
-                            );
-                          }
-
-                          final reduceMotion = MediaQuery.disableAnimationsOf(
-                            context,
-                          );
-                          final combinedDigitalCard = _WalletCard(
-                            label: 'Digital',
-                            countBadge: '${balance.digitalWallets.length}',
-                            icon: Icons.account_balance_wallet_outlined,
-                            paise: balance.digitalPaise,
-                            visible: _showBalance,
-                            expanded: _digitalExpanded,
-                            reduceMotion: reduceMotion,
-                            onTap: () => setState(
-                              () => _digitalExpanded = !_digitalExpanded,
-                            ),
-                          );
-                          final digitalCards = [
-                            for (final dw in balance.digitalWallets)
-                              _WalletCard(
-                                label: dw.name,
-                                icon: dw.icon.iconData,
-                                accent: dw.color.resolve(theme.brightness),
-                                paise: dw.balancePaise,
+                          ),
+                          const SizedBox(height: TrackXSpace.s),
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final narrow =
+                                  constraints.maxWidth < 310 ||
+                                  MediaQuery.textScalerOf(context).scale(14) >
+                                      18;
+                              final cashCard = _WalletCard(
+                                label: 'Cash',
+                                icon: Icons.payments_outlined,
+                                paise: balance.cashPaise,
                                 visible: _showBalance,
-                                compact: true,
                                 onEdit: canWrite
                                     ? () => _open(
                                         EntryKind.adjustment,
-                                        walletId: dw.id,
+                                        walletId: cashWalletId,
                                         balance: balance,
                                       )
                                     : null,
-                              ),
-                          ];
-                          Widget pairRow(Widget left, [Widget? right]) =>
-                              narrow || right == null
-                              ? Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    left,
-                                    if (right != null) ...[
+                              );
+                              if (balance.isSingleDigital) {
+                                final onlyDigital = balance.primaryDigital;
+                                final digitalCard = _WalletCard(
+                                  label: onlyDigital.name,
+                                  icon:
+                                      onlyDigital.icon == WalletIcon.bank &&
+                                          onlyDigital.name == 'Digital'
+                                      ? Icons.account_balance_wallet_outlined
+                                      : onlyDigital.icon.iconData,
+                                  paise: onlyDigital.balancePaise,
+                                  visible: _showBalance,
+                                  onEdit: canWrite
+                                      ? () => _open(
+                                          EntryKind.adjustment,
+                                          walletId: onlyDigital.id,
+                                          balance: balance,
+                                        )
+                                      : null,
+                                );
+                                if (narrow) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      cashCard,
                                       const SizedBox(height: TrackXSpace.s),
-                                      right,
+                                      digitalCard,
                                     ],
-                                  ],
-                                )
-                              : Row(
+                                  );
+                                }
+                                return Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(child: left),
+                                    Expanded(child: cashCard),
                                     const SizedBox(width: TrackXSpace.m),
-                                    Expanded(child: right),
+                                    Expanded(child: digitalCard),
                                   ],
                                 );
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              pairRow(cashCard, combinedDigitalCard),
-                              AnimatedSize(
-                                duration: reduceMotion
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 240),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: _digitalExpanded
-                                    ? Padding(
-                                        padding: const EdgeInsets.only(
-                                          top: TrackXSpace.m,
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            for (
-                                              var i = 0;
-                                              i < digitalCards.length;
-                                              i += narrow ? 1 : 2
-                                            ) ...[
-                                              pairRow(
-                                                digitalCards[i],
-                                                !narrow &&
-                                                        i + 1 <
-                                                            digitalCards.length
-                                                    ? digitalCards[i + 1]
-                                                    : null,
-                                              ),
-                                              if (i + (narrow ? 1 : 2) <
-                                                  digitalCards.length)
-                                                const SizedBox(
-                                                  height: TrackXSpace.s,
-                                                ),
-                                            ],
-                                          ],
-                                        ),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                            ],
-                          );
-                        },
+                              }
+
+                              final reduceMotion =
+                                  MediaQuery.disableAnimationsOf(context);
+                              final combinedDigitalCard = _WalletCard(
+                                label: 'Digital',
+                                countBadge: '${balance.digitalWallets.length}',
+                                icon: Icons.account_balance_wallet_outlined,
+                                paise: balance.digitalPaise,
+                                visible: _showBalance,
+                                expanded: _digitalExpanded,
+                                reduceMotion: reduceMotion,
+                                onTap: () => setState(
+                                  () => _digitalExpanded = !_digitalExpanded,
+                                ),
+                              );
+                              final digitalCards = [
+                                for (final dw in balance.digitalWallets)
+                                  _WalletCard(
+                                    label: dw.name,
+                                    icon: dw.icon.iconData,
+                                    accent: dw.color.resolve(theme.brightness),
+                                    paise: dw.balancePaise,
+                                    visible: _showBalance,
+                                    compact: true,
+                                    onEdit: canWrite
+                                        ? () => _open(
+                                            EntryKind.adjustment,
+                                            walletId: dw.id,
+                                            balance: balance,
+                                          )
+                                        : null,
+                                  ),
+                              ];
+                              Widget pairRow(Widget left, [Widget? right]) =>
+                                  narrow || right == null
+                                  ? Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        left,
+                                        if (right != null) ...[
+                                          const SizedBox(height: TrackXSpace.s),
+                                          right,
+                                        ],
+                                      ],
+                                    )
+                                  : Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: left),
+                                        const SizedBox(width: TrackXSpace.m),
+                                        Expanded(child: right),
+                                      ],
+                                    );
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  pairRow(cashCard, combinedDigitalCard),
+                                  AnimatedSize(
+                                    duration: reduceMotion
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 240),
+                                    curve: Curves.easeOutCubic,
+                                    alignment: Alignment.topCenter,
+                                    child: _digitalExpanded
+                                        ? Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: TrackXSpace.m,
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                for (
+                                                  var i = 0;
+                                                  i < digitalCards.length;
+                                                  i += narrow ? 1 : 2
+                                                ) ...[
+                                                  pairRow(
+                                                    digitalCards[i],
+                                                    !narrow &&
+                                                            i + 1 <
+                                                                digitalCards
+                                                                    .length
+                                                        ? digitalCards[i + 1]
+                                                        : null,
+                                                  ),
+                                                  if (i + (narrow ? 1 : 2) <
+                                                      digitalCards.length)
+                                                    const SizedBox(
+                                                      height: TrackXSpace.s,
+                                                    ),
+                                                ],
+                                              ],
+                                            ),
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
                       ),
                       if (widget.ledger != null) ...[
                         const SizedBox(height: TrackXSpace.s),
@@ -683,6 +712,9 @@ class _HomePageState extends State<HomePage> {
                             children: [
                               if (widget.debts != null)
                                 OutlinedButton.icon(
+                                  key: widget.tutorialKeyFor?.call(
+                                    TutorialTargetId.debtAndReceiveSection,
+                                  ),
                                   onPressed: canWrite
                                       ? () => _openDebt(balance)
                                       : null,
@@ -690,6 +722,9 @@ class _HomePageState extends State<HomePage> {
                                   label: const Text('Debt'),
                                 ),
                               OutlinedButton.icon(
+                                key: widget.tutorialKeyFor?.call(
+                                  TutorialTargetId.transferButton,
+                                ),
                                 onPressed: canWrite
                                     ? () => _open(
                                         EntryKind.transfer,
@@ -838,6 +873,9 @@ class _HomePageState extends State<HomePage> {
                       children: [
                         Expanded(
                           child: _QuickAction(
+                            key: widget.tutorialKeyFor?.call(
+                              TutorialTargetId.creditButton,
+                            ),
                             kind: EntryKind.credit,
                             onPressed: canWrite
                                 ? () =>
@@ -848,6 +886,9 @@ class _HomePageState extends State<HomePage> {
                         const SizedBox(width: TrackXSpace.m),
                         Expanded(
                           child: _QuickAction(
+                            key: widget.tutorialKeyFor?.call(
+                              TutorialTargetId.debitButton,
+                            ),
                             kind: EntryKind.debit,
                             onPressed: canWrite && balance.totalPaise > 0
                                 ? () => _open(EntryKind.debit, balance: balance)
@@ -876,7 +917,7 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _QuickAction extends StatelessWidget {
-  const _QuickAction({required this.kind, required this.onPressed});
+  const _QuickAction({super.key, required this.kind, required this.onPressed});
 
   final EntryKind kind;
   final VoidCallback? onPressed;

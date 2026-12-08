@@ -18,6 +18,9 @@ import '../onboarding/auth_landing.dart';
 import '../onboarding/auth_session.dart';
 import '../reminders/reminders.dart';
 import '../security/app_security.dart';
+import '../tutorial/help_tutorials_page.dart';
+import '../tutorial/tutorial_feature_sheet.dart';
+import '../tutorial/tutorial_models.dart';
 import '../wallets/manage_wallets_page.dart';
 import '../wallets/wallets.dart';
 import 'app_security_section.dart';
@@ -59,6 +62,10 @@ class SettingsPage extends StatefulWidget {
     this.onCustomReminders,
     this.security,
     this.sessions,
+    this.tutorialPersonalizeKey,
+    this.onReplayWalkthrough,
+    this.availableFeatureTutorials,
+    this.onFeatureTutorial,
   });
 
   final bool active;
@@ -89,6 +96,11 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? onCustomReminders;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
+  final GlobalKey? tutorialPersonalizeKey;
+  final VoidCallback? onReplayWalkthrough;
+  final Set<FeatureTutorialId>? availableFeatureTutorials;
+  final Future<void> Function(BuildContext, FeatureTutorialId)?
+  onFeatureTutorial;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -157,7 +169,16 @@ class _SettingsPageState extends State<SettingsPage> {
         (!oldWidget.active || widget.updates != oldWidget.updates)) {
       _checkUpdatesAfterFrame();
     }
-    if (widget.profileRevision != oldWidget.profileRevision) {
+    final enteringTutorial =
+        widget.tutorialPersonalizeKey != null &&
+        oldWidget.tutorialPersonalizeKey == null;
+    final activatingTutorialTab =
+        widget.tutorialPersonalizeKey != null &&
+        widget.active &&
+        !oldWidget.active;
+    if (widget.profileRevision != oldWidget.profileRevision ||
+        enteringTutorial ||
+        activatingTutorialTab) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
       });
@@ -314,12 +335,20 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => ManageWalletsPage(
-          readBalance: readBalance,
-          ledger: ledger,
-          walletManager: manager,
-          reminders: widget.reminders,
-          onChanged: widget.onWalletsChanged,
+        builder: (_) => FeatureTutorialHost(
+          onEnter: widget.onFeatureTutorial == null
+              ? null
+              : (ctx) => widget.onFeatureTutorial!(
+                  ctx,
+                  FeatureTutorialId.walletsAndBalances,
+                ),
+          child: ManageWalletsPage(
+            readBalance: readBalance,
+            ledger: ledger,
+            walletManager: manager,
+            reminders: widget.reminders,
+            onChanged: widget.onWalletsChanged,
+          ),
         ),
       ),
     );
@@ -335,9 +364,17 @@ class _SettingsPageState extends State<SettingsPage> {
       final build = info.build ?? 'unknown';
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => FinancialExportPage(
-            source: source,
-            appVersion: version == null ? 'unknown' : '$version+$build',
+          builder: (_) => FeatureTutorialHost(
+            onEnter: widget.onFeatureTutorial == null
+                ? null
+                : (ctx) => widget.onFeatureTutorial!(
+                    ctx,
+                    FeatureTutorialId.exportAndBackup,
+                  ),
+            child: FinancialExportPage(
+              source: source,
+              appVersion: version == null ? 'unknown' : '$version+$build',
+            ),
           ),
         ),
       );
@@ -512,45 +549,48 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: TrackXSpace.l),
         if (widget.onAppearance != null)
-          _SettingsSection(
-            title: 'Personalization',
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const ListTile(
-                    leading: Icon(Icons.palette_outlined),
-                    title: Text('Appearance'),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      TrackXSpace.l,
-                      0,
-                      TrackXSpace.l,
-                      TrackXSpace.s,
+          KeyedSubtree(
+            key: widget.tutorialPersonalizeKey,
+            child: _SettingsSection(
+              title: 'Personalization',
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const ListTile(
+                      leading: Icon(Icons.palette_outlined),
+                      title: Text('Appearance'),
                     ),
-                    child: Wrap(
-                      spacing: TrackXSpace.s,
-                      runSpacing: TrackXSpace.xs,
-                      children: [
-                        for (final (mode, label) in [
-                          (ThemeMode.light, 'Light'),
-                          (ThemeMode.dark, 'Dark'),
-                          (ThemeMode.system, 'System'),
-                        ])
-                          ChoiceChip(
-                            label: Text(label),
-                            selected: widget.appearance == mode,
-                            onSelected: (selected) {
-                              if (selected) widget.onAppearance?.call(mode);
-                            },
-                          ),
-                      ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        TrackXSpace.l,
+                        0,
+                        TrackXSpace.l,
+                        TrackXSpace.s,
+                      ),
+                      child: Wrap(
+                        spacing: TrackXSpace.s,
+                        runSpacing: TrackXSpace.xs,
+                        children: [
+                          for (final (mode, label) in [
+                            (ThemeMode.light, 'Light'),
+                            (ThemeMode.dark, 'Dark'),
+                            (ThemeMode.system, 'System'),
+                          ])
+                            ChoiceChip(
+                              label: Text(label),
+                              selected: widget.appearance == mode,
+                              onSelected: (selected) {
+                                if (selected) widget.onAppearance?.call(mode);
+                              },
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         const _SettingsSection(
           title: 'General preferences',
@@ -635,6 +675,7 @@ class _SettingsPageState extends State<SettingsPage> {
             sessions: widget.sessions,
             email: widget.email,
             onSignOut: widget.signOut,
+            onFeatureTutorial: widget.onFeatureTutorial,
           ),
         _SettingsSection(
           title: 'Security and privacy',
@@ -696,6 +737,38 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
             ],
           ),
+        _SettingsSection(
+          title: 'Help & tutorials',
+          children: [
+            if (widget.onReplayWalkthrough case final replay?)
+              ListTile(
+                leading: const Icon(Icons.explore_outlined),
+                title: const Text('Application walkthrough'),
+                subtitle: const Text(
+                  'Replay the complete introductory tutorial',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                enabled: !widget.hasUnconfirmedOperation,
+                onTap: widget.hasUnconfirmedOperation ? null : replay,
+              ),
+            ListTile(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text('Feature tutorials & quick start'),
+              subtitle: const Text(
+                'Wallets, transactions, debts, reminders, security & export',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => HelpTutorialsPage(
+                    onReplayWalkthrough: widget.onReplayWalkthrough ?? () {},
+                    availableFeatures: widget.availableFeatureTutorials,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
         if (widget.updates case final updates?) ...[
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),

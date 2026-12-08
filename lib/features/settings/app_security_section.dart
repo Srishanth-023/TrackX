@@ -5,6 +5,7 @@ import '../../app/trackx_theme.dart';
 import '../onboarding/auth_session.dart';
 import '../security/app_security.dart';
 import '../security/pin_flow_page.dart';
+import '../tutorial/tutorial_models.dart';
 
 class AppSecuritySection extends StatefulWidget {
   const AppSecuritySection({
@@ -13,12 +14,15 @@ class AppSecuritySection extends StatefulWidget {
     this.sessions,
     this.email,
     this.onSignOut,
+    this.onFeatureTutorial,
   });
 
   final AppSecurityController controller;
   final AuthSessionRepository? sessions;
   final String? email;
   final Future<void> Function()? onSignOut;
+  final Future<void> Function(BuildContext, FeatureTutorialId)?
+  onFeatureTutorial;
 
   @override
   State<AppSecuritySection> createState() => _AppSecuritySectionState();
@@ -50,6 +54,11 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
     setState(() => _busy = true);
     try {
       if (enable) {
+        await widget.onFeatureTutorial?.call(
+          context,
+          FeatureTutorialId.security,
+        );
+        if (!mounted) return;
         final created = await showPinCreationFlow(
           context,
           onSavePin: widget.controller.setupPinAndUnlock,
@@ -77,6 +86,13 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
     setState(() => _busy = true);
     try {
       final state = widget.controller.state;
+      if (!state.appLockEnabled || !state.hasPin) {
+        await widget.onFeatureTutorial?.call(
+          context,
+          FeatureTutorialId.security,
+        );
+        if (!mounted) return;
+      }
       final saved = state.appLockEnabled && state.hasPin
           ? await showChangePinFlow(
               context,

@@ -313,6 +313,52 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        val tutorialPrefs = getSharedPreferences("trackx_tutorial", MODE_PRIVATE)
+        MethodChannel(messenger, "trackx/tutorial").setMethodCallHandler { call, result ->
+            if (call.method == "clearAllMockForTestingReset") {
+                if (packageName != "com.srishanth.trackx.testing") {
+                    result.error("tutorial", "Not permitted outside testing.", null)
+                    return@setMethodCallHandler
+                }
+                tutorialPrefs.edit().clear().apply()
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            val scope = call.argument<String>("scope")
+            val uid = call.argument<String>("uid")
+            if (scope.isNullOrEmpty() || uid.isNullOrEmpty()) {
+                result.error("tutorial", "Missing account scope.", null)
+                return@setMethodCallHandler
+            }
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest("$scope/$uid".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            when (call.method) {
+                "read" -> {
+                    val raw = try {
+                        tutorialPrefs.getString(key, null)
+                    } catch (_: ClassCastException) {
+                        null
+                    }
+                    result.success(raw)
+                }
+                "write" -> {
+                    val payload = call.argument<String>("payload")
+                    if (payload != null && payload.length <= 4096) {
+                        tutorialPrefs.edit().putString(key, payload).apply()
+                        result.success(null)
+                    } else {
+                        result.error("tutorial", "Invalid tutorial payload.", null)
+                    }
+                }
+                "clear" -> {
+                    tutorialPrefs.edit().remove(key).apply()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         val store = PendingLedgerStorage(applicationContext.noBackupFilesDir)
         MethodChannel(
             messenger, "trackx/pending-ledger", StandardMethodCodec.INSTANCE,

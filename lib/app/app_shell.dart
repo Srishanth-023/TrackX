@@ -23,6 +23,11 @@ import '../features/home/home_view_model.dart';
 import '../core/reporting_time.dart';
 import 'finance_widgets.dart';
 import '../features/settings/settings_page.dart';
+import '../features/tutorial/tutorial_controller.dart';
+import '../features/tutorial/tutorial_feature_sheet.dart';
+import '../features/tutorial/tutorial_models.dart';
+import '../features/tutorial/tutorial_overlay.dart';
+import '../features/tutorial/tutorial_storage.dart';
 import '../features/wallets/manage_wallets_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
@@ -59,6 +64,8 @@ class AppShell extends StatefulWidget {
     this.updates,
     this.security,
     this.sessions,
+    this.tutorialStorage,
+    this.tutorialScope,
   });
 
   final AppDependencies dependencies;
@@ -78,6 +85,8 @@ class AppShell extends StatefulWidget {
   final AppUpdates? updates;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
+  final TutorialStorage? tutorialStorage;
+  final String? tutorialScope;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -96,6 +105,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _prefillSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
   late bool _wasLocked = widget.security?.isLocked ?? false;
+  late final TutorialController _tutorial = TutorialController(
+    storage: widget.tutorialStorage,
+    onNavigateToTab: (index) {
+      if (mounted && index >= 0 && index < _Destination.values.length) {
+        _select(_Destination.values[index]);
+      }
+    },
+    onSandboxChanged: () {
+      if (mounted) _invalidate();
+    },
+  );
 
   void _onSecurityChanged() {
     final nowLocked = widget.security?.isLocked ?? false;
@@ -110,6 +130,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     widget.security?.addListener(_onSecurityChanged);
+    _tutorial.configureCapabilities(
+      multiWallet:
+          widget.uid != null && widget.dependencies.walletManagerFor != null,
+      hasDebts: widget.uid != null && widget.dependencies.debtsFor != null,
+      hasCustomReminders:
+          widget.uid != null && widget.dependencies.remindersFor != null,
+      hasSecurity: widget.security != null,
+      hasExport: widget.uid != null && widget.dependencies.exportFor != null,
+    );
+    if (widget.uid != null && widget.tutorialStorage != null) {
+      unawaited(
+        _tutorial.bindAccount(
+          widget.tutorialScope ??
+              widget.dependencies.environment?.name ??
+              'app',
+          widget.uid!,
+        ),
+      );
+    }
     final notices = _notices;
     if (notices == null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -167,6 +206,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _notifyBalances(WalletBalance balance) {
+    if (_tutorial.isWalkthroughActive) return;
     if (!balance.confirmed || _unconfirmedHome || _unconfirmedLog) return;
     unawaited(
       _notices?.call<void>('wallets', {
@@ -177,6 +217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _notifyRecovery(LedgerIntent? intent) {
+    if (_tutorial.isWalkthroughActive) return;
     _pending = intent;
     unawaited(
       _notices?.call<void>('recovery', {'operation': intent?.operationId}),
@@ -302,6 +343,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _tutorial.dispose();
     widget.security?.removeListener(_onSecurityChanged);
     if (_notices != null) {
       WidgetsBinding.instance.removeObserver(this);
@@ -352,15 +394,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _openDebts() async {
+    if (_tutorial.isWalkthroughActive && _tutorial.sandbox != null) {
+      _tutorial.setInteractiveModalOpen(true);
+      try {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => DebtManagementPage(
+              debts: _tutorial.sandbox!,
+              readBalance: _tutorial.sandbox!.readBalance,
+              onChanged: _invalidate,
+            ),
+          ),
+        );
+      } finally {
+        _tutorial.setInteractiveModalOpen(false);
+      }
+      return;
+    }
     final uid = widget.uid;
     final debts = uid == null ? null : widget.dependencies.debtsFor?.call(uid);
     if (debts == null || _unconfirmedHome || _unconfirmedLog) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => DebtManagementPage(
-          debts: debts,
-          readBalance: widget.dependencies.home.wallet.readBalance,
-          onChanged: _invalidate,
+        builder: (_) => FeatureTutorialHost(
+          onEnter: widget.tutorialStorage == null
+              ? null
+              : (ctx) => _tutorial.maybeShowFeatureTutorial(
+                  ctx,
+                  FeatureTutorialId.debtAndRepayments,
+                ),
+          child: DebtManagementPage(
+            debts: debts,
+            readBalance: widget.dependencies.home.wallet.readBalance,
+            onChanged: _invalidate,
+          ),
         ),
       ),
     );
@@ -374,30 +441,38 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (repo == null || _unconfirmedHome || _unconfirmedLog) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => CustomRemindersPage(
-          reminders: repo,
-          readBalance: widget.dependencies.home.wallet.readBalance,
-          notifications: _notices,
-          pendingIntent: _pending,
-          onChanged: _invalidate,
-          onRecordDebit: widget.ledger == null
+        builder: (_) => FeatureTutorialHost(
+          onEnter: widget.tutorialStorage == null
               ? null
-              : (prefill) async {
-                  _select(_Destination.home);
-                  if (!_unconfirmedHome && !_unconfirmedLog && mounted) {
-                    setState(() {
-                      _debitPrefill = DebitPrefill(
-                        token: _prefillSeq++,
-                        amountPaise: prefill.amountPaise,
-                        walletId: prefill.walletId,
-                        note: prefill.note,
-                        reminderId: prefill.reminderId,
-                        reminderOccurrenceKey: prefill.reminderOccurrenceKey,
-                        reminderTitle: prefill.reminderTitle,
-                      );
-                    });
-                  }
-                },
+              : (ctx) => _tutorial.maybeShowFeatureTutorial(
+                  ctx,
+                  FeatureTutorialId.notificationsAndSip,
+                ),
+          child: CustomRemindersPage(
+            reminders: repo,
+            readBalance: widget.dependencies.home.wallet.readBalance,
+            notifications: _notices,
+            pendingIntent: _pending,
+            onChanged: _invalidate,
+            onRecordDebit: widget.ledger == null
+                ? null
+                : (prefill) async {
+                    _select(_Destination.home);
+                    if (!_unconfirmedHome && !_unconfirmedLog && mounted) {
+                      setState(() {
+                        _debitPrefill = DebitPrefill(
+                          token: _prefillSeq++,
+                          amountPaise: prefill.amountPaise,
+                          walletId: prefill.walletId,
+                          note: prefill.note,
+                          reminderId: prefill.reminderId,
+                          reminderOccurrenceKey: prefill.reminderOccurrenceKey,
+                          reminderTitle: prefill.reminderTitle,
+                        );
+                      });
+                    }
+                  },
+          ),
         ),
       ),
     );
@@ -420,12 +495,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : widget.dependencies.remindersFor?.call(uid);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => ManageWalletsPage(
-          readBalance: widget.dependencies.home.wallet.readBalance,
-          ledger: ledger,
-          walletManager: manager,
-          reminders: reminders,
-          onChanged: _invalidate,
+        builder: (_) => FeatureTutorialHost(
+          onEnter: widget.tutorialStorage == null
+              ? null
+              : (ctx) => _tutorial.maybeShowFeatureTutorial(
+                  ctx,
+                  FeatureTutorialId.walletsAndBalances,
+                ),
+          child: ManageWalletsPage(
+            readBalance: widget.dependencies.home.wallet.readBalance,
+            ledger: ledger,
+            walletManager: manager,
+            reminders: reminders,
+            onChanged: _invalidate,
+          ),
         ),
       ),
     );
@@ -456,188 +539,285 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final ledger = widget.ledger ?? const _EmptyLedger();
     final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: IndexedStack(
-          index: _selected.index,
-          sizing: StackFit.expand,
+    return ListenableBuilder(
+      listenable: _tutorial,
+      builder: (context, _) {
+        final inTutorial =
+            _tutorial.isWalkthroughActive && _tutorial.sandbox != null;
+        final sandbox = _tutorial.sandbox;
+        final activeHome = inTutorial
+            ? sandbox!.homeViewModel
+            : widget.dependencies.home;
+        final activeLedger = inTutorial
+            ? sandbox!
+            : (widget.ledger ?? const _EmptyLedger());
+        final activeDebts = inTutorial
+            ? sandbox!
+            : (widget.uid == null
+                  ? null
+                  : widget.dependencies.debtsFor?.call(widget.uid!));
+        final availableFeatures = <FeatureTutorialId>{
+          FeatureTutorialId.walletsAndBalances,
+          FeatureTutorialId.creditsAndDebits,
+          FeatureTutorialId.transfers,
+          if (widget.uid != null && widget.dependencies.debtsFor != null)
+            FeatureTutorialId.debtAndRepayments,
+          FeatureTutorialId.analyticsAndLogs,
+          if (widget.uid != null && widget.dependencies.remindersFor != null)
+            FeatureTutorialId.notificationsAndSip,
+          if (widget.security != null) FeatureTutorialId.security,
+          if (widget.uid != null && widget.dependencies.exportFor != null)
+            FeatureTutorialId.exportAndBackup,
+        };
+
+        return Stack(
+          fit: StackFit.expand,
           children: [
-            HomePage(
-              viewModel: widget.dependencies.home,
-              onVerifiedBalance: _notifyBalances,
-              debitRequest: _debitRequest,
-              debitPrefill: _debitPrefill,
-              onPendingOperation: _notifyRecovery,
-              hasSampleData: widget.dependencies.hasSampleData,
-              ledger: widget.ledger,
-              refreshRevision: _homeRevision,
-              active: _selected == _Destination.home,
-              initialPending: widget.initialPending?.isEdit == false
-                  ? widget.initialPending
-                  : null,
-              blockedByOtherOperation: _unconfirmedLog,
-              onUnconfirmed: (pending) =>
-                  setState(() => _unconfirmedHome = pending),
-              onProfile: () => _select(_Destination.settings, profile: true),
-              onManageWallets:
-                  widget.uid == null ||
-                      widget.ledger == null ||
-                      widget.dependencies.walletManagerFor == null
-                  ? null
-                  : _openManageWallets,
-              debts: widget.uid == null
-                  ? null
-                  : widget.dependencies.debtsFor?.call(widget.uid!),
-              onOpenDebts:
-                  widget.uid == null || widget.dependencies.debtsFor == null
-                  ? null
-                  : _openDebts,
-              onViewLogs: () => _select(_Destination.logs),
-              onLedgerChanged: () => _invalidate(home: false),
-              monthlySnapshot: _monthly,
-            ),
-            AnalyticsPage(
-              ledger: ledger,
-              home: widget.dependencies.home,
-              active: _selected == _Destination.analytics,
-              cacheRevision: _analyticsRevision,
-              preview: widget.ledger == null,
-              initialPeriod: _reportPeriod,
-              notificationReport: _notificationReport,
-              onPeriodChanged: (period) {
-                _reportPeriod = period.name;
-                _persistUiState();
-              },
-              onRecordTransaction: widget.ledger == null
-                  ? null
-                  : () => _select(_Destination.home),
-              onMonthlySnapshot: widget.ledger == null
-                  ? null
-                  : (report) => _monthly.value = report,
-            ),
-            LogsPage(
-              onPendingOperation: _notifyRecovery,
-              ledger: ledger,
-              readBalance: widget.dependencies.home.wallet.readBalance,
-              active: _selected == _Destination.logs,
-              onLedgerChanged: () => _invalidate(logs: false),
-              cacheRevision: _logsRevision,
-              initialPending: widget.initialPending?.isEdit == true
-                  ? widget.initialPending
-                  : null,
-              blockedByOtherOperation: _unconfirmedHome,
-              onUnconfirmed: (pending) =>
-                  setState(() => _unconfirmedLog = pending),
-              preview: widget.dependencies.hasSampleData,
-              onRecordTransaction: widget.ledger == null
-                  ? null
-                  : () => _select(_Destination.home),
-            ),
-            SettingsPage(
-              updates: widget.updates,
-              notifications: _notices,
-              financialExport: widget.uid == null
-                  ? null
-                  : widget.dependencies.exportFor?.call(widget.uid!),
-              readBalance: widget.dependencies.home.wallet.readBalance,
-              ledger: widget.ledger,
-              walletManager: widget.uid == null
-                  ? null
-                  : widget.dependencies.walletManagerFor?.call(widget.uid!),
-              reminders: widget.uid == null
-                  ? null
-                  : widget.dependencies.remindersFor?.call(widget.uid!),
-              onWalletsChanged: _invalidate,
-              onCustomReminders:
-                  widget.uid == null || widget.dependencies.remindersFor == null
-                  ? null
-                  : _openCustomReminders,
-              active: _selected == _Destination.settings,
-              readProfile: widget.readProfile,
-              saveProfile: widget.saveProfile == null
-                  ? null
-                  : (previous, draft) async {
-                      await widget.saveProfile!(previous, draft);
-                      if (mounted) setState(() => _homeRevision++);
-                    },
-              email: widget.email,
-              resetPassword: widget.resetPassword,
-              environment: widget.dependencies.environment,
-              clearCache: _invalidate,
-              signOut: widget.signOut == null
-                  ? null
-                  : () async {
-                      await widget.signOut!();
-                      await AccountNotifications.clearAccount();
-                    },
-              hasUnconfirmedOperation: _unconfirmedHome || _unconfirmedLog,
-              appearance: widget.appearance,
-              onAppearance: widget.onAppearance,
-              profileRevision: _profileRevision,
-              security: widget.security,
-              sessions: widget.sessions,
-              mockFaults: widget.dependencies.mockFaults,
-              onSeedSampleData:
-                  !kTrackXTestingStream ||
-                      widget.dependencies.seedSampleData == null
-                  ? null
-                  : () async {
-                      final added = await widget.dependencies.seedSampleData!();
-                      if (mounted) _invalidate();
-                      return added;
-                    },
-              onResetMockWorkspace:
-                  !kTrackXTestingStream ||
-                      widget.dependencies.resetMockWorkspace == null
-                  ? null
-                  : () async {
-                      await widget.recoveryStore?.clearUiState();
-                      await widget.security?.repository
-                          .clearAllMockForTestingReset();
-                      await widget.dependencies.resetMockWorkspace!();
-                    },
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.dependencies.environment == AppEnvironment.mock)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Mock workspace',
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: colors.primary),
+            Scaffold(
+              body: SafeArea(
+                bottom: false,
+                child: IndexedStack(
+                  index: _selected.index,
+                  sizing: StackFit.expand,
+                  children: [
+                    HomePage(
+                      viewModel: activeHome,
+                      onVerifiedBalance: _notifyBalances,
+                      debitRequest: inTutorial ? 0 : _debitRequest,
+                      debitPrefill: inTutorial ? null : _debitPrefill,
+                      onPendingOperation: _notifyRecovery,
+                      hasSampleData:
+                          !inTutorial && widget.dependencies.hasSampleData,
+                      ledger: inTutorial ? sandbox! : widget.ledger,
+                      refreshRevision: _homeRevision,
+                      active: _selected == _Destination.home,
+                      initialPending: inTutorial
+                          ? null
+                          : (widget.initialPending?.isEdit == false
+                                ? widget.initialPending
+                                : null),
+                      blockedByOtherOperation: !inTutorial && _unconfirmedLog,
+                      onUnconfirmed: (pending) {
+                        if (!inTutorial) {
+                          setState(() => _unconfirmedHome = pending);
+                        }
+                      },
+                      onProfile: () =>
+                          _select(_Destination.settings, profile: true),
+                      onManageWallets:
+                          inTutorial ||
+                              widget.uid == null ||
+                              widget.ledger == null ||
+                              widget.dependencies.walletManagerFor == null
+                          ? null
+                          : _openManageWallets,
+                      debts: activeDebts,
+                      onOpenDebts: activeDebts == null ? null : _openDebts,
+                      onViewLogs: () => _select(_Destination.logs),
+                      onLedgerChanged: () => _invalidate(home: false),
+                      monthlySnapshot: inTutorial ? null : _monthly,
+                      tutorialKeyFor: inTutorial ? _tutorial.keyFor : null,
+                      onTutorialModalChanged: inTutorial
+                          ? _tutorial.setInteractiveModalOpen
+                          : null,
+                      onTutorialSnackBarChanged: inTutorial
+                          ? _tutorial.setActiveSnackBar
+                          : null,
+                    ),
+                    AnalyticsPage(
+                      ledger: activeLedger,
+                      home: activeHome,
+                      active: _selected == _Destination.analytics,
+                      cacheRevision: _analyticsRevision,
+                      preview: !inTutorial && widget.ledger == null,
+                      initialPeriod: _reportPeriod,
+                      notificationReport: inTutorial
+                          ? null
+                          : _notificationReport,
+                      onPeriodChanged: (period) {
+                        if (inTutorial) return;
+                        _reportPeriod = period.name;
+                        _persistUiState();
+                      },
+                      onRecordTransaction: widget.ledger == null
+                          ? null
+                          : () => _select(_Destination.home),
+                      onMonthlySnapshot: inTutorial || widget.ledger == null
+                          ? null
+                          : (report) => _monthly.value = report,
+                      tutorialSummaryKey: inTutorial
+                          ? _tutorial.keyFor(
+                              TutorialTargetId.analyticsSummaryAndChart,
+                            )
+                          : null,
+                      tutorialPeriodKey: inTutorial
+                          ? _tutorial.keyFor(
+                              TutorialTargetId.analyticsPeriodSelector,
+                            )
+                          : null,
+                    ),
+                    LogsPage(
+                      onPendingOperation: _notifyRecovery,
+                      ledger: activeLedger,
+                      readBalance: activeHome.wallet.readBalance,
+                      active: _selected == _Destination.logs,
+                      onLedgerChanged: () => _invalidate(logs: false),
+                      cacheRevision: _logsRevision,
+                      initialPending: inTutorial
+                          ? null
+                          : (widget.initialPending?.isEdit == true
+                                ? widget.initialPending
+                                : null),
+                      blockedByOtherOperation: !inTutorial && _unconfirmedHome,
+                      onUnconfirmed: (pending) {
+                        if (!inTutorial) {
+                          setState(() => _unconfirmedLog = pending);
+                        }
+                      },
+                      preview: !inTutorial && widget.dependencies.hasSampleData,
+                      onRecordTransaction: widget.ledger == null
+                          ? null
+                          : () => _select(_Destination.home),
+                      tutorialHistoryKey: inTutorial
+                          ? _tutorial.keyFor(TutorialTargetId.logsHistory)
+                          : null,
+                      onTutorialModalChanged: inTutorial
+                          ? _tutorial.setInteractiveModalOpen
+                          : null,
+                    ),
+                    SettingsPage(
+                      updates: widget.updates,
+                      notifications: inTutorial ? null : _notices,
+                      financialExport: widget.uid == null
+                          ? null
+                          : widget.dependencies.exportFor?.call(widget.uid!),
+                      readBalance: widget.dependencies.home.wallet.readBalance,
+                      ledger: widget.ledger,
+                      walletManager: widget.uid == null
+                          ? null
+                          : widget.dependencies.walletManagerFor?.call(
+                              widget.uid!,
+                            ),
+                      reminders: widget.uid == null
+                          ? null
+                          : widget.dependencies.remindersFor?.call(widget.uid!),
+                      onWalletsChanged: _invalidate,
+                      onCustomReminders:
+                          widget.uid == null ||
+                              widget.dependencies.remindersFor == null
+                          ? null
+                          : _openCustomReminders,
+                      active: _selected == _Destination.settings,
+                      readProfile: widget.readProfile,
+                      saveProfile: widget.saveProfile == null
+                          ? null
+                          : (previous, draft) async {
+                              await widget.saveProfile!(previous, draft);
+                              if (mounted) setState(() => _homeRevision++);
+                            },
+                      email: widget.email,
+                      resetPassword: widget.resetPassword,
+                      environment: widget.dependencies.environment,
+                      clearCache: _invalidate,
+                      signOut: widget.signOut == null
+                          ? null
+                          : () async {
+                              await widget.signOut!();
+                              await AccountNotifications.clearAccount();
+                            },
+                      hasUnconfirmedOperation:
+                          _unconfirmedHome || _unconfirmedLog,
+                      appearance: widget.appearance,
+                      onAppearance: widget.onAppearance,
+                      profileRevision: _profileRevision,
+                      security: widget.security,
+                      sessions: widget.sessions,
+                      mockFaults: widget.dependencies.mockFaults,
+                      tutorialPersonalizeKey: inTutorial
+                          ? _tutorial.keyFor(
+                              TutorialTargetId.settingsPersonalize,
+                            )
+                          : null,
+                      onReplayWalkthrough: () =>
+                          _tutorial.startWalkthrough(skipWelcome: false),
+                      availableFeatureTutorials: availableFeatures,
+                      onFeatureTutorial: widget.tutorialStorage == null
+                          ? null
+                          : _tutorial.maybeShowFeatureTutorial,
+                      onSeedSampleData:
+                          !kTrackXTestingStream ||
+                              widget.dependencies.seedSampleData == null
+                          ? null
+                          : () async {
+                              final added =
+                                  await widget.dependencies.seedSampleData!();
+                              if (mounted) _invalidate();
+                              return added;
+                            },
+                      onResetMockWorkspace:
+                          !kTrackXTestingStream ||
+                              widget.dependencies.resetMockWorkspace == null
+                          ? null
+                          : () async {
+                              await widget.recoveryStore?.clearUiState();
+                              await widget.security?.repository
+                                  .clearAllMockForTestingReset();
+                              await widget.tutorialStorage
+                                  ?.clearAllMockForTestingReset();
+                              await widget.dependencies.resetMockWorkspace!();
+                            },
+                    ),
+                  ],
                 ),
               ),
-            NavigationBar(
-              animationDuration: disableAnimations
-                  ? Duration.zero
-                  : const Duration(milliseconds: 175),
-              selectedIndex: _selected.index,
-              onDestinationSelected: (index) =>
-                  _select(_Destination.values[index]),
-              destinations: [
-                for (final destination in _Destination.values)
-                  NavigationDestination(
-                    icon: _destinationIcon(destination, selected: false),
-                    selectedIcon: _destinationIcon(destination, selected: true),
-                    label: destination.label,
-                  ),
-              ],
+              bottomNavigationBar: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: colors.outlineVariant)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.dependencies.environment == AppEnvironment.mock)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Mock workspace',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: colors.primary),
+                        ),
+                      ),
+                    NavigationBar(
+                      animationDuration: disableAnimations
+                          ? Duration.zero
+                          : const Duration(milliseconds: 175),
+                      selectedIndex: _selected.index,
+                      onDestinationSelected: (index) =>
+                          _select(_Destination.values[index]),
+                      destinations: [
+                        for (final destination in _Destination.values)
+                          NavigationDestination(
+                            icon: _destinationIcon(
+                              destination,
+                              selected: false,
+                            ),
+                            selectedIcon: _destinationIcon(
+                              destination,
+                              selected: true,
+                            ),
+                            label: destination.label,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
+            if (_tutorial.isWalkthroughActive)
+              TutorialOverlay(controller: _tutorial),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }

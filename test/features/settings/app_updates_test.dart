@@ -600,46 +600,43 @@ void main() {
     expect(updates.release?.version, '1.0.4');
   });
 
-  test(
-    'automatic checks recover promptly after a transient failure instead of waiting 4 hours',
-    () async {
-      var now = DateTime.utc(2026, 12, 7, 10, 0);
-      var failNext = true;
-      final updates = AppUpdates(
-        readInstalled: () async => _installed,
-        now: () => now,
-        fetch: (_) async {
-          if (failNext) throw const FormatException();
-          return UpdateRelease(
-            version: '1.0.4',
-            build: 14,
-            name: 'TrackX 1.0.4',
-            notes: 'Clean build.',
-            published: now,
-            bytes: 123456,
-            download: Uri.https(
-              'github.com',
-              '/Srishanth-023/TrackX/releases/download/v1.0.4/TrackX-v1.0.4.apk',
-            ),
-            sha256: _digest,
-          );
-        },
-      );
-      addTearDown(updates.dispose);
+  test('automatic checks recover promptly after a transient failure instead of waiting 4 hours', () async {
+    var now = DateTime.utc(2026, 12, 7, 10, 0);
+    var failNext = true;
+    final updates = AppUpdates(
+      readInstalled: () async => _installed,
+      now: () => now,
+      fetch: (_) async {
+        if (failNext) throw const FormatException();
+        return UpdateRelease(
+          version: '1.0.4',
+          build: 14,
+          name: 'TrackX 1.0.4',
+          notes: 'Clean build.',
+          published: now,
+          bytes: 123456,
+          download: Uri.https(
+            'github.com',
+            '/Srishanth-023/TrackX/releases/download/v1.0.4/TrackX-v1.0.4.apk',
+          ),
+          sha256: _digest,
+        );
+      },
+    );
+    addTearDown(updates.dispose);
 
-      expect(await updates.check(), UpdateCheckOutcome.completed);
-      expect(updates.failure, isNotNull);
+    expect(await updates.check(), UpdateCheckOutcome.completed);
+    expect(updates.failure, isNotNull);
 
-      // Still inside 1-minute failure backoff.
-      now = now.add(const Duration(seconds: 30));
-      expect(await updates.check(), UpdateCheckOutcome.cached);
+    // Still inside 1-minute failure backoff.
+    now = now.add(const Duration(seconds: 30));
+    expect(await updates.check(), UpdateCheckOutcome.cached);
 
-      // After 61 seconds, automatic check retries and recovers without waiting 4 hours.
-      failNext = false;
-      now = now.add(const Duration(seconds: 31));
-      expect(await updates.check(), UpdateCheckOutcome.completed);
-      expect(updates.failure, isNull);
-      expect(updates.release?.version, '1.0.4');
-    },
-  );
+    // After 61 seconds, automatic check retries and recovers without waiting 4 hours.
+    failNext = false;
+    now = now.add(const Duration(seconds: 31));
+    expect(await updates.check(), UpdateCheckOutcome.completed);
+    expect(updates.failure, isNull);
+    expect(updates.release?.version, '1.0.4');
+  });
 }

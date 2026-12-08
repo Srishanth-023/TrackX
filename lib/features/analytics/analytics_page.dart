@@ -25,6 +25,8 @@ class AnalyticsPage extends StatefulWidget {
     this.onPeriodChanged,
     this.onMonthlySnapshot,
     this.onRecordTransaction,
+    this.tutorialSummaryKey,
+    this.tutorialPeriodKey,
   });
 
   final LedgerRepository ledger;
@@ -37,6 +39,8 @@ class AnalyticsPage extends StatefulWidget {
   final ValueChanged<ReportPeriod>? onPeriodChanged;
   final ValueChanged<CashFlowReport>? onMonthlySnapshot;
   final VoidCallback? onRecordTransaction;
+  final GlobalKey? tutorialSummaryKey;
+  final GlobalKey? tutorialPeriodKey;
 
   @override
   State<AnalyticsPage> createState() => _AnalyticsPageState();
@@ -244,6 +248,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                 ],
               ),
               Wrap(
+                key: widget.tutorialPeriodKey,
                 spacing: TrackXSpace.s,
                 runSpacing: TrackXSpace.xs,
                 children: [
@@ -266,67 +271,69 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           ),
         ),
         const SizedBox(height: TrackXSpace.m),
-        FutureBuilder<({CashFlowReport report, WalletBalance? balance})>(
-          future: _result,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const FinanceSkeleton(label: 'Loading report');
-            }
-            final result = snapshot.data;
-            if (result == null) {
-              final error = snapshot.error;
-              final cached =
-                  _reportCache[_cacheKey(_period, window, _walletFilter)];
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  FinanceState(
-                    icon: Icons.cloud_off_outlined,
-                    title: switch (error) {
-                      LedgerFailure(:final message) ||
-                      FirestoreFailure(:final message) => message,
-                      _ => 'This report is unavailable.',
-                    },
-                    detail: cached == null
-                        ? null
-                        : 'Showing the last loaded report for this period.',
-                    action: TextButton(
-                      onPressed: () =>
-                          _change(_period, _anchor, forceRefresh: true),
-                      child: const Text('Refresh report'),
+        KeyedSubtree(
+          key: widget.tutorialSummaryKey,
+          child:
+              FutureBuilder<({CashFlowReport report, WalletBalance? balance})>(
+                future: _result,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const FinanceSkeleton(label: 'Loading report');
+                  }
+                  final result = snapshot.data;
+                  if (result == null) {
+                    final error = snapshot.error;
+                    final cached =
+                        _reportCache[_cacheKey(_period, window, _walletFilter)];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FinanceState(
+                          icon: Icons.cloud_off_outlined,
+                          title: switch (error) {
+                            LedgerFailure(:final message) ||
+                            FirestoreFailure(:final message) => message,
+                            _ => 'This report is unavailable.',
+                          },
+                          detail: cached == null ? null : 'Showing the last loaded report for this period.',
+                          action: TextButton(
+                            onPressed: () =>
+                                _change(_period, _anchor, forceRefresh: true),
+                            child: const Text('Refresh report'),
+                          ),
+                        ),
+                        if (cached != null) ...[
+                          const SizedBox(height: TrackXSpace.m),
+                          _CashFlowContent(
+                            period: _period,
+                            report: cached,
+                            balance: _cachedBalance,
+                            onRecordTransaction: null,
+                            onSelectWallet: (walletId) => _change(
+                              _period,
+                              _anchor,
+                              walletFilter: walletId,
+                              updateWalletFilter: true,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  }
+                  return _CashFlowContent(
+                    period: _period,
+                    report: result.report,
+                    balance: result.balance,
+                    onRecordTransaction: widget.onRecordTransaction,
+                    onSelectWallet: (walletId) => _change(
+                      _period,
+                      _anchor,
+                      walletFilter: walletId,
+                      updateWalletFilter: true,
                     ),
-                  ),
-                  if (cached != null) ...[
-                    const SizedBox(height: TrackXSpace.m),
-                    _CashFlowContent(
-                      period: _period,
-                      report: cached,
-                      balance: _cachedBalance,
-                      onRecordTransaction: null,
-                      onSelectWallet: (walletId) => _change(
-                        _period,
-                        _anchor,
-                        walletFilter: walletId,
-                        updateWalletFilter: true,
-                      ),
-                    ),
-                  ],
-                ],
-              );
-            }
-            return _CashFlowContent(
-              period: _period,
-              report: result.report,
-              balance: result.balance,
-              onRecordTransaction: widget.onRecordTransaction,
-              onSelectWallet: (walletId) => _change(
-                _period,
-                _anchor,
-                walletFilter: walletId,
-                updateWalletFilter: true,
+                  );
+                },
               ),
-            );
-          },
         ),
       ],
     );

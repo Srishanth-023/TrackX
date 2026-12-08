@@ -25,6 +25,8 @@ class LogsPage extends StatefulWidget {
     this.onRecordTransaction,
     this.preview = false,
     this.blockedByOtherOperation = false,
+    this.tutorialHistoryKey,
+    this.onTutorialModalChanged,
   });
 
   final LedgerRepository ledger;
@@ -38,6 +40,8 @@ class LogsPage extends StatefulWidget {
   final VoidCallback? onRecordTransaction;
   final bool preview;
   final bool blockedByOtherOperation;
+  final GlobalKey? tutorialHistoryKey;
+  final ValueChanged<bool>? onTutorialModalChanged;
 
   @override
   State<LogsPage> createState() => _LogsPageState();
@@ -283,6 +287,7 @@ class _LogsPageState extends State<LogsPage> {
   Future<void> _details(LedgerEntry entry) async {
     if (_detailsOpen) return;
     _detailsOpen = true;
+    widget.onTutorialModalChanged?.call(true);
     final transfer = entry.kind == EntryKind.transfer;
     final reversed = entry.reversedByEntryId != null;
     final canMutate =
@@ -361,6 +366,7 @@ class _LogsPageState extends State<LogsPage> {
       }
     } finally {
       _detailsOpen = false;
+      widget.onTutorialModalChanged?.call(false);
     }
   }
 
@@ -460,6 +466,9 @@ class _LogsPageState extends State<LogsPage> {
                       ),
                     ],
                     child: Column(
+                      key: !_loading && visible.isEmpty
+                          ? widget.tutorialHistoryKey
+                          : null,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (widget.preview) ...[
@@ -611,6 +620,7 @@ class _LogsPageState extends State<LogsPage> {
                 final day = _dayLabels[index];
                 final newDay = index == 0 || day != _dayLabels[index - 1];
                 return RepaintBoundary(
+                  key: index == 0 ? widget.tutorialHistoryKey : null,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

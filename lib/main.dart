@@ -23,6 +23,7 @@ import 'data/recoverable_ledger.dart';
 import 'features/onboarding/auth_session.dart';
 import 'features/security/app_security.dart';
 import 'features/settings/app_updates.dart';
+import 'features/tutorial/tutorial_storage.dart';
 
 @pragma('vm:entry-point')
 Future<void> trackxNotificationUpdate() async {
@@ -66,6 +67,7 @@ void main() {
         waitForLaunchHandoff: _waitForLaunchHandoff,
         recoveryStore: const AndroidRecoveryStore(),
         securityRepository: const AndroidAppSecurityRepository(),
+        tutorialStorage: const AndroidTutorialStorage(),
       ),
     );
   });

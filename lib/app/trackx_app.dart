@@ -18,6 +18,7 @@ import '../features/security/security_setup_page.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/notification_settings.dart';
+import '../features/tutorial/tutorial_storage.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
 import 'app_shell.dart';
@@ -32,6 +33,7 @@ class TrackXApp extends StatefulWidget {
     this.recoveryStore,
     this.securityRepository,
     this.securityClock,
+    this.tutorialStorage,
   });
 
   final Future<AppDependencies> Function() initialize;
@@ -39,6 +41,7 @@ class TrackXApp extends StatefulWidget {
   final RecoveryStore? recoveryStore;
   final AppSecurityRepository? securityRepository;
   final DateTime Function()? securityClock;
+  final TutorialStorage? tutorialStorage;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
@@ -428,6 +431,9 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                               onAppearance: _setAppearance,
                               security: _security,
                               sessions: onboarding.sessions,
+                              tutorialStorage: widget.tutorialStorage,
+                              tutorialScope:
+                                  dependencies.environment?.name ?? 'app',
                             ),
                           );
 
