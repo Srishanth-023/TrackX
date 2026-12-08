@@ -12,6 +12,20 @@ import 'tutorial_models.dart';
 
 const Curve _kSpotlightCurve = Curves.easeInOutCubic;
 
+// Persistent frame callbacks can never be removed, so register exactly once
+// and route to the live overlay through a weak reference (no State leak and no
+// extra callback per walkthrough start).
+WeakReference<_TutorialOverlayState>? _activeOverlay;
+bool _frameHookInstalled = false;
+
+void _ensureFrameHook() {
+  if (_frameHookInstalled) return;
+  _frameHookInstalled = true;
+  WidgetsBinding.instance.addPersistentFrameCallback(
+    (timeStamp) => _activeOverlay?.target?._onPersistentFrame(timeStamp),
+  );
+}
+
 class TutorialOverlay extends StatefulWidget {
   const TutorialOverlay({super.key, required this.controller});
 
@@ -50,7 +64,8 @@ class _TutorialOverlayState extends State<TutorialOverlay>
       duration: const Duration(milliseconds: 1600),
     );
     widget.controller.addListener(_onControllerChanged);
-    WidgetsBinding.instance.addPersistentFrameCallback(_onPersistentFrame);
+    _activeOverlay = WeakReference(this);
+    _ensureFrameHook();
     _scheduleMeasurement();
   }
 
@@ -66,6 +81,7 @@ class _TutorialOverlayState extends State<TutorialOverlay>
 
   @override
   void dispose() {
+    if (_activeOverlay?.target == this) _activeOverlay = null;
     widget.controller.removeListener(_onControllerChanged);
     _rectAnim.dispose();
     _pulseAnim.dispose();
