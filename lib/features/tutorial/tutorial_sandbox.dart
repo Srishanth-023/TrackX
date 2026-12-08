@@ -110,7 +110,11 @@ class TutorialSandbox
   late List<DebtRepayment> _repayments;
   int _seq = 100;
 
-  HomeViewModel get homeViewModel => HomeViewModel(wallet: this, profile: this);
+  // Cached: a new instance per rebuild made HomePage reload on every step.
+  late final HomeViewModel homeViewModel = HomeViewModel(
+    wallet: this,
+    profile: this,
+  );
 
   @override
   Future<WalletBalance> readBalance() async => _balance;

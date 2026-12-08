@@ -10,6 +10,8 @@ import '../../app/trackx_theme.dart';
 import 'tutorial_controller.dart';
 import 'tutorial_models.dart';
 
+const Curve _kSpotlightCurve = Curves.easeInOutCubic;
+
 class TutorialOverlay extends StatefulWidget {
   const TutorialOverlay({super.key, required this.controller});
 
@@ -30,6 +32,8 @@ class _TutorialOverlayState extends State<TutorialOverlay>
   bool _isResolvingTarget = false;
   bool _navCooldown = false;
   bool _pendingLiveSync = false;
+  int _lastStepIndex = 0;
+  bool _forward = true;
 
   late final AnimationController _rectAnim;
   late final AnimationController _pulseAnim;
@@ -39,7 +43,7 @@ class _TutorialOverlayState extends State<TutorialOverlay>
     super.initState();
     _rectAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 720),
     );
     _pulseAnim = AnimationController(
       vsync: this,
@@ -70,6 +74,11 @@ class _TutorialOverlayState extends State<TutorialOverlay>
 
   void _onControllerChanged() {
     final step = widget.controller.currentStep;
+    final index = widget.controller.stepIndex;
+    if (index != _lastStepIndex) {
+      _forward = index > _lastStepIndex;
+      _lastStepIndex = index;
+    }
     if (!widget.controller.isWalkthroughActive || step == null) {
       _lastStepId = null;
       _fromRRect = null;
@@ -175,7 +184,7 @@ class _TutorialOverlayState extends State<TutorialOverlay>
 
   RRect? _currentDisplayedRRect() {
     if (_toRRect == null) return null;
-    final t = Curves.easeOutCubic.transform(_rectAnim.value);
+    final t = _kSpotlightCurve.transform(_rectAnim.value);
     return RRect.lerp(_fromRRect ?? _toRRect, _toRRect, t);
   }
 
@@ -222,17 +231,21 @@ class _TutorialOverlayState extends State<TutorialOverlay>
     }
 
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    try {
-      await Scrollable.ensureVisible(
-        targetContext,
-        duration: disableAnimations
-            ? Duration.zero
-            : const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        alignment: 0.08,
-      );
-    } on Exception {
-      // Target may not be inside a Scrollable.
+    // Only scroll when the target is not already comfortably on screen;
+    // scrolling on every step made the page behind the overlay jump.
+    if (!_isComfortablyVisible(targetKey)) {
+      try {
+        await Scrollable.ensureVisible(
+          targetContext,
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 450),
+          curve: Curves.easeInOutCubic,
+          alignment: 0.08,
+        );
+      } on Exception {
+        // Target may not be inside a Scrollable.
+      }
     }
 
     if (!mounted || gen != _measureGeneration) return;
@@ -242,6 +255,23 @@ class _TutorialOverlayState extends State<TutorialOverlay>
       _applyMeasuredRRect(targetKey, targetId.spotlightRadius);
       _syncPulseAnimation(step);
     });
+  }
+
+  bool _isComfortablyVisible(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    final overlayBox =
+        _overlayKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null ||
+        !box.hasSize ||
+        overlayBox == null ||
+        !overlayBox.hasSize) {
+      return false;
+    }
+    final rect =
+        box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
+    final top = MediaQuery.paddingOf(context).top + 8;
+    final bottom = overlayBox.size.height - 96;
+    return rect.top >= top && rect.bottom <= bottom;
   }
 
   RRect? _measureKeyRRect(GlobalKey? key, double radius) {
@@ -322,30 +352,44 @@ class _TutorialOverlayState extends State<TutorialOverlay>
           },
           child: SizedBox.expand(
             key: _overlayKey,
-            child: step.isModal
-                ? _ModalStepOverlay(
-                    step: step,
-                    onPrimary: step.id == TutorialStepId.welcome
-                        ? () => _guardedNav(ctrl.nextStep)
-                        : ctrl.finishWalkthrough,
-                    onSkip: step.id == TutorialStepId.welcome
-                        ? ctrl.skipWalkthrough
-                        : null,
-                  )
-                : _SpotlightStepOverlay(
-                    step: step,
-                    stepNumber: ctrl.stepIndex + 1,
-                    totalSteps: ctrl.totalSteps,
-                    canGoBack: ctrl.canGoBack,
-                    fromRRect: _fromRRect,
-                    toRRect: _toRRect,
-                    hasActiveSnackBar: ctrl.hasActiveSnackBar,
-                    rectAnimation: _rectAnim,
-                    pulseAnimation: _pulseAnim,
-                    onBack: () => _guardedNav(ctrl.previousStep),
-                    onNext: () => _guardedNav(ctrl.nextStep),
-                    onSkip: ctrl.skipWalkthrough,
-                  ),
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 260),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [...previous, ?current],
+              ),
+              child: step.isModal
+                  ? _ModalStepOverlay(
+                      key: ValueKey('modal-${step.id}'),
+                      step: step,
+                      onPrimary: step.id == TutorialStepId.welcome
+                          ? () => _guardedNav(ctrl.nextStep)
+                          : ctrl.finishWalkthrough,
+                      onSkip: step.id == TutorialStepId.welcome
+                          ? ctrl.skipWalkthrough
+                          : null,
+                    )
+                  : _SpotlightStepOverlay(
+                      key: const ValueKey('spotlight'),
+                      forward: _forward,
+                      step: step,
+                      stepNumber: ctrl.stepIndex + 1,
+                      totalSteps: ctrl.totalSteps,
+                      canGoBack: ctrl.canGoBack,
+                      fromRRect: _fromRRect,
+                      toRRect: _toRRect,
+                      hasActiveSnackBar: ctrl.hasActiveSnackBar,
+                      rectAnimation: _rectAnim,
+                      pulseAnimation: _pulseAnim,
+                      onBack: () => _guardedNav(ctrl.previousStep),
+                      onNext: () => _guardedNav(ctrl.nextStep),
+                      onSkip: ctrl.skipWalkthrough,
+                    ),
+            ),
           ),
         );
       },
@@ -355,6 +399,7 @@ class _TutorialOverlayState extends State<TutorialOverlay>
 
 class _ModalStepOverlay extends StatelessWidget {
   const _ModalStepOverlay({
+    super.key,
     required this.step,
     required this.onPrimary,
     this.onSkip,
@@ -461,6 +506,8 @@ class _ModalStepOverlay extends StatelessWidget {
 
 class _SpotlightStepOverlay extends StatelessWidget {
   const _SpotlightStepOverlay({
+    super.key,
+    required this.forward,
     required this.step,
     required this.stepNumber,
     required this.totalSteps,
@@ -475,6 +522,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
     required this.onSkip,
   });
 
+  final bool forward;
   final TutorialStepDefinition step;
   final int stepNumber;
   final int totalSteps;
@@ -499,7 +547,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([rectAnimation, pulseAnimation]),
       builder: (context, _) {
-        final t = Curves.easeOutCubic.transform(rectAnimation.value);
+        final t = _kSpotlightCurve.transform(rectAnimation.value);
         final activeRRect = toRRect == null
             ? null
             : RRect.lerp(fromRRect ?? toRRect, toRRect, t);
@@ -537,13 +585,16 @@ class _SpotlightStepOverlay extends StatelessWidget {
           if (snackBarRect != null) snackBarRect.outerRect,
         ];
 
+        // Card placement follows the *target* rect (stable), and is tweened
+        // as one motion, so it never chases the animating spotlight.
+        final layoutRect = toRRect?.outerRect;
         const gap = 12.0;
-        final spaceAbove = activeRect == null
+        final spaceAbove = layoutRect == null
             ? 0.0
-            : (activeRect.top - gap - safeTop).clamp(0.0, screenSize.height);
-        final spaceBelow = activeRect == null
+            : (layoutRect.top - gap - safeTop).clamp(0.0, screenSize.height);
+        final spaceBelow = layoutRect == null
             ? maxBottom - safeTop
-            : (maxBottom - (activeRect.bottom + gap)).clamp(
+            : (maxBottom - (layoutRect.bottom + gap)).clamp(
                 0.0,
                 screenSize.height,
               );
@@ -551,21 +602,21 @@ class _SpotlightStepOverlay extends StatelessWidget {
         // Prefer placing below when there is comfortable room (~230dp),
         // otherwise pick whichever side offers more unobstructed space.
         final placeAbove =
-            activeRect != null && spaceBelow < 230 && spaceAbove > spaceBelow;
+            layoutRect != null && spaceBelow < 230 && spaceAbove > spaceBelow;
         final minCardSpace = math.min(170.0, maxBottom - safeTop);
         final tightBothSides =
-            activeRect != null &&
+            layoutRect != null &&
             spaceBelow < minCardSpace &&
             spaceAbove < minCardSpace;
 
-        final cardTop = activeRect == null
+        final cardTop = layoutRect == null
             ? safeTop
             : placeAbove
             ? safeTop
             : tightBothSides
             ? math.max(safeTop, maxBottom - minCardSpace)
-            : math.min(activeRect.bottom + gap, maxBottom - 1.0);
-        final cardBottom = activeRect != null && placeAbove
+            : math.min(layoutRect.bottom + gap, maxBottom - 1.0);
+        final cardBottom = layoutRect != null && placeAbove
             ? (tightBothSides
                   ? math.max(
                       cardSafeBottom,
@@ -573,7 +624,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
                     )
                   : math.max(
                       cardSafeBottom,
-                      screenSize.height - (activeRect.top - gap),
+                      screenSize.height - (layoutRect.top - gap),
                     ))
             : cardSafeBottom;
         final availableCardHeight = math.max(
@@ -591,53 +642,69 @@ class _SpotlightStepOverlay extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            IgnorePointer(
-              child: CustomPaint(
-                painter: _SpotlightPainter(
-                  cutout: activeRRect,
-                  extraCutouts: extraCutouts,
-                  scrimColor: Colors.black.withValues(alpha: dark ? 0.70 : 0.56),
-                  borderColor: colors.primary,
-                  pulse: pulseValue,
+            RepaintBoundary(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _SpotlightPainter(
+                    cutout: activeRRect,
+                    extraCutouts: extraCutouts,
+                    scrimColor: Colors.black.withValues(
+                      alpha: dark ? 0.70 : 0.56,
+                    ),
+                    borderColor: colors.primary,
+                    pulse: pulseValue,
+                  ),
                 ),
               ),
             ),
             Positioned.fill(
               child: _CutoutPointerBlocker(cutouts: allCutoutRects),
             ),
-            Positioned(
-              left: TrackXSpace.gutter,
-              right: TrackXSpace.gutter,
-              top: cardTop,
-              bottom: cardBottom,
-              child: Align(
-                alignment: placeAbove
-                    ? Alignment.bottomCenter
-                    : Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: FinancePanel(
-                      padding: const EdgeInsets.all(14),
-                      child: scrollWholeCard
-                          ? SingleChildScrollView(
-                              child: _buildCardColumn(
-                                theme: theme,
-                                colors: colors,
-                                disableAnimations: disableAnimations,
-                                pulseValue: pulseValue,
-                                scrollableBody: false,
-                              ),
-                            )
-                          : _buildCardColumn(
+            TweenAnimationBuilder<_CardPlacement>(
+              tween: _CardPlacementTween(
+                end: _CardPlacement(
+                  cardTop,
+                  cardBottom,
+                  placeAbove ? 1.0 : -1.0,
+                ),
+              ),
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 720),
+              curve: _kSpotlightCurve,
+              builder: (context, place, child) => Positioned(
+                left: TrackXSpace.gutter,
+                right: TrackXSpace.gutter,
+                top: place.top,
+                bottom: place.bottom,
+                child: Align(
+                  alignment: Alignment(0, place.alignY),
+                  child: child,
+                ),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Material(
+                  color: Colors.transparent,
+                  child: FinancePanel(
+                    padding: const EdgeInsets.all(14),
+                    child: scrollWholeCard
+                        ? SingleChildScrollView(
+                            child: _buildCardColumn(
                               theme: theme,
                               colors: colors,
                               disableAnimations: disableAnimations,
                               pulseValue: pulseValue,
-                              scrollableBody: true,
+                              scrollableBody: false,
                             ),
-                    ),
+                          )
+                        : _buildCardColumn(
+                            theme: theme,
+                            colors: colors,
+                            disableAnimations: disableAnimations,
+                            pulseValue: pulseValue,
+                            scrollableBody: true,
+                          ),
                   ),
                 ),
               ),
@@ -658,17 +725,25 @@ class _SpotlightStepOverlay extends StatelessWidget {
     final body = AnimatedSwitcher(
       duration: disableAnimations
           ? Duration.zero
-          : const Duration(milliseconds: 240),
+          : const Duration(milliseconds: 480),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) {
+        final incoming = child.key == ValueKey(step.id);
+        final dx = (forward ? 1.0 : -1.0) * 0.08;
         final slide = Tween<Offset>(
-          begin: const Offset(0, 0.04),
+          begin: Offset(incoming ? dx : -dx, 0),
           end: Offset.zero,
         ).animate(animation);
         return FadeTransition(
           opacity: animation,
-          child: SlideTransition(position: slide, child: child),
+          child: SlideTransition(
+            position: slide,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.97, end: 1).animate(animation),
+              child: child,
+            ),
+          ),
         );
       },
       child: Column(
@@ -731,6 +806,8 @@ class _SpotlightStepOverlay extends StatelessWidget {
       ),
     );
 
+    final animatedBody = body;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -741,11 +818,17 @@ class _SpotlightStepOverlay extends StatelessWidget {
           spacing: TrackXSpace.s,
           runSpacing: 2,
           children: [
-            Text(
-              'Step $stepNumber of $totalSteps · Sample data',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: colors.primary,
-                fontWeight: FontWeight.w600,
+            AnimatedSwitcher(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              child: Text(
+                'Step $stepNumber of $totalSteps · Sample data',
+                key: ValueKey(stepNumber),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             TextButton(
@@ -777,9 +860,9 @@ class _SpotlightStepOverlay extends StatelessWidget {
         ),
         const SizedBox(height: TrackXSpace.s),
         if (scrollableBody)
-          Flexible(child: SingleChildScrollView(child: body))
+          Flexible(child: SingleChildScrollView(child: animatedBody))
         else
-          body,
+          animatedBody,
         const SizedBox(height: TrackXSpace.s),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -905,4 +988,36 @@ class _SpotlightPainter extends CustomPainter {
       oldDelegate.scrimColor != scrimColor ||
       oldDelegate.borderColor != borderColor ||
       (oldDelegate.pulse - pulse).abs() > 0.01;
+}
+
+class _CardPlacement {
+  const _CardPlacement(this.top, this.bottom, this.alignY);
+
+  final double top;
+  final double bottom;
+  final double alignY;
+
+  static _CardPlacement lerp(_CardPlacement a, _CardPlacement b, double t) =>
+      _CardPlacement(
+        a.top + (b.top - a.top) * t,
+        a.bottom + (b.bottom - a.bottom) * t,
+        a.alignY + (b.alignY - a.alignY) * t,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CardPlacement &&
+      other.top == top &&
+      other.bottom == bottom &&
+      other.alignY == alignY;
+
+  @override
+  int get hashCode => Object.hash(top, bottom, alignY);
+}
+
+class _CardPlacementTween extends Tween<_CardPlacement> {
+  _CardPlacementTween({super.end});
+
+  @override
+  _CardPlacement lerp(double t) => _CardPlacement.lerp(begin!, end!, t);
 }
