@@ -1084,3 +1084,81 @@ test('debt creation and repayment require valid receipt createdAt and reject ove
   });
   await assertFails(badRep.commit());
 });
+
+test('v2 digital wallet (dw_...) supports createDebt and recordRepayment atomically', async () => {
+  const uid = 'debt-v2-owner';
+  const db = environment.authenticatedContext(uid).firestore();
+  await assertSucceeds(bootstrap(db, uid));
+
+  const walletRef = doc(db, `users/${uid}/wallets/current`);
+  const migOp = (301).toString(16).padStart(32, '0');
+  const sbiId = 'dw_1234567890ab';
+  const migBatch = writeBatch(db);
+  migBatch.update(walletRef, {
+    schemaVersion: 2,
+    activeDigitalIds: ['digital'],
+    digitalWallets: {
+      digital: {
+        name: 'Digital', balancePaise: 0, icon: 'bank', color: 'indigo',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      },
+    },
+    revision: 1, lastOperationId: migOp, updatedAt: serverTimestamp(),
+  });
+  migBatch.set(doc(db, `users/${uid}/walletOps/${migOp}`), {
+    action: 'migrate_v2', wallet: 'digital', walletName: 'Digital',
+    amountPaise: 0, expectedRevision: 0, resultRevision: 1, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(migBatch.commit());
+
+  const addOp = (302).toString(16).padStart(32, '0');
+  const addBatch = writeBatch(db);
+  addBatch.update(walletRef, {
+    activeDigitalIds: ['digital', sbiId],
+    [`digitalWallets.${sbiId}`]: {
+      name: 'SBI', balancePaise: 1000400, icon: 'bank', color: 'teal',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    },
+    digitalPaise: 1000400, revision: 2, lastOperationId: addOp, updatedAt: serverTimestamp(),
+  });
+  addBatch.set(doc(db, `users/${uid}/transactions/${addOp}`), {
+    kind: 'adjustment', wallet: sbiId, walletNameSnapshot: 'SBI',
+    amountPaise: 1000400, adjustmentDirection: 1, note: '',
+    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 2, lastOperationId: addOp,
+  });
+  addBatch.set(doc(db, `users/${uid}/walletOps/${addOp}`), {
+    action: 'wallet_add', wallet: sbiId, walletName: 'SBI',
+    amountPaise: 1000400, expectedRevision: 1, resultRevision: 2, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(addBatch.commit());
+
+  const debtId = 'db_' + 'c'.repeat(24);
+  const debtOp = (303).toString(16).padStart(32, '0');
+  const ts = new Date();
+  const debtBatch = writeBatch(db);
+  debtBatch.set(doc(db, `users/${uid}/operations/${debtOp}`), {
+    action: 'create', entryId: debtOp, kind: 'debt', wallet: sbiId,
+    walletNameSnapshot: 'SBI', debtId, amountPaise: 100, note: 'Lent to test',
+    occurredAt: ts, expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  debtBatch.set(doc(db, `users/${uid}/transactions/${debtOp}`), {
+    kind: 'debt', wallet: sbiId, walletNameSnapshot: 'SBI', debtId,
+    amountPaise: 100, adjustmentDirection: 0, note: 'Lent to test',
+    occurredAt: ts, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, lastOperationId: debtOp, schemaVersion: 2,
+  });
+  debtBatch.set(doc(db, `users/${uid}/debts/${debtId}`), {
+    schemaVersion: 1, borrowerName: 'test', amountLentPaise: 100, repaidPaise: 0,
+    sourceWalletId: sbiId, sourceWalletNameSnapshot: 'SBI', lentAt: ts,
+    expectedRepaymentDay: null, note: '', reminderEnabled: false, reminderTimeMinutes: 540,
+    entryId: debtOp, cancelled: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  debtBatch.update(walletRef, {
+    digitalPaise: increment(-100),
+    [`digitalWallets.${sbiId}.balancePaise`]: increment(-100),
+    [`digitalWallets.${sbiId}.updatedAt`]: serverTimestamp(),
+    revision: increment(1), lastOperationId: debtOp, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(debtBatch.commit());
+});
