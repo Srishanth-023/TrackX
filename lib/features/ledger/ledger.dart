@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../categories/categories.dart';
 import '../home/home_view_model.dart';
 import '../wallets/wallets.dart';
 
@@ -52,6 +53,9 @@ class LedgerIntent {
     WalletKind? destination,
     this.walletNameSnapshot,
     this.destinationNameSnapshot,
+    this.categoryId,
+    this.categoryNameSnapshot,
+    this.categoryCleared = false,
     this.reminderId,
     this.reminderOccurrenceKey,
     this.debtId,
@@ -70,6 +74,9 @@ class LedgerIntent {
   final String? destinationId;
   final String? walletNameSnapshot;
   final String? destinationNameSnapshot;
+  final String? categoryId;
+  final String? categoryNameSnapshot;
+  final bool categoryCleared;
   final String? reminderId;
   final String? reminderOccurrenceKey;
   final String? debtId;
@@ -96,6 +103,8 @@ class LedgerIntent {
     kind: EntryKind.reversal,
     walletId: entry.walletId,
     walletNameSnapshot: entry.walletNameSnapshot,
+    categoryId: entry.categoryId,
+    categoryNameSnapshot: entry.categoryNameSnapshot,
     amountPaise: entry.amountPaise,
     note: '',
     occurredAt: DateTime.now(),
@@ -122,6 +131,9 @@ class LedgerIntent {
     'destination': ?destinationId,
     'walletNameSnapshot': ?walletNameSnapshot,
     'destinationNameSnapshot': ?destinationNameSnapshot,
+    'categoryId': ?categoryId,
+    'categoryNameSnapshot': ?categoryNameSnapshot,
+    if (categoryCleared) 'categoryCleared': true,
     'reminderId': ?reminderId,
     'reminderOccurrenceKey': ?reminderOccurrenceKey,
     'debtId': ?debtId,
@@ -153,6 +165,9 @@ class LedgerIntent {
       destinationId: rawDest,
       walletNameSnapshot: json['walletNameSnapshot'] as String?,
       destinationNameSnapshot: json['destinationNameSnapshot'] as String?,
+      categoryId: json['categoryId'] as String?,
+      categoryNameSnapshot: json['categoryNameSnapshot'] as String?,
+      categoryCleared: json['categoryCleared'] as bool? ?? false,
       reminderId: json['reminderId'] as String?,
       reminderOccurrenceKey: json['reminderOccurrenceKey'] as String?,
       debtId: json['debtId'] as String?,
@@ -225,6 +240,25 @@ class LedgerIntent {
     if (note.runes.length > maxNoteLength ||
         ((kind == EntryKind.adjustment || isReversal) && note.isNotEmpty)) {
       throw const LedgerFailure('Check the note and try again.');
+    }
+    final allowsCategory =
+        kind == EntryKind.credit ||
+        kind == EntryKind.debit ||
+        kind == EntryKind.reversal;
+    if (categoryId != null) {
+      if (!allowsCategory || !isValidCategoryId(categoryId!)) {
+        throw const LedgerFailure('Choose a valid category.');
+      }
+      if (categoryNameSnapshot != null &&
+          categoryNameSnapshot!.runes.length > maxCategoryNameLength) {
+        throw const LedgerFailure('Check the category name and try again.');
+      }
+    } else if (categoryNameSnapshot != null) {
+      throw const LedgerFailure('Choose a valid category.');
+    }
+    if (categoryCleared &&
+        (!isEdit || !allowsCategory || categoryId != null)) {
+      throw const LedgerFailure('TrackX couldn’t verify this category change.');
     }
   }
 }
@@ -339,6 +373,19 @@ planLedgerMutation(
     destinationId: intent.destinationId,
     walletNameSnapshot: intent.walletNameSnapshot,
     destinationNameSnapshot: intent.destinationNameSnapshot,
+    categoryId: intent.isReversal
+        ? previous!.categoryId
+        : (intent.categoryCleared
+              ? null
+              : (intent.categoryId ??
+                    (intent.isEdit ? previous!.categoryId : null))),
+    categoryNameSnapshot: intent.isReversal
+        ? previous!.categoryNameSnapshot
+        : (intent.categoryCleared
+              ? null
+              : (intent.categoryId != null
+                    ? intent.categoryNameSnapshot
+                    : (intent.isEdit ? previous!.categoryNameSnapshot : null))),
     reminderId: intent.reminderId ?? previous?.reminderId,
     reminderOccurrenceKey:
         intent.reminderOccurrenceKey ?? previous?.reminderOccurrenceKey,
@@ -503,6 +550,8 @@ class LedgerEntry {
     WalletKind? destination,
     this.walletNameSnapshot,
     this.destinationNameSnapshot,
+    this.categoryId,
+    this.categoryNameSnapshot,
     this.reminderId,
     this.reminderOccurrenceKey,
     this.debtId,
@@ -517,6 +566,8 @@ class LedgerEntry {
   final String? destinationId;
   final String? walletNameSnapshot;
   final String? destinationNameSnapshot;
+  final String? categoryId;
+  final String? categoryNameSnapshot;
   final String? reminderId;
   final String? reminderOccurrenceKey;
   final String? debtId;
@@ -542,6 +593,8 @@ class LedgerEntry {
     destinationId: destinationId,
     walletNameSnapshot: walletNameSnapshot,
     destinationNameSnapshot: destinationNameSnapshot,
+    categoryId: categoryId,
+    categoryNameSnapshot: categoryNameSnapshot,
     reminderId: reminderId,
     reminderOccurrenceKey: reminderOccurrenceKey,
     debtId: debtId,

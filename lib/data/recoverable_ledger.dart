@@ -30,6 +30,19 @@ class AndroidPendingLedgerStore implements PendingLedgerStore {
   @override
   Future<void> clear(String payload) =>
       _channel.invokeMethod<void>('clear', {..._scope, 'payload': payload});
+
+  static Future<void> eraseAccount(String projectId, String uid) async {
+    try {
+      await _channel.invokeMethod<void>('clearAccount', {
+        'projectId': projectId,
+        'uid': uid,
+      });
+    } on PlatformException {
+      // Best-effort pending ledger cleanup during account deletion.
+    } on MissingPluginException {
+      // Host widget tests do not provide the Android channel.
+    }
+  }
 }
 
 class RecoverableLedger implements LedgerRepository {

@@ -19,6 +19,7 @@ abstract interface class AuthSessionRepository {
   Future<void> reauthenticate(String password);
   Future<void> sendPasswordReset(String email);
   Future<void> signOut();
+  Future<void> deleteCurrentUser();
 }
 
 class OnboardingFailure implements Exception {

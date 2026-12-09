@@ -6,6 +6,8 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/firestore_requests.dart';
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
+import '../categories/category_selector.dart';
 import '../home/home_page.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
@@ -19,6 +21,7 @@ class CustomRemindersPage extends StatefulWidget {
     super.key,
     required this.reminders,
     required this.readBalance,
+    this.categories,
     this.notifications,
     this.onRecordDebit,
     this.pendingIntent,
@@ -27,6 +30,7 @@ class CustomRemindersPage extends StatefulWidget {
 
   final ReminderRepository reminders;
   final Future<WalletBalance?> Function() readBalance;
+  final CategoryRepository? categories;
   final AccountNotifications? notifications;
   final Future<void> Function(DebitPrefill prefill)? onRecordDebit;
   final LedgerIntent? pendingIntent;
@@ -40,6 +44,7 @@ typedef _LoadedReminders = ({
   WalletBalance? balance,
   List<FinancialReminder> reminders,
   List<ReminderOccurrenceRecord> occurrences,
+  List<TransactionCategory> categories,
 });
 
 class _CustomRemindersPageState extends State<CustomRemindersPage> {
@@ -62,6 +67,11 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
       widget.readBalance(),
       widget.reminders.fetchReminders(),
       widget.reminders.fetchOccurrences(),
+      widget.categories == null
+          ? Future.value(DefaultCategoryCatalog.allDefaults)
+          : widget.categories!
+                .fetchCategories(includeArchived: true)
+                .catchError((Object _) => DefaultCategoryCatalog.allDefaults),
     ).wait;
     unawaited(
       syncCustomRemindersToPlatform(
@@ -77,6 +87,7 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
       balance: results.$1,
       reminders: results.$2,
       occurrences: results.$3,
+      categories: results.$4,
     );
   }
 
@@ -137,12 +148,18 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
   Future<void> _openForm(
     WalletBalance balance, {
     FinancialReminder? existing,
+    List<TransactionCategory>? categories,
   }) async {
     if (_busy) return;
     final saved = await showFinanceSheet<FinancialReminder>(
       context: context,
       protectInput: true,
-      builder: (_) => _ReminderFormSheet(balance: balance, existing: existing),
+      builder: (_) => _ReminderFormSheet(
+        balance: balance,
+        existing: existing,
+        categories: categories ?? DefaultCategoryCatalog.allDefaults,
+        categoryRepository: widget.categories,
+      ),
     );
     if (saved == null || !mounted) return;
     setState(() => _busy = true);
@@ -190,6 +207,9 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
         status: reminder.isPaused
             ? ReminderStatus.active
             : ReminderStatus.paused,
+        defaultDebitCategoryId: reminder.defaultDebitCategoryId,
+        defaultDebitCategoryNameSnapshot:
+            reminder.defaultDebitCategoryNameSnapshot,
         createdAt: reminder.createdAt,
       );
       await widget.reminders.saveReminder(updated);
@@ -331,6 +351,8 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
         note: item.reminder.note.isNotEmpty
             ? item.reminder.note
             : item.reminder.title,
+        categoryId: item.reminder.defaultDebitCategoryId,
+        categoryNameSnapshot: item.reminder.defaultDebitCategoryNameSnapshot,
         reminderId: item.reminder.id,
         reminderOccurrenceKey: item.occurrenceKey,
         reminderTitle: item.reminder.title,
@@ -359,12 +381,16 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
         future: _load,
         builder: (context, snapshot) {
           final balance = snapshot.data?.balance;
+          final categories =
+              snapshot.data?.categories ?? DefaultCategoryCatalog.allDefaults;
           final count = snapshot.data?.reminders.length ?? 0;
           if (balance == null || count >= maxRemindersPerAccount) {
             return const SizedBox.shrink();
           }
           return FloatingActionButton.extended(
-            onPressed: _busy ? null : () => _openForm(balance),
+            onPressed: _busy
+                ? null
+                : () => _openForm(balance, categories: categories),
             icon: const Icon(Icons.add),
             label: const Text('New reminder'),
           );
@@ -466,7 +492,11 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
                       onTogglePause: () => _togglePause(reminder),
                       onEdit: balance == null
                           ? null
-                          : () => _openForm(balance, existing: reminder),
+                          : () => _openForm(
+                              balance,
+                              existing: reminder,
+                              categories: data.categories,
+                            ),
                       onDelete: () => _deleteReminder(reminder),
                     ),
                     const SizedBox(height: TrackXSpace.s),
@@ -700,10 +730,17 @@ class _ScheduleCard extends StatelessWidget {
 }
 
 class _ReminderFormSheet extends StatefulWidget {
-  const _ReminderFormSheet({required this.balance, this.existing});
+  const _ReminderFormSheet({
+    required this.balance,
+    this.existing,
+    this.categories,
+    this.categoryRepository,
+  });
 
   final WalletBalance balance;
   final FinancialReminder? existing;
+  final List<TransactionCategory>? categories;
+  final CategoryRepository? categoryRepository;
 
   @override
   State<_ReminderFormSheet> createState() => _ReminderFormSheetState();
@@ -727,6 +764,12 @@ class _ReminderFormSheetState extends State<_ReminderFormSheet> {
   late DateTime _startDate;
   DateTime? _endDate;
   late TimeOfDay _time;
+  late String? _defaultDebitCategoryId =
+      widget.existing?.defaultDebitCategoryId;
+  late String? _defaultDebitCategoryName =
+      widget.existing?.defaultDebitCategoryNameSnapshot;
+  late List<TransactionCategory> _categories =
+      widget.categories ?? DefaultCategoryCatalog.allDefaults;
   String? _error;
 
   @override
@@ -868,6 +911,14 @@ class _ReminderFormSheetState extends State<_ReminderFormSheet> {
         snoozeMinutes: _snoozeMinutes,
         note: _note.text.trim(),
         status: widget.existing?.status ?? ReminderStatus.active,
+        defaultDebitCategoryId: _defaultDebitCategoryId,
+        defaultDebitCategoryNameSnapshot: _defaultDebitCategoryId == null
+            ? null
+            : (_categories
+                      .where((c) => c.id == _defaultDebitCategoryId)
+                      .firstOrNull
+                      ?.name ??
+                  _defaultDebitCategoryName),
         createdAt: widget.existing?.createdAt,
       ),
     );
@@ -1030,6 +1081,21 @@ class _ReminderFormSheetState extends State<_ReminderFormSheet> {
             onChanged: (value) {
               if (value != null) setState(() => _walletId = value);
             },
+          ),
+          const SizedBox(height: TrackXSpace.m),
+          CompactCategorySelector(
+            kind: CategoryKind.debit,
+            categories: _categories,
+            selectedId: _defaultDebitCategoryId,
+            snapshotName: _defaultDebitCategoryName,
+            repository: widget.categoryRepository,
+            onSelected: (choice) => setState(() {
+              _defaultDebitCategoryId = choice.id;
+              _defaultDebitCategoryName = choice.name;
+            }),
+            onCreated: (created) => setState(() {
+              _categories = [..._categories, created];
+            }),
           ),
           const SizedBox(height: TrackXSpace.m),
           DropdownButtonFormField<RecurrenceFrequency>(

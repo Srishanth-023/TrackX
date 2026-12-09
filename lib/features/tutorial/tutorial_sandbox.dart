@@ -1,4 +1,5 @@
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
 import '../debts/debts.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
@@ -9,7 +10,8 @@ class TutorialSandbox
         WalletRepository,
         ProfileRepository,
         LedgerRepository,
-        DebtRepository {
+        DebtRepository,
+        CategoryRepository {
   TutorialSandbox({bool multiWallet = true, DateTime? now}) {
     final anchor = reportingTime(now ?? DateTime.now());
     _balance = multiWallet
@@ -48,6 +50,8 @@ class TutorialSandbox
         kind: EntryKind.credit,
         walletId: primaryDigitalId,
         walletNameSnapshot: primaryDigitalName,
+        categoryId: 'cat_cr_salary',
+        categoryNameSnapshot: 'Salary',
         amountPaise: 1500000,
         adjustmentDirection: 0,
         note: 'Salary (Demo)',
@@ -59,6 +63,8 @@ class TutorialSandbox
         kind: EntryKind.debit,
         walletId: cashWalletId,
         walletNameSnapshot: 'Cash',
+        categoryId: 'cat_db_groceries',
+        categoryNameSnapshot: 'Groceries',
         amountPaise: 45000,
         adjustmentDirection: 0,
         note: 'Groceries (Demo)',
@@ -70,6 +76,8 @@ class TutorialSandbox
         kind: EntryKind.debit,
         walletId: primaryDigitalId,
         walletNameSnapshot: primaryDigitalName,
+        categoryId: 'cat_db_food',
+        categoryNameSnapshot: 'Food',
         amountPaise: 18000,
         adjustmentDirection: 0,
         note: 'Coffee & snacks (Demo)',
@@ -474,5 +482,79 @@ class TutorialSandbox
       entryId: debt.entryId,
       cancelled: true,
     );
+  }
+
+  final List<TransactionCategory> _categories = List<TransactionCategory>.of(
+    DefaultCategoryCatalog.allDefaults,
+  );
+
+  @override
+  Future<List<TransactionCategory>> fetchCategories({
+    CategoryKind? kind,
+    bool includeArchived = true,
+  }) async => _categories
+      .where(
+        (c) =>
+            (kind == null || c.kind == kind) && (includeArchived || !c.archived),
+      )
+      .toList(growable: false);
+
+  @override
+  Future<TransactionCategory> createCategory({
+    required CategoryKind kind,
+    required String name,
+    required CategoryIcon icon,
+    required CategoryColor color,
+  }) async {
+    final created = TransactionCategory(
+      id: newCustomCategoryId(),
+      kind: kind,
+      name: name.trim(),
+      icon: icon,
+      color: color,
+      sortOrder: _categories.where((c) => c.kind == kind).length,
+      isDefault: false,
+    );
+    _categories.add(created);
+    return created;
+  }
+
+  @override
+  Future<TransactionCategory> updateCategory({
+    required String id,
+    required String name,
+    required CategoryIcon icon,
+    required CategoryColor color,
+  }) async {
+    final idx = _categories.indexWhere((c) => c.id == id);
+    final updated = _categories[idx].copyWith(
+      name: name.trim(),
+      icon: icon,
+      color: color,
+    );
+    _categories[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> reorderCategories(
+    CategoryKind kind,
+    List<String> orderedIds,
+  ) async {}
+
+  @override
+  Future<TransactionCategory> archiveCategory(String id) async {
+    final idx = _categories.indexWhere((c) => c.id == id);
+    final updated = _categories[idx].copyWith(archived: true);
+    _categories[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<TransactionCategory> restoreCategory(String id) async {
+    final idx = _categories.indexWhere((c) => c.id == id);
+    final updated = _categories[idx].copyWith(archived: false);
+    _categories[idx] = updated;
+    return updated;
   }
 }

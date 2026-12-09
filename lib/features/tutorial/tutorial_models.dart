@@ -201,7 +201,7 @@ abstract final class TutorialCatalog {
     ];
     final settingsNote = settingsHighlights.isEmpty
         ? 'Adjust your appearance, preferences, and account options anytime.'
-        : 'Includes ${settingsHighlights.join(', ')}.';
+        : 'Includes ${settingsHighlights.join(', ')}, and Manage Categories.';
 
     return [
       const TutorialStepDefinition(
@@ -329,7 +329,8 @@ abstract final class TutorialCatalog {
       icon: Icons.swap_vert_rounded,
       summary: 'Record money coming in with Credit and money going out with Debit from the Home dashboard.',
       points: [
-        'Choose the target wallet and add a clear note for easier search later.',
+        'Choose the target wallet, an optional category, and a note for easier search and analytics later.',
+        'Create custom Credit or Debit categories anytime in Manage Categories or right from the selector.',
         'Right after saving a Credit or Debit, tap Undo in the confirmation bar to reverse an accidental entry.',
       ],
     ),
@@ -363,9 +364,9 @@ abstract final class TutorialCatalog {
       icon: Icons.bar_chart_rounded,
       summary: 'Monitor spending habits in Analytics and audit individual entries in Logs.',
       points: [
-        'Switch between Daily, Weekly, Monthly, and General periods in Analytics.',
-        'Search by note or filter Logs by wallet and transaction type.',
-        'Tap any log entry to inspect details, edit notes, or create a reversal.',
+        'Explore Overview, Credit, Debit, and Accounts views across General, Daily, Weekly, Monthly, and Yearly periods.',
+        'Tap category bars or wallet rows in Analytics to jump directly to filtered Logs.',
+        'Search by note or category, filter Logs by category or wallet, and tap any entry to inspect or edit.',
       ],
     ),
     FeatureTutorialContent(

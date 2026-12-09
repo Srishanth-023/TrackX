@@ -80,6 +80,26 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
     }
   }
 
+  @override
+  Future<void> deleteCurrentUser() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw const OnboardingFailure(
+        'Sign in again to complete account deletion.',
+      );
+    }
+    try {
+      await user.delete();
+    } on FirebaseAuthException catch (error) {
+      if (error.code == 'requires-recent-login') {
+        throw const OnboardingFailure(
+          'Your sign-in verification expired. Verify your password again to finish deleting your account.',
+        );
+      }
+      throw _failure(error.code);
+    }
+  }
+
   OnboardingFailure _failure(String code) => OnboardingFailure(switch (code) {
     'network-request-failed' => 'No internet connection. Please try again.',
     'too-many-requests' ||
@@ -87,6 +107,10 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
     'invalid-email' => 'Enter a valid email address.',
     'weak-password' => 'Use at least 6 characters.',
     'email-already-in-use' => 'Try signing in or resetting your password.',
+    'requires-recent-login' =>
+      'Please verify your password again to continue.',
+    'user-mismatch' =>
+      'The credentials entered do not match the signed-in account.',
     'invalid-credential' ||
     'wrong-password' ||
     'user-not-found' => 'Unable to sign in with these credentials.',

@@ -148,6 +148,12 @@ class FaultInjectingAuthRepository implements AuthSessionRepository {
     await _faults.delayIfConfigured();
     return _inner.signOut();
   }
+
+  @override
+  Future<void> deleteCurrentUser() async {
+    await _guard();
+    return _inner.deleteCurrentUser();
+  }
 }
 
 class FaultInjectingAccountSetupRepository implements AccountSetupRepository {

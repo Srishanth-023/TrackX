@@ -34,6 +34,21 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/reminderOccurrences/$(id);
     }
 
+    function deletionLockPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/accountMeta/deletion;
+    }
+
+    function isDeleting(uid) {
+      return exists(deletionLockPath(uid)) &&
+        get(deletionLockPath(uid)).data.status == 'deleting';
+    }
+
+    function recentAuth() {
+      return request.auth != null &&
+        request.auth.token.auth_time is int &&
+        (request.time.toMillis() / 1000) - request.auth.token.auth_time <= 300;
+    }
+
     function validProfileName(value) {
       return value is string && value.size() <= 40 &&
         value.matches('[^[:space:]](.*[^[:space:]])?') &&
@@ -45,6 +60,39 @@ service cloud.firestore {
         value.matches('[^[:space:]](.*[^[:space:]])?') &&
         !value.matches('.*[[:cntrl:]].*') &&
         value.lower() != 'cash';
+    }
+
+    function validCategoryId(id) {
+      return id is string && id.matches('cat_(cr|db|u)_[a-z0-9_]{2,32}');
+    }
+
+    function validCategoryName(value) {
+      return value is string && value.size() >= 1 && value.size() <= 32 &&
+        value.matches('[^[:space:]](.*[^[:space:]])?') &&
+        !value.matches('.*[[:cntrl:]].*') &&
+        value.lower() != 'uncategorized';
+    }
+
+    function validCategoryDoc(data, id) {
+      return validCategoryId(id) &&
+        data.keys().hasOnly(['schemaVersion', 'kind', 'name', 'icon', 'color',
+          'sortOrder', 'isDefault', 'archived', 'archivedAt', 'createdAt', 'updatedAt']) &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.kind in ['credit', 'debit'] &&
+        validCategoryName(data.name) &&
+        data.icon in ['salary', 'allowance', 'freelance', 'business', 'gift', 'investment',
+          'incomeOther', 'food', 'groceries', 'fuel', 'transport', 'shopping', 'medical',
+          'education', 'entertainment', 'bills', 'rent', 'subscription', 'savings',
+          'travel', 'fitness', 'coffee', 'phone', 'other'] &&
+        data.color in ['indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'violet', 'cyan'] &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100 &&
+        data.isDefault is bool &&
+        data.archived is bool &&
+        (data.archived
+          ? 'archivedAt' in data && data.archivedAt is timestamp
+          : (!data.keys().hasAny(['archivedAt']) || data.archivedAt == null)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
     }
 
     function validDigitalWalletId(id) {
@@ -126,7 +174,8 @@ service cloud.firestore {
 
     function validEntrySelf(entry, isNew) {
       return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'walletNameSnapshot',
-          'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey', 'debtId',
+          'destinationNameSnapshot', 'categoryId', 'categoryNameSnapshot',
+          'reminderId', 'reminderOccurrenceKey', 'debtId',
           'amountPaise', 'adjustmentDirection', 'note',
           'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion',
           'lastOperationId', 'reversesEntryId']) &&
@@ -139,6 +188,11 @@ service cloud.firestore {
         (!entry.keys().hasAny(['destinationNameSnapshot']) ||
           (entry.kind == 'transfer' && entry.destinationNameSnapshot is string &&
             entry.destinationNameSnapshot.size() <= 32)) &&
+        (!entry.keys().hasAny(['categoryId']) ||
+          (entry.kind in ['credit', 'debit', 'reversal'] && validCategoryId(entry.categoryId))) &&
+        (!entry.keys().hasAny(['categoryNameSnapshot']) ||
+          ('categoryId' in entry && entry.categoryNameSnapshot is string &&
+            entry.categoryNameSnapshot.size() <= 32)) &&
         ((!entry.keys().hasAny(['reminderId']) && !entry.keys().hasAny(['reminderOccurrenceKey'])) ||
           ('reminderId' in entry && 'reminderOccurrenceKey' in entry &&
             entry.kind in ['debit', 'reversal'] &&
@@ -162,7 +216,8 @@ service cloud.firestore {
 
     function validReceiptSelf(receipt, id) {
       return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination',
-          'walletNameSnapshot', 'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey',
+          'walletNameSnapshot', 'destinationNameSnapshot', 'categoryId',
+          'categoryNameSnapshot', 'categoryCleared', 'reminderId', 'reminderOccurrenceKey',
           'debtId', 'amountPaise', 'note', 'occurredAt', 'expectedRevision', 'resultRevision',
           'createdAt', 'reversesEntryId']) &&
         receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') &&
@@ -170,6 +225,14 @@ service cloud.firestore {
         (receipt.kind == 'transfer'
           ? 'destination' in receipt && validWalletId(receipt.destination) && receipt.destination != receipt.wallet
           : !receipt.keys().hasAny(['destination'])) &&
+        (!receipt.keys().hasAny(['categoryId']) ||
+          (receipt.kind in ['credit', 'debit', 'reversal'] && validCategoryId(receipt.categoryId))) &&
+        (!receipt.keys().hasAny(['categoryNameSnapshot']) ||
+          ('categoryId' in receipt && receipt.categoryNameSnapshot is string &&
+            receipt.categoryNameSnapshot.size() <= 32)) &&
+        (!receipt.keys().hasAny(['categoryCleared']) ||
+          (receipt.action == 'edit' && receipt.categoryCleared == true &&
+            !receipt.keys().hasAny(['categoryId', 'categoryNameSnapshot']))) &&
         receipt.action in ['create', 'adjust', 'edit', 'reverse'] &&
         (receipt.action == 'reverse'
           ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
@@ -282,6 +345,8 @@ service cloud.firestore {
         entry.kind == receipt.kind &&
         entry.wallet == receipt.wallet &&
         entry.get('destination', '') == receipt.get('destination', '') &&
+        entry.get('categoryId', '') == receipt.get('categoryId', '') &&
+        entry.get('categoryNameSnapshot', '') == receipt.get('categoryNameSnapshot', '') &&
         entry.note == receipt.note &&
         entry.occurredAt == receipt.occurredAt;
     }
@@ -307,6 +372,8 @@ service cloud.firestore {
             previous.schemaVersion in [1, 2] &&
             entry.schemaVersion in [previous.schemaVersion, before.schemaVersion] &&
             !previous.keys().hasAny(['reversedByEntryId']) &&
+            (!previous.keys().hasAny(['categoryId']) || entry.keys().hasAny(['categoryId']) ||
+              receipt.get('categoryCleared', false) == true) &&
             !receipt.keys().hasAny(['reminderId', 'reminderOccurrenceKey']) &&
             receipt.expectedRevision == previous.revision && entry.createdAt == previous.createdAt &&
             entry.occurredAt <= request.time + duration.value(5, 'm') &&
@@ -347,6 +414,8 @@ service cloud.firestore {
         marked.diff(original).affectedKeys().hasOnly(['reversedByEntryId']) &&
         marked.reversedByEntryId == id &&
         entry.wallet == original.wallet && entry.amountPaise == original.amountPaise &&
+        entry.get('categoryId', '') == original.get('categoryId', '') &&
+        entry.get('categoryNameSnapshot', '') == original.get('categoryNameSnapshot', '') &&
         signedAmount(entry) == -signedAmount(original) &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == entry.amountPaise && receipt.note == '' &&
         entry.createdAt == request.time && entry.occurredAt <= request.time + duration.value(5, 'm');
@@ -521,7 +590,8 @@ service cloud.firestore {
       return id is string && id.matches('rm_[0-9a-f]{24}') &&
         data.keys().hasOnly(['schemaVersion', 'title', 'category', 'amountPaise', 'walletId',
           'frequency', 'interval', 'startDay', 'endDay', 'timeMinutes', 'monthEndPolicy',
-          'advanceDays', 'snoozeMinutes', 'note', 'status', 'snoozedOccurrenceKey', 'snoozedUntil',
+          'advanceDays', 'snoozeMinutes', 'note', 'status', 'defaultDebitCategoryId',
+          'defaultDebitCategoryNameSnapshot', 'snoozedOccurrenceKey', 'snoozedUntil',
           'createdAt', 'updatedAt']) &&
         data.schemaVersion == 1 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
@@ -540,6 +610,12 @@ service cloud.firestore {
         data.advanceDays in [0, 1, 2, 3, 7] &&
         data.note is string && data.note.size() <= 200 &&
         data.status in ['active', 'paused'] &&
+        (!data.keys().hasAny(['defaultDebitCategoryId']) || data.defaultDebitCategoryId == null ||
+          validCategoryId(data.defaultDebitCategoryId)) &&
+        (!data.keys().hasAny(['defaultDebitCategoryNameSnapshot']) ||
+          data.defaultDebitCategoryNameSnapshot == null ||
+          (data.defaultDebitCategoryNameSnapshot is string &&
+            data.defaultDebitCategoryNameSnapshot.size() <= 32)) &&
         (!data.keys().hasAny(['snoozedOccurrenceKey']) || data.snoozedOccurrenceKey == null ||
           (data.snoozedOccurrenceKey is string &&
             data.snoozedOccurrenceKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))) &&
@@ -586,45 +662,62 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isOwner(uid);
-      allow create: if isOwner(uid) && newProfile(request.resource.data) &&
+      allow create: if isOwner(uid) && !isDeleting(uid) && newProfile(request.resource.data) &&
         !exists(walletPath(uid)) && openingWallet(getAfter(walletPath(uid)).data);
-      allow update: if isOwner(uid) &&
+      allow update: if isOwner(uid) && !isDeleting(uid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'nickname', 'updatedAt']) &&
         request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'nickname']) &&
         validProfileName(request.resource.data.username) &&
         validProfileName(request.resource.data.nickname) &&
         request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid) && isDeleting(uid);
+
+      match /accountMeta/deletion {
+        allow get: if isOwner(uid);
+        allow create: if isOwner(uid) && recentAuth() &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'status', 'requestedAt']) &&
+          request.resource.data.keys().hasAll(['schemaVersion', 'status', 'requestedAt']) &&
+          request.resource.data.schemaVersion == 1 &&
+          request.resource.data.status == 'deleting' &&
+          request.resource.data.requestedAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(uid) && recentAuth() &&
+          !exists(profilePath(uid)) &&
+          !exists(walletPath(uid));
+      }
 
       match /wallets/current {
         allow get: if isOwner(uid);
-        allow create: if isOwner(uid) && openingWallet(request.resource.data) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && openingWallet(request.resource.data) &&
           !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
-        allow update: if isOwner(uid) &&
+        allow update: if isOwner(uid) && !isDeleting(uid) &&
           'lastOperationId' in request.resource.data &&
           (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
            hasFreshWalletOp(uid, request.resource.data.lastOperationId));
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /archivedWallets/{walletId} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validDigitalWalletId(walletId) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && validDigitalWalletId(walletId) &&
           'lastOperationId' in request.resource.data &&
           hasFreshWalletOp(uid, request.resource.data.lastOperationId) &&
           getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.action == 'wallet_archive' &&
           getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.wallet == walletId;
-        allow delete: if isOwner(uid) && validDigitalWalletId(walletId) &&
-          existsAfter(walletPath(uid)) &&
-          'lastOperationId' in getAfter(walletPath(uid)).data &&
-          hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
-          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
-          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId;
+        allow delete: if isOwner(uid) && (isDeleting(uid) ||
+          (validDigitalWalletId(walletId) &&
+            existsAfter(walletPath(uid)) &&
+            'lastOperationId' in getAfter(walletPath(uid)).data &&
+            hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
+            getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
+            getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId));
       }
 
       match /transactions/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
           'lastOperationId' in request.resource.data &&
           validEntrySelf(request.resource.data, true) &&
           ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
@@ -633,7 +726,7 @@ service cloud.firestore {
             hasFreshWalletOp(uid, id) &&
             getAfter(walletOpPath(uid, id)).data.action == 'wallet_add' &&
             getAfter(walletOpPath(uid, id)).data.amountPaise > 0));
-        allow update: if isOwner(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
+        allow update: if isOwner(uid) && !isDeleting(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
           (request.resource.data.keys().hasAny(['reversedByEntryId'])
             ? hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
               getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
@@ -643,22 +736,24 @@ service cloud.firestore {
               hasFreshOperation(uid, request.resource.data.lastOperationId) &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.action == 'edit' &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /operations/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && 'action' in request.resource.data &&
           request.resource.data.action in ['create', 'adjust', 'edit', 'reverse'] &&
           validLedgerOp(uid, id, request.resource.data);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /walletOps/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && 'action' in request.resource.data &&
           (request.resource.data.action == 'migrate_v2'
             ? validMigrateV2Op(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_add'
@@ -671,14 +766,27 @@ service cloud.firestore {
             ? validWalletArchiveOp(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_restore' &&
               validWalletRestoreOp(uid, id, request.resource.data));
+        allow delete: if isOwner(uid) && isDeleting(uid);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && !isDeleting(uid) && validCategoryDoc(request.resource.data, categoryId) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if isOwner(uid) && !isDeleting(uid) && validCategoryDoc(request.resource.data, categoryId) &&
+          request.resource.data.kind == resource.data.kind &&
+          request.resource.data.isDefault == resource.data.isDefault &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /reminders/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && validReminderDoc(request.resource.data, id) &&
           request.resource.data.createdAt == request.time;
-        allow update: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+        allow update: if isOwner(uid) && !isDeleting(uid) && validReminderDoc(request.resource.data, id) &&
           request.resource.data.createdAt == resource.data.createdAt;
         allow delete: if isOwner(uid);
       }
@@ -686,14 +794,15 @@ service cloud.firestore {
       match /reminderOccurrences/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
-        allow update: if isOwner(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+        allow create: if isOwner(uid) && !isDeleting(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
+        allow update: if isOwner(uid) && !isDeleting(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debts/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
           request.resource.data.keys().hasOnly(['schemaVersion', 'borrowerName', 'amountLentPaise',
             'repaidPaise', 'sourceWalletId', 'sourceWalletNameSnapshot', 'lentAt',
             'expectedRepaymentDay', 'note', 'reminderEnabled', 'reminderTimeMinutes',
@@ -711,7 +820,7 @@ service cloud.firestore {
           existsAfter(entryPath(uid, request.resource.data.entryId)) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+        allow update: if isOwner(uid) && !isDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'borrowerName', 'expectedRepaymentDay', 'note', 'reminderEnabled',
             'reminderTimeMinutes', 'repaidPaise', 'cancelled', 'updatedAt'
@@ -724,12 +833,13 @@ service cloud.firestore {
           request.resource.data.repaidPaise <= resource.data.amountLentPaise &&
           request.resource.data.cancelled is bool &&
           request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debtRepayments/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && id.matches('[0-9a-f]{32}') &&
           request.resource.data.keys().hasOnly(['schemaVersion', 'debtId', 'amountPaise',
             'walletId', 'walletNameSnapshot', 'note', 'occurredAt', 'reversed',
             'createdAt', 'updatedAt']) &&
@@ -742,10 +852,11 @@ service cloud.firestore {
           existsAfter(entryPath(uid, id)) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+        allow update: if isOwner(uid) && !isDeleting(uid) && id.matches('[0-9a-f]{32}') &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed', 'updatedAt']) &&
           request.resource.data.reversed == true &&
           request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
     }
 

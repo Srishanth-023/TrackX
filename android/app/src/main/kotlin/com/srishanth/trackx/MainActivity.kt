@@ -309,6 +309,24 @@ class MainActivity : FlutterFragmentActivity() {
                     uiStatePrefs.edit().clear().apply()
                     result.success(null)
                 }
+                "isDeletionPending" -> {
+                    val scope = call.argument<String>("scope") ?: ""
+                    val uid = call.argument<String>("uid") ?: ""
+                    val key = if (scope.isEmpty() || uid.isEmpty()) null else "deletion_pending_${scope}_$uid"
+                    result.success(if (key == null) false else recoveryPrefs.getBoolean(key, false))
+                }
+                "setDeletionPending" -> {
+                    val scope = call.argument<String>("scope") ?: ""
+                    val uid = call.argument<String>("uid") ?: ""
+                    val pending = call.argument<Boolean>("pending") == true
+                    if (scope.isNotEmpty() && uid.isNotEmpty()) {
+                        val key = "deletion_pending_${scope}_$uid"
+                        recoveryPrefs.edit().apply {
+                            if (pending) putBoolean(key, true) else remove(key)
+                        }.commit()
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -375,6 +393,10 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "clear" -> {
                         store.clear(projectId, uid, requireNotNull(call.argument<String>("payload")))
+                        result.success(null)
+                    }
+                    "clearAccount" -> {
+                        store.clearAccount(projectId, uid)
                         result.success(null)
                     }
                     else -> result.notImplemented()

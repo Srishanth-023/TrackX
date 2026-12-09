@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format_rupees.dart';
 import '../core/reporting_time.dart';
+import '../features/categories/categories.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import 'trackx_theme.dart';
@@ -212,6 +213,7 @@ class TransactionRow extends StatelessWidget {
     super.key,
     required this.entry,
     this.wallets,
+    this.categories,
     this.onTap,
     this.showAmount = true,
     this.showDate = false,
@@ -219,6 +221,7 @@ class TransactionRow extends StatelessWidget {
 
   final LedgerEntry entry;
   final WalletBalance? wallets;
+  final CategoryRegistry? categories;
   final VoidCallback? onTap;
   final bool showAmount;
   final bool showDate;
@@ -268,13 +271,23 @@ class TransactionRow extends StatelessWidget {
     };
     final transfer = entry.kind == EntryKind.transfer;
     final resolvedLabel = entry.walletLabelFor(wallets);
+    final allowsCategory =
+        entry.kind == EntryKind.credit ||
+        entry.kind == EntryKind.debit ||
+        entry.kind == EntryKind.reversal;
+    final resolvedCategory = allowsCategory && entry.categoryId != null
+        ? (categories?.resolveForEntry(entry).name ??
+              entry.categoryNameSnapshot)
+        : null;
     final title = transfer
         ? resolvedLabel
         : entry.note.isEmpty
-        ? entry.kind.label
+        ? (resolvedCategory ?? entry.kind.label)
         : entry.note;
     final details = [
-      if (transfer || entry.note.isNotEmpty) entry.kind.label,
+      if (transfer || entry.note.isNotEmpty || resolvedCategory != null)
+        entry.kind.label,
+      if (resolvedCategory != null && entry.note.isNotEmpty) resolvedCategory,
       if (!transfer) resolvedLabel,
       if (reversed) 'Reversed',
       if (showDate) reportingDateLabel(entry.occurredAt),

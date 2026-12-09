@@ -40,6 +40,19 @@ class AccountNotifications {
       // Authentication teardown must remain available.
     }
   }
+
+  static Future<void> eraseAccount(String uid, String scope) async {
+    try {
+      await channel.invokeMethod<void>('eraseAccount', {
+        'owner': uid,
+        'scope': scope,
+      });
+    } on MissingPluginException {
+      // The host widget runner has no Android notification service.
+    } on PlatformException {
+      // Best-effort local notification/reminder erasure on deletion.
+    }
+  }
 }
 
 class NotificationPreferencesTile extends StatefulWidget {

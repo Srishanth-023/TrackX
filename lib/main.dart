@@ -10,8 +10,10 @@ import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
 import 'core/app_reliability.dart';
 import 'data/app_recovery_store.dart';
+import 'data/firebase_account_deletion_repository.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
+import 'data/firebase_category_repository.dart';
 import 'data/firebase_cloud.dart';
 import 'data/firebase_debt_repository.dart';
 import 'data/firebase_emulator.dart';
@@ -131,8 +133,10 @@ Future<AppDependencies> _initialize() async {
       walletManagerFor: (uid) =>
           FaultInjectingWalletManager(workspace.walletManagerFor(uid), faults),
       remindersFor: workspace.remindersFor,
+      categoriesFor: workspace.categoriesFor,
       debtsFor: workspace.debtsFor,
       exportFor: workspace.exportFor,
+      accountDeletionFor: workspace.accountDeletionFor,
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
       seedSampleData: workspace.seedSampleEntriesForCurrent,
@@ -155,12 +159,17 @@ Future<AppDependencies> _initialize() async {
     walletManagerFor: (uid) =>
         FirebaseLedgerRepository(firebase.firestore, uid),
     remindersFor: (uid) => FirebaseReminderRepository(firebase.firestore, uid),
+    categoriesFor: (uid) => FirebaseCategoryRepository(firebase.firestore, uid),
     debtsFor: (uid) => FirebaseDebtRepository(firebase.firestore, uid),
     exportFor: (uid) =>
         FirebaseLedgerRepository(firebase.firestore, uid).exportFor(
           () => firebase.auth.currentUser?.uid == uid,
           environment: environment.name,
           reminders: FirebaseReminderRepository(firebase.firestore, uid),
+          categories: FirebaseCategoryRepository(firebase.firestore, uid),
         ),
+    accountDeletionFor: (uid) =>
+        FirebaseAccountDeletionRepository(firebase.firestore, uid),
+    firebaseProjectId: firebase.firestore.app.options.projectId,
   );
 }

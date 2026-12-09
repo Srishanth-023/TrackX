@@ -115,6 +115,10 @@ internal class TrackXCustomReminders(private val ctx: Context) {
 
     fun clearAccount() {
         val ownerKey = owner ?: return
+        eraseAccountForKey(ownerKey)
+    }
+
+    fun eraseAccountForKey(ownerKey: String) {
         cancelStoredAlarms(ownerKey)
         for (code in REQUEST_BASE until REQUEST_BASE + REQUEST_SPAN) {
             nm.cancel(code)

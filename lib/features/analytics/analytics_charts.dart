@@ -7,6 +7,7 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
 import '../../core/format_rupees.dart';
+import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
 import 'cash_flow.dart';
 
@@ -81,7 +82,8 @@ class _CreditDebitBarChartState extends State<CreditDebitBarChart> {
     final palette = TrackXColors.of(context);
     final highest = _highest;
     return Semantics(
-      label: 'Cash flow chart. Credit and debit amounts are available by interval below.',
+      label:
+          'Cash flow chart. Credit and debit amounts are available by interval below.',
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = max(constraints.maxWidth, buckets.length * 32.0);
@@ -236,7 +238,8 @@ class BalanceTrendCard extends StatelessWidget {
       return FinanceState(
         icon: Icons.show_chart_rounded,
         title: 'Balance trend unavailable for this period.',
-        detail: 'Historical balance trend is shown for the active reporting period.',
+        detail:
+            'Historical balance trend is shown for the active reporting period.',
       );
     }
 
@@ -555,7 +558,8 @@ class SpendingByMethodCard extends StatelessWidget {
       return FinanceState(
         icon: Icons.payments_outlined,
         title: 'No spending in this period.',
-        detail: 'Debits from Cash or Digital appear here. Transfers and adjustments are excluded.',
+        detail:
+            'Debits from Cash or Digital appear here. Transfers and adjustments are excluded.',
         action: onRecordTransaction == null
             ? null
             : TextButton(
@@ -886,7 +890,8 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
       return FinanceState(
         icon: Icons.bar_chart_rounded,
         title: 'No wallet comparison activity yet.',
-        detail: 'Credits and debits per wallet appear here once recorded in this period.',
+        detail:
+            'Credits and debits per wallet appear here once recorded in this period.',
         action: widget.onRecordTransaction == null
             ? null
             : TextButton(
@@ -1103,6 +1108,595 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class FlowTrendLineChart extends StatefulWidget {
+  const FlowTrendLineChart({
+    super.key,
+    required this.buckets,
+    required this.isCredit,
+    required this.label,
+  });
+
+  final List<CashFlowBucket> buckets;
+  final bool isCredit;
+  final String Function(DateTime) label;
+
+  @override
+  State<FlowTrendLineChart> createState() => _FlowTrendLineChartState();
+}
+
+class _FlowTrendLineChartState extends State<FlowTrendLineChart> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  int _val(CashFlowBucket b) => widget.isCredit ? b.creditPaise : b.debitPaise;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = TrackXColors.of(context);
+    final accent = widget.isCredit ? palette.credit : palette.debit;
+    final buckets = widget.buckets;
+    final maxVal = buckets.fold<int>(0, (m, b) => max(m, _val(b)));
+
+    return Semantics(
+      label:
+          '${widget.isCredit ? 'Income' : 'Expenditure'} trend chart across intervals.',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = max(constraints.maxWidth, buckets.length * 30.0);
+          return SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              height: 200,
+              child: RepaintBoundary(
+                child: LineChart(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
+                  LineChartData(
+                    minY: 0,
+                    maxY: max(1.0, maxVal / 100 * 1.15),
+                    gridData: const FlGridData(drawVerticalLine: false),
+                    borderData: FlBorderData(show: false),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(),
+                      leftTitles: const AxisTitles(),
+                      rightTitles: const AxisTitles(),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          interval: 1,
+                          getTitlesWidget: (value, meta) {
+                            final idx = value.toInt();
+                            if (idx < 0 ||
+                                idx >= buckets.length ||
+                                (buckets.length > 8 && idx % 2 != 0)) {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                widget.label(buckets[idx].start),
+                                style: theme.textTheme.labelSmall,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    lineTouchData: LineTouchData(
+                      touchTooltipData: LineTouchTooltipData(
+                        getTooltipItems: (spots) => [
+                          for (final s in spots)
+                            LineTooltipItem(
+                              '${widget.label(buckets[s.spotIndex].start)}\n${formatRupees(_val(buckets[s.spotIndex]))}',
+                              TrackXTypography.financial(
+                                theme.textTheme.labelSmall!,
+                              ).copyWith(color: Colors.white),
+                            ),
+                        ],
+                      ),
+                    ),
+                    lineBarsData: [
+                      LineChartBarData(
+                        spots: [
+                          for (var i = 0; i < buckets.length; i++)
+                            FlSpot(i.toDouble(), _val(buckets[i]) / 100),
+                        ],
+                        isCurved: true,
+                        preventCurveOverShooting: true,
+                        color: accent,
+                        barWidth: 2.5,
+                        dotData: FlDotData(show: buckets.length <= 16),
+                        belowBarData: BarAreaData(
+                          show: true,
+                          color: accent.withValues(alpha: 0.14),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class CategoryDistributionCard extends StatefulWidget {
+  const CategoryDistributionCard({
+    super.key,
+    required this.stats,
+    required this.totalPaise,
+    required this.isCredit,
+    this.selectedCategoryId,
+    this.onTapCategory,
+  });
+
+  final List<CategoryPeriodStats> stats;
+  final int totalPaise;
+  final bool isCredit;
+  final String? selectedCategoryId;
+  final ValueChanged<CategoryPeriodStats>? onTapCategory;
+
+  @override
+  State<CategoryDistributionCard> createState() =>
+      _CategoryDistributionCardState();
+}
+
+class _CategoryDistributionCardState extends State<CategoryDistributionCard> {
+  int _touched = -1;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final palette = TrackXColors.of(context);
+    final brightness = theme.brightness;
+    final stats = widget.stats.where((s) => s.totalPaise > 0).toList();
+    final total = widget.totalPaise;
+
+    if (stats.isEmpty || total <= 0) {
+      return FinanceState(
+        icon: Icons.pie_chart_outline_rounded,
+        title: widget.isCredit
+            ? 'No categorized or uncategorized income in this period.'
+            : 'No expenditure recorded in this period.',
+        detail:
+            'Entries in this period will populate the breakdown automatically.',
+      );
+    }
+
+    final donutItems = <({String label, int paise, Color color})>[];
+    if (stats.length <= 6) {
+      for (final s in stats) {
+        donutItems.add((
+          label: s.name,
+          paise: s.totalPaise,
+          color: s.color.resolve(brightness),
+        ));
+      }
+    } else {
+      for (final s in stats.take(5)) {
+        donutItems.add((
+          label: s.name,
+          paise: s.totalPaise,
+          color: s.color.resolve(brightness),
+        ));
+      }
+      final tailPaise = stats.skip(5).fold<int>(0, (a, b) => a + b.totalPaise);
+      donutItems.add((
+        label: 'Others (${stats.length - 5})',
+        paise: tailPaise,
+        color: colors.outlineVariant,
+      ));
+    }
+
+    final barAccent = widget.isCredit ? palette.credit : palette.debit;
+    final highestPaise = stats.first.totalPaise;
+
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 148,
+                height: 148,
+                child: PieChart(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
+                  PieChartData(
+                    centerSpaceRadius: 38,
+                    sectionsSpace: 2,
+                    pieTouchData: PieTouchData(
+                      touchCallback: (event, resp) {
+                        if (!event.isInterestedForInteractions) {
+                          if (_touched != -1) setState(() => _touched = -1);
+                          return;
+                        }
+                        final idx =
+                            resp?.touchedSection?.touchedSectionIndex ?? -1;
+                        if (idx != _touched) setState(() => _touched = idx);
+                        if (event is FlTapUpEvent &&
+                            idx >= 0 &&
+                            idx < stats.length &&
+                            (stats.length <= 6 || idx < 5)) {
+                          widget.onTapCategory?.call(stats[idx]);
+                        }
+                      },
+                    ),
+                    sections: [
+                      for (var i = 0; i < donutItems.length; i++)
+                        PieChartSectionData(
+                          value: donutItems[i].paise.toDouble(),
+                          color: donutItems[i].color,
+                          radius: _touched == i ? 28 : 22,
+                          showTitle: false,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: TrackXSpace.l),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final item in donutItems) ...[
+                      Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: item.color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              item.label,
+                              style: theme.textTheme.bodySmall,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${((item.paise * 100) / total).toStringAsFixed(0)}%',
+                            style: TrackXTypography.financial(
+                              theme.textTheme.labelSmall!,
+                            ).copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: TrackXSpace.l),
+          if (widget.onTapCategory != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TrackXSpace.s),
+              child: Text(
+                'Tap any category to view matching transactions in Logs.',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          for (final item in stats)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TrackXSpace.s),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: widget.onTapCategory == null
+                    ? null
+                    : () => widget.onTapCategory!(item),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          CategoryBadge(
+                            icon: item.icon,
+                            color: item.color,
+                            size: 28,
+                          ),
+                          const SizedBox(width: TrackXSpace.s),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        item.name,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (item.archived) ...[
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Archived',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                Text(
+                                  '${item.transactionCount} ${item.transactionCount == 1 ? 'entry' : 'entries'} · ${((item.totalPaise * 100) / total).toStringAsFixed(1)}%',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FinanceAmount(
+                            item.totalPaise,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: barAccent,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: highestPaise == 0
+                              ? 0
+                              : (item.totalPaise / highestPaise).clamp(
+                                  0.0,
+                                  1.0,
+                                ),
+                          minHeight: 6,
+                          color: item.color.resolve(brightness),
+                          backgroundColor: colors.surfaceContainerHighest,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class WalletFlowBreakdownCard extends StatelessWidget {
+  const WalletFlowBreakdownCard({
+    super.key,
+    required this.stats,
+    required this.isCredit,
+    this.onTapWallet,
+  });
+
+  final List<WalletPeriodStats> stats;
+  final bool isCredit;
+  final ValueChanged<WalletPeriodStats>? onTapWallet;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final palette = TrackXColors.of(context);
+    final accent = isCredit ? palette.credit : palette.debit;
+    final activeStats = stats
+        .where((s) => (isCredit ? s.creditPaise : s.debitPaise) > 0)
+        .toList(growable: false);
+    if (activeStats.isEmpty) {
+      return const FinanceState(
+        icon: Icons.account_balance_wallet_outlined,
+        title: 'No wallet activity in this period.',
+      );
+    }
+    final total = activeStats.fold<int>(
+      0,
+      (sum, s) => sum + (isCredit ? s.creditPaise : s.debitPaise),
+    );
+    final top = activeStats
+        .map((s) => isCredit ? s.creditPaise : s.debitPaise)
+        .reduce(max);
+    return FinancePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final w in activeStats)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TrackXSpace.s),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: onTapWallet == null ? null : () => onTapWallet!(w),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              w.archived ? '${w.label} (Archived)' : w.label,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            total == 0
+                                ? '0%'
+                                : '${(((isCredit ? w.creditPaise : w.debitPaise) * 100) / total).toStringAsFixed(0)}%',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: TrackXSpace.s),
+                          FinanceAmount(
+                            isCredit ? w.creditPaise : w.debitPaise,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: top == 0
+                              ? 0
+                              : ((isCredit ? w.creditPaise : w.debitPaise) /
+                                        top)
+                                    .clamp(0.0, 1.0),
+                          minHeight: 6,
+                          color: accent,
+                          backgroundColor: colors.surfaceContainerHighest,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class WalletBalanceTrendCard extends StatelessWidget {
+  const WalletBalanceTrendCard({
+    super.key,
+    required this.points,
+    required this.walletLabel,
+    required this.accent,
+    required this.label,
+  });
+
+  final List<BalancePoint> points;
+  final String walletLabel;
+  final Color accent;
+  final String Function(DateTime) label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (points.length < 2) {
+      return const FinanceState(
+        icon: Icons.show_chart_rounded,
+        title: 'Insufficient current-period points for wallet trend.',
+        detail:
+            'Historical balance trends appear only for active wallets when today falls inside the selected reporting period.',
+      );
+    }
+    var low = points.first.totalPaise;
+    var high = points.first.totalPaise;
+    for (final p in points) {
+      if (p.totalPaise < low) low = p.totalPaise;
+      if (p.totalPaise > high) high = p.totalPaise;
+    }
+    final pad = max(100, ((high - low) * 0.15).round());
+    return FinancePanel(
+      child: SizedBox(
+        height: 190,
+        child: RepaintBoundary(
+          child: LineChart(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            LineChartData(
+              minY: max(0.0, (low - pad) / 100),
+              maxY: (high + pad) / 100,
+              gridData: const FlGridData(drawVerticalLine: false),
+              borderData: FlBorderData(show: false),
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(),
+                leftTitles: const AxisTitles(),
+                rightTitles: const AxisTitles(),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    interval: max(1, (points.length / 4).floor()).toDouble(),
+                    getTitlesWidget: (value, _) {
+                      final idx = value.toInt();
+                      if (idx < 0 || idx >= points.length) {
+                        return const SizedBox.shrink();
+                      }
+                      return Text(
+                        label(points[idx].timestamp),
+                        style: theme.textTheme.labelSmall,
+                      );
+                    },
+                  ),
+                ),
+              ),
+              lineTouchData: LineTouchData(
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipItems: (spots) => [
+                    for (final s in spots)
+                      LineTooltipItem(
+                        '$walletLabel · ${label(points[s.spotIndex].timestamp)}\n${formatRupees(points[s.spotIndex].totalPaise)}',
+                        TrackXTypography.financial(
+                          theme.textTheme.labelSmall!,
+                        ).copyWith(color: Colors.white),
+                      ),
+                  ],
+                ),
+              ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: [
+                    for (var i = 0; i < points.length; i++)
+                      FlSpot(i.toDouble(), points[i].totalPaise / 100),
+                  ],
+                  isCurved: true,
+                  preventCurveOverShooting: true,
+                  color: accent,
+                  barWidth: 2.4,
+                  dotData: const FlDotData(show: false),
+                  belowBarData: BarAreaData(
+                    show: true,
+                    color: accent.withValues(alpha: 0.12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

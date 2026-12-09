@@ -1,10 +1,12 @@
 import '../data/fake_repositories.dart';
+import '../features/categories/categories.dart';
 import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/reminders.dart';
+import '../features/settings/account_deletion.dart';
 import '../features/settings/financial_export.dart';
 import '../features/wallets/wallets.dart';
 import 'app_environment.dart';
@@ -17,8 +19,11 @@ class AppDependencies {
     this.ledgerFor,
     this.walletManagerFor,
     this.remindersFor,
+    this.categoriesFor,
     this.debtsFor,
     this.exportFor,
+    this.accountDeletionFor,
+    this.firebaseProjectId,
     this.environment,
     this.resetMockPassword,
     this.mockFaults,
@@ -33,8 +38,11 @@ class AppDependencies {
     required LedgerRepository Function(String uid) ledgerFor,
     WalletManagementRepository Function(String uid)? walletManagerFor,
     ReminderRepository Function(String uid)? remindersFor,
+    CategoryRepository Function(String uid)? categoriesFor,
     DebtRepository Function(String uid)? debtsFor,
     FinancialExport Function(String uid)? exportFor,
+    AccountDeletionRepository Function(String uid)? accountDeletionFor,
+    String? firebaseProjectId,
     Future<void> Function(String, String)? resetMockPassword,
     Object? mockFaults,
     Future<int> Function()? seedSampleData,
@@ -50,8 +58,11 @@ class AppDependencies {
       ledgerFor: ledgerFor,
       walletManagerFor: walletManagerFor,
       remindersFor: remindersFor,
+      categoriesFor: categoriesFor,
       debtsFor: debtsFor,
       exportFor: exportFor,
+      accountDeletionFor: accountDeletionFor,
+      firebaseProjectId: firebaseProjectId,
       environment: environment,
       resetMockPassword: resetMockPassword,
       mockFaults: mockFaults,
@@ -67,8 +78,11 @@ class AppDependencies {
   final LedgerRepository Function(String uid)? ledgerFor;
   final WalletManagementRepository Function(String uid)? walletManagerFor;
   final ReminderRepository Function(String uid)? remindersFor;
+  final CategoryRepository Function(String uid)? categoriesFor;
   final DebtRepository Function(String uid)? debtsFor;
   final FinancialExport Function(String uid)? exportFor;
+  final AccountDeletionRepository Function(String uid)? accountDeletionFor;
+  final String? firebaseProjectId;
   final AppEnvironment? environment;
   final Future<void> Function(String, String)? resetMockPassword;
   final Object? mockFaults;

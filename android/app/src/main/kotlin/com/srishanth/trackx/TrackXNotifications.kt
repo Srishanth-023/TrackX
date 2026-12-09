@@ -130,6 +130,21 @@ internal class TrackXNotifications(private val ctx: Context) {
             refresh()
             return null
         }
+        if (method == "eraseAccount") {
+            if (key == null) return null
+            TrackXCustomReminders(ctx).eraseAccountForKey(key)
+            val targetPrefs = ctx.getSharedPreferences("trackx_notice_v1_$key", Context.MODE_PRIVATE)
+            clear()
+            if (owner == key) {
+                store.edit().remove("owner").remove("token").commit()
+                syncUpdateJob()
+            }
+            targetPrefs.edit().clear().commit()
+            if (Build.VERSION.SDK_INT >= 24) {
+                ctx.deleteSharedPreferences("trackx_notice_v1_$key")
+            }
+            return null
+        }
         if (key == null || owner != key) return null
         when (method) {
             "status" -> return status()

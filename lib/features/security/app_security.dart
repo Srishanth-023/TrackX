@@ -215,6 +215,7 @@ abstract interface class AppSecurityRepository {
   );
   Future<void> applyWindowPrivacy({required bool secured});
   Future<void> cancelBiometrics();
+  Future<void> clearScope(String scope, String uid);
   Future<void> clearAllMockForTestingReset();
 }
 
@@ -371,6 +372,20 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
       // Host widget tests do not host BiometricPrompt.
     } on PlatformException {
       // Best-effort cancellation.
+    }
+  }
+
+  @override
+  Future<void> clearScope(String scope, String uid) async {
+    try {
+      await _channel.invokeMethod<void>('clearScope', {
+        'scope': scope,
+        'uid': uid,
+      });
+    } on MissingPluginException {
+      // Host widget tests do not host Android channels.
+    } on PlatformException {
+      // Best-effort scope cleanup.
     }
   }
 
@@ -701,6 +716,11 @@ class InMemoryAppSecurityRepository implements AppSecurityRepository {
   }
 
   @override
+  Future<void> clearScope(String scope, String uid) async {
+    _entries.remove('$scope:$uid');
+  }
+
+  @override
   Future<void> clearAllMockForTestingReset() async {
     _entries.removeWhere((key, _) => key.startsWith('mock:'));
     lastWindowPrivacySecured = false;
@@ -832,6 +852,13 @@ class AppSecurityController extends ChangeNotifier {
     _biometricInFlight = false;
     notifyListeners();
     await repository.applyWindowPrivacy(secured: false);
+  }
+
+  Future<void> clearAccountSecurity(String scope, String uid) async {
+    if (_scope == scope && _uid == uid) {
+      await unbindAccount();
+    }
+    await repository.clearScope(scope, uid);
   }
 
   void onLifecycleState(AppLifecycleState lifecycleState) {

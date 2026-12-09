@@ -93,4 +93,9 @@ internal class PendingLedgerStorage(private val directory: File) {
         file.delete()
         check(read(projectId, uid) == null)
     }
+
+    fun clearAccount(projectId: String, uid: String) = synchronized(mutationLock) {
+        file(projectId, uid).delete()
+        check(read(projectId, uid) == null)
+    }
 }

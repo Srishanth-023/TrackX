@@ -1,16 +1,38 @@
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
-import '../../core/firestore_requests.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
+import '../../core/firestore_requests.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
+import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import 'analytics_charts.dart';
 import 'cash_flow.dart';
+
+enum AnalyticsView {
+  overview('Overview', Icons.dashboard_outlined),
+  credit('Credit', Icons.south_west_rounded),
+  debit('Debit', Icons.north_east_rounded),
+  accounts('Accounts', Icons.account_balance_wallet_outlined);
+
+  const AnalyticsView(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+typedef _LoadedWindowPayload = ({
+  DateWindow window,
+  DateWindow previousWindow,
+  List<LedgerEntry> currentEntries,
+  List<LedgerEntry>? previousEntries,
+  WalletBalance? balance,
+  List<TransactionCategory> categories,
+});
 
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({
@@ -19,12 +41,14 @@ class AnalyticsPage extends StatefulWidget {
     required this.home,
     required this.active,
     required this.cacheRevision,
+    this.categories,
     this.preview = false,
     this.initialPeriod,
     this.notificationReport,
     this.onPeriodChanged,
     this.onMonthlySnapshot,
     this.onRecordTransaction,
+    this.onOpenLogs,
     this.tutorialSummaryKey,
     this.tutorialPeriodKey,
   });
@@ -33,12 +57,20 @@ class AnalyticsPage extends StatefulWidget {
   final HomeViewModel home;
   final bool active;
   final int cacheRevision;
+  final CategoryRepository? categories;
   final bool preview;
   final String? initialPeriod;
   final ({ReportPeriod period, DateTime date})? notificationReport;
   final ValueChanged<ReportPeriod>? onPeriodChanged;
   final ValueChanged<CashFlowReport>? onMonthlySnapshot;
   final VoidCallback? onRecordTransaction;
+  final void Function({
+    EntryKind? kind,
+    String? walletId,
+    String? categoryId,
+    DateTimeRange? range,
+  })?
+  onOpenLogs;
   final GlobalKey? tutorialSummaryKey;
   final GlobalKey? tutorialPeriodKey;
 
@@ -47,8 +79,9 @@ class AnalyticsPage extends StatefulWidget {
 }
 
 class _AnalyticsPageState extends State<AnalyticsPage> {
-  static const _maxCachedReports = 12;
+  static const _maxCachedWindows = 8;
 
+  AnalyticsView _view = AnalyticsView.overview;
   late ReportPeriod _period =
       ReportPeriod.values
           .where((p) => p.name == widget.initialPeriod)
@@ -56,8 +89,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       ReportPeriod.general;
   DateTime _anchor = DateTime.now();
   String? _walletFilter;
-  Future<({CashFlowReport report, WalletBalance? balance})>? _result;
-  final Map<String, CashFlowReport> _reportCache = {};
+  String? _creditCategoryFilter;
+  String? _debitCategoryFilter;
+  String? _accountTrendWalletId;
+
+  Future<_LoadedWindowPayload>? _result;
+  final Map<String, _LoadedWindowPayload> _windowCache = {};
   WalletBalance? _cachedBalance;
   bool _balanceLoaded = false;
   int _generation = 0;
@@ -80,10 +117,11 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       return;
     }
     if (oldWidget.cacheRevision != widget.cacheRevision ||
-        oldWidget.ledger != widget.ledger) {
+        oldWidget.ledger != widget.ledger ||
+        oldWidget.categories != widget.categories) {
       _generation++;
       _result = null;
-      _reportCache.clear();
+      _windowCache.clear();
       _cachedBalance = null;
       _balanceLoaded = false;
     } else if (!widget.active && _loading) {
@@ -93,28 +131,36 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     if (widget.active && _result == null) _result = _load()..ignore();
   }
 
-  String _cacheKey(ReportPeriod period, DateWindow window, String? walletId) =>
-      '${period.name}:${window.start.millisecondsSinceEpoch}:${window.end.millisecondsSinceEpoch}:${walletId ?? 'all'}';
+  String _cacheKey(ReportPeriod period, DateWindow window) =>
+      '${period.name}:${window.start.millisecondsSinceEpoch}:${window.end.millisecondsSinceEpoch}';
 
-  void _storeCachedReport(String key, CashFlowReport report) {
-    _reportCache.remove(key);
-    _reportCache[key] = report;
-    if (_reportCache.length > _maxCachedReports) {
-      _reportCache.remove(_reportCache.keys.first);
+  void _storeCachedWindow(String key, _LoadedWindowPayload payload) {
+    _windowCache.remove(key);
+    _windowCache[key] = payload;
+    if (_windowCache.length > _maxCachedWindows) {
+      _windowCache.remove(_windowCache.keys.first);
     }
   }
 
-  Future<({CashFlowReport report, WalletBalance? balance})> _load({
-    bool forceRefresh = false,
-  }) async {
+  Future<_LoadedWindowPayload> _load({bool forceRefresh = false}) async {
     final period = _period;
     final anchor = _anchor;
-    final walletFilter = _walletFilter;
     final window = reportWindow(period, anchor);
-    final key = _cacheKey(period, window, walletFilter);
-    if (!forceRefresh && _balanceLoaded && _reportCache.containsKey(key)) {
-      return (report: _reportCache[key]!, balance: _cachedBalance);
+    final prevAnchor = shiftReport(period, anchor, -1);
+    final prevWindow = reportWindow(period, prevAnchor);
+    final key = _cacheKey(period, window);
+
+    final needPrevious =
+        _view == AnalyticsView.credit || _view == AnalyticsView.debit;
+    final existing = _windowCache[key];
+
+    if (!forceRefresh &&
+        _balanceLoaded &&
+        existing != null &&
+        (!needPrevious || existing.previousEntries != null)) {
+      return existing;
     }
+
     final generation = ++_generation;
     bool isCurrent() => mounted && widget.active && generation == _generation;
     _loading = true;
@@ -125,41 +171,66 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
       _cachedBalance = balance;
       _balanceLoaded = true;
-      final report = (!forceRefresh && _reportCache.containsKey(key))
-          ? _reportCache[key]!
-          : await loadCashFlow(
-              widget.ledger,
-              period,
-              anchor,
-              isCurrent: isCurrent,
-              walletId: walletFilter,
-              balance: balance,
-            );
+
+      final catRepo = widget.categories;
+      final catsFuture = (!forceRefresh && existing != null)
+          ? Future.value(existing.categories)
+          : catRepo == null
+          ? Future.value(DefaultCategoryCatalog.allDefaults)
+          : catRepo
+                .fetchCategories(includeArchived: true)
+                .catchError((Object _) => DefaultCategoryCatalog.allDefaults);
+
+      final entriesFuture = (!forceRefresh && existing != null)
+          ? Future.value(existing.currentEntries)
+          : loadWindowEntries(widget.ledger, window, isCurrent: isCurrent);
+      final prevFuture = !needPrevious
+          ? Future<List<LedgerEntry>?>.value(existing?.previousEntries)
+          : (!forceRefresh && existing?.previousEntries != null)
+          ? Future<List<LedgerEntry>?>.value(existing!.previousEntries)
+          : loadWindowEntries(widget.ledger, prevWindow, isCurrent: isCurrent)
+                .then<List<LedgerEntry>?>((list) => list)
+                .catchError((Object _) => const <LedgerEntry>[]);
+
+      final currentEntries = await entriesFuture;
+      final previousEntries = await prevFuture;
+      final categories = await catsFuture;
       if (!isCurrent()) throw const LedgerFailure('Report selection changed.');
-      _storeCachedReport(key, report);
-      if (walletFilter == null &&
-          period == ReportPeriod.monthly &&
-          report.window.contains(DateTime.now())) {
-        widget.onMonthlySnapshot?.call(report);
+
+      final payload = (
+        window: window,
+        previousWindow: prevWindow,
+        currentEntries: currentEntries,
+        previousEntries: previousEntries,
+        balance: balance,
+        categories: categories,
+      );
+      _storeCachedWindow(key, payload);
+
+      if (period == ReportPeriod.monthly && window.contains(DateTime.now())) {
+        final overview = summarize(
+          period,
+          window,
+          payload.currentEntries,
+          balance: balance,
+        );
+        widget.onMonthlySnapshot?.call(overview);
       }
-      return (report: report, balance: balance);
+      return payload;
     } finally {
       if (generation == _generation) _loading = false;
     }
   }
 
-  void _change(
+  void _changePeriodOrAnchor(
     ReportPeriod period,
     DateTime anchor, {
     bool forceRefresh = false,
-    String? walletFilter,
-    bool updateWalletFilter = false,
   }) {
     final periodChanged = _period != period;
     setState(() {
       _period = period;
       _anchor = anchor;
-      if (updateWalletFilter) _walletFilter = walletFilter;
       _result = _load(forceRefresh: forceRefresh)..ignore();
     });
     if (periodChanged) widget.onPeriodChanged?.call(period);
@@ -183,7 +254,21 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         date.day == current.day) {
       return;
     }
-    _change(_period, reportingDate(date.year, date.month, date.day));
+    _changePeriodOrAnchor(
+      _period,
+      reportingDate(date.year, date.month, date.day),
+    );
+  }
+
+  DateTimeRange _dateRangeFor(DateWindow window) {
+    final startLocal = reportingTime(window.start);
+    final endLocal = reportingTime(
+      window.end.subtract(const Duration(microseconds: 1)),
+    );
+    return DateTimeRange(
+      start: DateTime(startLocal.year, startLocal.month, startLocal.day),
+      end: DateTime(endLocal.year, endLocal.month, endLocal.day),
+    );
   }
 
   @override
@@ -194,6 +279,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final end = reportingDateLabel(
       window.end.subtract(const Duration(microseconds: 1)),
     );
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
     return ListView(
       key: const PageStorageKey<String>('analytics'),
       padding: const EdgeInsets.fromLTRB(
@@ -217,11 +304,12 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             TrackXHeaderAction(
               icon: Icons.refresh,
               tooltip: 'Refresh report',
-              onPressed: () => _change(_period, _anchor, forceRefresh: true),
+              onPressed: () =>
+                  _changePeriodOrAnchor(_period, _anchor, forceRefresh: true),
             ),
           ],
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (widget.preview) const Text('Visual preview · sample layout'),
               Row(
@@ -229,8 +317,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   IconButton(
                     tooltip: 'Previous period',
                     icon: const Icon(Icons.chevron_left),
-                    onPressed: () =>
-                        _change(_period, shiftReport(_period, _anchor, -1)),
+                    onPressed: () => _changePeriodOrAnchor(
+                      _period,
+                      shiftReport(_period, _anchor, -1),
+                    ),
                   ),
                   Expanded(
                     child: Text(
@@ -242,8 +332,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   IconButton(
                     tooltip: 'Next period',
                     icon: const Icon(Icons.chevron_right),
-                    onPressed: () =>
-                        _change(_period, shiftReport(_period, _anchor, 1)),
+                    onPressed: () => _changePeriodOrAnchor(
+                      _period,
+                      shiftReport(_period, _anchor, 1),
+                    ),
                   ),
                 ],
               ),
@@ -262,10 +354,37 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       selected: period == _period,
                       showCheckmark: false,
                       onSelected: (selected) {
-                        if (selected) _change(period, _anchor);
+                        if (selected) _changePeriodOrAnchor(period, _anchor);
                       },
                     ),
                 ],
+              ),
+              const SizedBox(height: TrackXSpace.s),
+              LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                    child: SegmentedButton<AnalyticsView>(
+                      segments: [
+                        for (final v in AnalyticsView.values)
+                          ButtonSegment(
+                            value: v,
+                            label: Text(v.label, maxLines: 1),
+                          ),
+                      ],
+                      selected: {_view},
+                      showSelectedIcon: false,
+                      onSelectionChanged: (sel) => setState(() {
+                        _view = sel.single;
+                        if (_view == AnalyticsView.credit ||
+                            _view == AnalyticsView.debit) {
+                          _result = _load()..ignore();
+                        }
+                      }),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -273,191 +392,371 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         const SizedBox(height: TrackXSpace.m),
         KeyedSubtree(
           key: widget.tutorialSummaryKey,
-          child:
-              FutureBuilder<({CashFlowReport report, WalletBalance? balance})>(
-                future: _result,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const FinanceSkeleton(label: 'Loading report');
-                  }
-                  final result = snapshot.data;
-                  if (result == null) {
-                    final error = snapshot.error;
-                    final cached =
-                        _reportCache[_cacheKey(_period, window, _walletFilter)];
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        FinanceState(
-                          icon: Icons.cloud_off_outlined,
-                          title: switch (error) {
-                            LedgerFailure(:final message) ||
-                            FirestoreFailure(:final message) => message,
-                            _ => 'This report is unavailable.',
-                          },
-                          detail: cached == null ? null : 'Showing the last loaded report for this period.',
-                          action: TextButton(
-                            onPressed: () =>
-                                _change(_period, _anchor, forceRefresh: true),
-                            child: const Text('Refresh report'),
-                          ),
-                        ),
-                        if (cached != null) ...[
-                          const SizedBox(height: TrackXSpace.m),
-                          _CashFlowContent(
-                            period: _period,
-                            report: cached,
-                            balance: _cachedBalance,
-                            onRecordTransaction: null,
-                            onSelectWallet: (walletId) => _change(
-                              _period,
-                              _anchor,
-                              walletFilter: walletId,
-                              updateWalletFilter: true,
-                            ),
-                          ),
-                        ],
-                      ],
-                    );
-                  }
-                  return _CashFlowContent(
-                    period: _period,
-                    report: result.report,
-                    balance: result.balance,
-                    onRecordTransaction: widget.onRecordTransaction,
-                    onSelectWallet: (walletId) => _change(
+          child: FutureBuilder<_LoadedWindowPayload>(
+            future: _result,
+            builder: (context, snapshot) {
+              final cached = _windowCache[_cacheKey(_period, window)];
+              if (snapshot.connectionState != ConnectionState.done &&
+                  cached == null) {
+                return const FinanceSkeleton(label: 'Loading report');
+              }
+              final payload = snapshot.data;
+              final activePayload = payload ?? cached;
+              if (activePayload == null) {
+                final error = snapshot.error;
+                return FinanceState(
+                  icon: Icons.cloud_off_outlined,
+                  title: switch (error) {
+                    LedgerFailure(:final message) ||
+                    FirestoreFailure(:final message) => message,
+                    _ => 'This report is unavailable.',
+                  },
+                  action: TextButton(
+                    onPressed: () => _changePeriodOrAnchor(
                       _period,
                       _anchor,
-                      walletFilter: walletId,
-                      updateWalletFilter: true,
+                      forceRefresh: true,
                     ),
-                  );
-                },
-              ),
+                    child: const Text('Refresh report'),
+                  ),
+                );
+              }
+
+              final registry = CategoryRegistry(activePayload.categories);
+              final detail = buildAnalyticsDetailReport(
+                _period,
+                activePayload.window,
+                activePayload.currentEntries,
+                previousEntries: activePayload.previousEntries ?? const [],
+                previousWindow: activePayload.previousEntries == null
+                    ? null
+                    : activePayload.previousWindow,
+                walletId: _walletFilter,
+                creditCategoryId: _creditCategoryFilter,
+                debitCategoryId: _debitCategoryFilter,
+                balance: activePayload.balance,
+                categories: registry,
+              );
+
+              final content = switch (_view) {
+                AnalyticsView.overview => _OverviewSection(
+                  key: const ValueKey('view_overview'),
+                  period: _period,
+                  report: detail.overview,
+                  balance: activePayload.balance,
+                  onRecordTransaction: widget.onRecordTransaction,
+                ),
+                AnalyticsView.credit => _FlowDetailSection(
+                  key: const ValueKey('view_credit'),
+                  period: _period,
+                  isCredit: true,
+                  summary: detail.creditSummary,
+                  allWallets: detail.accountStats,
+                  selectedWalletId: _walletFilter,
+                  selectedCategoryId: _creditCategoryFilter,
+                  categories: registry.all
+                      .where((c) => c.kind == CategoryKind.credit)
+                      .toList(growable: false),
+                  onSelectWallet: (w) => setState(() => _walletFilter = w),
+                  onSelectCategory: (c) =>
+                      setState(() => _creditCategoryFilter = c),
+                  onTapCategory: widget.onOpenLogs == null
+                      ? null
+                      : (stat) => widget.onOpenLogs!(
+                          kind: EntryKind.credit,
+                          walletId: _walletFilter,
+                          categoryId: stat.categoryId,
+                          range: _dateRangeFor(activePayload.window),
+                        ),
+                  onTapWallet: widget.onOpenLogs == null
+                      ? null
+                      : (w) => widget.onOpenLogs!(
+                          kind: EntryKind.credit,
+                          walletId: w.walletId,
+                          categoryId: _creditCategoryFilter,
+                          range: _dateRangeFor(activePayload.window),
+                        ),
+                  onRecordTransaction: widget.onRecordTransaction,
+                ),
+                AnalyticsView.debit => _FlowDetailSection(
+                  key: const ValueKey('view_debit'),
+                  period: _period,
+                  isCredit: false,
+                  summary: detail.debitSummary,
+                  allWallets: detail.accountStats,
+                  selectedWalletId: _walletFilter,
+                  selectedCategoryId: _debitCategoryFilter,
+                  categories: registry.all
+                      .where((c) => c.kind == CategoryKind.debit)
+                      .toList(growable: false),
+                  onSelectWallet: (w) => setState(() => _walletFilter = w),
+                  onSelectCategory: (c) =>
+                      setState(() => _debitCategoryFilter = c),
+                  onTapCategory: widget.onOpenLogs == null
+                      ? null
+                      : (stat) => widget.onOpenLogs!(
+                          kind: EntryKind.debit,
+                          walletId: _walletFilter,
+                          categoryId: stat.categoryId,
+                          range: _dateRangeFor(activePayload.window),
+                        ),
+                  onTapWallet: widget.onOpenLogs == null
+                      ? null
+                      : (w) => widget.onOpenLogs!(
+                          kind: EntryKind.debit,
+                          walletId: w.walletId,
+                          categoryId: _debitCategoryFilter,
+                          range: _dateRangeFor(activePayload.window),
+                        ),
+                  onRecordTransaction: widget.onRecordTransaction,
+                ),
+                AnalyticsView.accounts => _AccountsSection(
+                  key: const ValueKey('view_accounts'),
+                  period: _period,
+                  detail: detail,
+                  balance: activePayload.balance,
+                  selectedWalletId: _walletFilter,
+                  trendWalletId: _accountTrendWalletId,
+                  onSelectWallet: (w) => setState(() {
+                    _walletFilter = w;
+                    if (w != null) _accountTrendWalletId = w;
+                  }),
+                  onSelectTrendWallet: (w) =>
+                      setState(() => _accountTrendWalletId = w),
+                  onTapWalletLogs: widget.onOpenLogs == null
+                      ? null
+                      : (wId) => widget.onOpenLogs!(
+                          walletId: wId,
+                          range: _dateRangeFor(activePayload.window),
+                        ),
+                  onRecordTransaction: widget.onRecordTransaction,
+                ),
+              };
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (snapshot.hasError && cached != null) ...[
+                    FinanceState(
+                      icon: Icons.cloud_off_outlined,
+                      title: switch (snapshot.error) {
+                        LedgerFailure(:final message) ||
+                        FirestoreFailure(:final message) => message,
+                        _ => 'This report is unavailable.',
+                      },
+                      detail: 'Showing the last loaded report for this period.',
+                      action: TextButton(
+                        onPressed: () => _changePeriodOrAnchor(
+                          _period,
+                          _anchor,
+                          forceRefresh: true,
+                        ),
+                        child: const Text('Refresh report'),
+                      ),
+                    ),
+                    const SizedBox(height: TrackXSpace.m),
+                  ],
+                  AnimatedSwitcher(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) =>
+                        FadeTransition(opacity: animation, child: child),
+                    child: content,
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ],
     );
   }
 }
 
-class _CashFlowContent extends StatelessWidget {
-  const _CashFlowContent({
+String _intervalLabel(ReportPeriod period, DateTime instant) {
+  final local = reportingTime(instant);
+  return switch (period) {
+    ReportPeriod.daily => '${local.hour.toString().padLeft(2, '0')}:00',
+    ReportPeriod.weekly => const [
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+      'Fri',
+      'Sat',
+      'Sun',
+    ][local.weekday - 1],
+    ReportPeriod.yearly => const [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ][local.month - 1],
+    _ => '${local.day}/${local.month}',
+  };
+}
+
+class _OverviewSection extends StatelessWidget {
+  const _OverviewSection({
+    super.key,
     required this.period,
     required this.report,
     required this.balance,
     this.onRecordTransaction,
-    this.onSelectWallet,
   });
 
-  final VoidCallback? onRecordTransaction;
-  final ValueChanged<String?>? onSelectWallet;
   final ReportPeriod period;
   final CashFlowReport report;
   final WalletBalance? balance;
-
-  String _bucketLabel(DateTime instant) {
-    final local = reportingTime(instant);
-    return switch (period) {
-      ReportPeriod.daily => reportingClock(instant),
-      ReportPeriod.yearly => reportingDateLabel(instant).split(' ')[1],
-      _ => '${local.day}/${local.month}',
-    };
-  }
+  final VoidCallback? onRecordTransaction;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final label = theme.textTheme.labelMedium!;
-    final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final palette = TrackXColors.of(context);
-    final hasActivity = report.creditPaise != 0 || report.debitPaise != 0;
-    final wallet = balance;
-    final showMultiWallet =
-        wallet != null &&
-        (!wallet.isSingleDigital ||
-            wallet.archivedWallets.isNotEmpty ||
-            report.walletBreakdown.length > 2 ||
-            report.walletFilter != null);
+    final label = theme.textTheme.labelLarge!;
+    final hasActivity = report.creditPaise > 0 || report.debitPaise > 0;
+    final currentTotal = balance?.totalPaise;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showMultiWallet && onSelectWallet != null) ...[
-          Wrap(
-            spacing: TrackXSpace.s,
-            runSpacing: TrackXSpace.xs,
-            children: [
-              ChoiceChip(
-                label: const Text('All wallets'),
-                selected: report.walletFilter == null,
-                onSelected: (selected) {
-                  if (selected) onSelectWallet!(null);
-                },
-              ),
-              for (final stat in report.walletBreakdown)
-                ChoiceChip(
-                  label: Text(
-                    stat.archived ? '${stat.label} (Archived)' : stat.label,
-                  ),
-                  selected: report.walletFilter == stat.walletId,
-                  onSelected: (selected) {
-                    if (selected) onSelectWallet!(stat.walletId);
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: TrackXSpace.m),
-        ],
         FinancePanel(
+          padding: EdgeInsets.all(hasActivity ? TrackXSpace.m : TrackXSpace.s),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Net flow', style: theme.textTheme.labelLarge),
-              const SizedBox(height: TrackXSpace.xs),
-              FinanceAmount(
-                report.netPaise,
-                style: theme.textTheme.headlineLarge,
-              ),
-              const SizedBox(height: TrackXSpace.m),
-              Wrap(
-                spacing: TrackXSpace.l,
-                runSpacing: TrackXSpace.s,
-                children: [
-                  Text(
-                    'Credits  ${formatRupees(report.creditPaise)}',
-                    style: figures.copyWith(color: palette.credit),
-                  ),
-                  Text(
-                    'Debits  ${formatRupees(report.debitPaise)}',
-                    style: figures.copyWith(color: palette.debit),
-                  ),
-                ],
-              ),
+              if (hasActivity) ...[
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  spacing: TrackXSpace.l,
+                  runSpacing: TrackXSpace.s,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Net flow', style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 2),
+                        FinanceAmount(
+                          report.netPaise,
+                          style: theme.textTheme.headlineMedium,
+                        ),
+                      ],
+                    ),
+                    if (currentTotal != null)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Available balance',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FinanceAmount(
+                            currentTotal,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+                const SizedBox(height: TrackXSpace.s),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _MetricTile(
+                        label: 'Total income',
+                        paise: report.creditPaise,
+                        color: palette.credit,
+                      ),
+                    ),
+                    const SizedBox(width: TrackXSpace.s),
+                    Expanded(
+                      child: _MetricTile(
+                        label: 'Total expenditure',
+                        paise: report.debitPaise,
+                        color: palette.debit,
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                Wrap(
+                  spacing: TrackXSpace.m,
+                  runSpacing: TrackXSpace.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Net flow  ', style: theme.textTheme.titleSmall),
+                        FinanceAmount(
+                          report.netPaise,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ],
+                    ),
+                    if (currentTotal != null)
+                      Text(
+                        'Available · ${formatRupees(currentTotal)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    Text(
+                      'Income ₹0.00 · Spend ₹0.00',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (report.adjustments > 0) ...[
                 const SizedBox(height: TrackXSpace.s),
                 Text(
                   '${report.adjustments} balance adjustments excluded from cash flow.',
+                  style: theme.textTheme.bodySmall,
                 ),
               ],
               if (report.transfers > 0) ...[
-                const SizedBox(height: TrackXSpace.s),
+                const SizedBox(height: TrackXSpace.xs),
                 Text(
                   report.transfers == 1
                       ? '1 internal transfer excluded from cash flow.'
                       : '${report.transfers} internal transfers excluded from cash flow.',
+                  style: theme.textTheme.bodySmall,
                 ),
               ],
               if (report.lentPaise > 0 || report.recoveredPaise > 0) ...[
-                const SizedBox(height: TrackXSpace.s),
+                const SizedBox(height: TrackXSpace.xs),
                 Text(
                   'Debt activity · Lent ${formatRupees(report.lentPaise)} · Recovered ${formatRupees(report.recoveredPaise)} (excluded from income & expenses).',
+                  style: theme.textTheme.bodySmall,
                 ),
               ],
             ],
           ),
         ),
-        const SizedBox(height: TrackXSpace.l),
-        const FinanceHeading('Cash flow'),
-        const SizedBox(height: TrackXSpace.s),
+        SizedBox(height: hasActivity ? TrackXSpace.l : TrackXSpace.s),
+        if (hasActivity) ...[
+          const FinanceHeading('Cash flow'),
+          const SizedBox(height: TrackXSpace.xs),
+        ],
         if (!hasActivity)
           FinanceState(
             icon: Icons.bar_chart,
@@ -470,7 +769,7 @@ class _CashFlowContent extends StatelessWidget {
                     child: const Text('Go to Home to record'),
                   ),
           )
-        else
+        else ...[
           FinancePanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -491,12 +790,11 @@ class _CashFlowContent extends StatelessWidget {
                 const SizedBox(height: TrackXSpace.s),
                 CreditDebitBarChart(
                   buckets: report.buckets,
-                  label: _bucketLabel,
+                  label: (d) => _intervalLabel(period, d),
                 ),
               ],
             ),
           ),
-        if (hasActivity) ...[
           ExpansionTile(
             key: const PageStorageKey<String>('amounts-by-interval'),
             title: const Text('Amounts by interval'),
@@ -504,7 +802,7 @@ class _CashFlowContent extends StatelessWidget {
               for (final bucket in report.buckets)
                 ListTile(
                   dense: true,
-                  title: Text(_bucketLabel(bucket.start)),
+                  title: Text(_intervalLabel(period, bucket.start)),
                   subtitle: Text(
                     'Credit ${formatRupees(bucket.creditPaise)} · Debit ${formatRupees(bucket.debitPaise)}',
                     style: TrackXTypography.financial(
@@ -521,7 +819,7 @@ class _CashFlowContent extends StatelessWidget {
         BalanceTrendCard(
           report: report,
           balance: balance,
-          label: _bucketLabel,
+          label: (d) => _intervalLabel(period, d),
           now: DateTime.now(),
           onRecordTransaction: onRecordTransaction,
         ),
@@ -543,33 +841,677 @@ class _CashFlowContent extends StatelessWidget {
           digitalDebitPaise: report.digitalDebitPaise,
           onRecordTransaction: onRecordTransaction,
         ),
-        if (wallet != null && !wallet.isSingleDigital) ...[
-          const SizedBox(height: TrackXSpace.l),
-          const FinanceHeading(
-            'Wallet distribution',
-            description: 'Cash and individual Digital wallets',
+      ],
+    );
+  }
+}
+
+class _FlowDetailSection extends StatelessWidget {
+  const _FlowDetailSection({
+    super.key,
+    required this.period,
+    required this.isCredit,
+    required this.summary,
+    required this.allWallets,
+    required this.selectedWalletId,
+    required this.selectedCategoryId,
+    required this.categories,
+    required this.onSelectWallet,
+    required this.onSelectCategory,
+    this.onTapCategory,
+    this.onTapWallet,
+    this.onRecordTransaction,
+  });
+
+  final ReportPeriod period;
+  final bool isCredit;
+  final FlowSectionSummary summary;
+  final List<WalletPeriodStats> allWallets;
+  final String? selectedWalletId;
+  final String? selectedCategoryId;
+  final List<TransactionCategory> categories;
+  final ValueChanged<String?> onSelectWallet;
+  final ValueChanged<String?> onSelectCategory;
+  final ValueChanged<CategoryPeriodStats>? onTapCategory;
+  final ValueChanged<WalletPeriodStats>? onTapWallet;
+  final VoidCallback? onRecordTransaction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final palette = TrackXColors.of(context);
+    final accent = isCredit ? palette.credit : palette.debit;
+    final hasActivity = summary.count > 0 && summary.totalPaise > 0;
+    final topCategory = summary.categoryBreakdown.isEmpty
+        ? null
+        : summary.categoryBreakdown.first;
+    final selectedCat = selectedCategoryId == null
+        ? null
+        : (selectedCategoryId == uncategorizedCategoryId
+              ? null
+              : categories
+                    .where((c) => c.id == selectedCategoryId)
+                    .firstOrNull);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: const Text('All wallets'),
+                selected: selectedWalletId == null,
+                onSelected: (_) => onSelectWallet(null),
+              ),
+              const SizedBox(width: TrackXSpace.s),
+              for (final w in allWallets) ...[
+                ChoiceChip(
+                  label: Text(w.archived ? '${w.label} (Archived)' : w.label),
+                  selected: selectedWalletId == w.walletId,
+                  onSelected: (sel) => onSelectWallet(sel ? w.walletId : null),
+                ),
+                const SizedBox(width: TrackXSpace.s),
+              ],
+            ],
           ),
-          const SizedBox(height: TrackXSpace.s),
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text(
+                  isCredit ? 'All income categories' : 'All categories',
+                ),
+                selected: selectedCategoryId == null,
+                onSelected: (_) => onSelectCategory(null),
+              ),
+              const SizedBox(width: TrackXSpace.s),
+              ChoiceChip(
+                label: const Text(uncategorizedCategoryName),
+                selected: selectedCategoryId == uncategorizedCategoryId,
+                onSelected: (sel) =>
+                    onSelectCategory(sel ? uncategorizedCategoryId : null),
+              ),
+              const SizedBox(width: TrackXSpace.s),
+              if (selectedCat != null) ...[
+                InputChip(
+                  avatar: Icon(
+                    selectedCat.icon.iconData,
+                    size: 16,
+                    color: selectedCat.color.resolve(theme.brightness),
+                  ),
+                  label: Text(selectedCat.name),
+                  selected: true,
+                  onDeleted: () => onSelectCategory(null),
+                ),
+                const SizedBox(width: TrackXSpace.s),
+              ],
+              ActionChip(
+                avatar: const Icon(Icons.category_outlined, size: 16),
+                label: const Text('Filter by category'),
+                onPressed: () async {
+                  final choice = await CategoryPickerSheet.show(
+                    context,
+                    kind: isCredit ? CategoryKind.credit : CategoryKind.debit,
+                    categories: categories,
+                    selectedId: selectedCategoryId,
+                  );
+                  if (choice != null) {
+                    onSelectCategory(
+                      choice.cleared ? uncategorizedCategoryId : choice.id,
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: TrackXSpace.m),
+        FinancePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isCredit ? 'Total income' : 'Total expenditure',
+                style: theme.textTheme.labelLarge,
+              ),
+              const SizedBox(height: TrackXSpace.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: FinanceAmount(
+                      summary.totalPaise,
+                      style: theme.textTheme.headlineLarge?.copyWith(
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                  if (summary.previousComparison case final cmp?
+                      when cmp.hasSufficientPreviousData)
+                    _ComparisonBadge(comparison: cmp, isCredit: isCredit),
+                ],
+              ),
+              const SizedBox(height: TrackXSpace.m),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MetricTextTile(
+                      label: isCredit ? 'Credit entries' : 'Debit entries',
+                      value: '${summary.count}',
+                    ),
+                  ),
+                  const SizedBox(width: TrackXSpace.s),
+                  Expanded(
+                    child: _MetricTile(
+                      label: isCredit ? 'Average credit' : 'Average expense',
+                      paise: summary.averagePaise,
+                      color: accent,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: TrackXSpace.s),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MetricTile(
+                      label: isCredit ? 'Largest credit' : 'Largest expense',
+                      paise: summary.largestEntry?.amountPaise ?? 0,
+                      color: accent,
+                    ),
+                  ),
+                  if (!isCredit && topCategory != null) ...[
+                    const SizedBox(width: TrackXSpace.s),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(TrackXSpace.s),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerHighest.withValues(
+                            alpha: 0.45,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Highest category',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              topCategory.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: TrackXSpace.l),
+        FinanceHeading(isCredit ? 'Income trend' : 'Expenditure trend'),
+        const SizedBox(height: TrackXSpace.s),
+        if (!hasActivity)
+          FinanceState(
+            icon: Icons.show_chart_rounded,
+            title: isCredit
+                ? 'No credits recorded for this selection.'
+                : 'No debits recorded for this selection.',
+            detail: 'Try clearing filters or switching reporting period.',
+            action: onRecordTransaction == null
+                ? null
+                : TextButton(
+                    onPressed: onRecordTransaction,
+                    child: const Text('Go to Home to record'),
+                  ),
+          )
+        else
+          FinancePanel(
+            child: FlowTrendLineChart(
+              buckets: summary.buckets,
+              isCredit: isCredit,
+              label: (d) => _intervalLabel(period, d),
+            ),
+          ),
+        const SizedBox(height: TrackXSpace.l),
+        FinanceHeading(
+          isCredit ? 'Income by category' : 'Spending by category',
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        CategoryDistributionCard(
+          stats: summary.categoryBreakdown,
+          totalPaise: summary.totalPaise,
+          isCredit: isCredit,
+          selectedCategoryId: selectedCategoryId,
+          onTapCategory: onTapCategory,
+        ),
+        const SizedBox(height: TrackXSpace.l),
+        FinanceHeading(isCredit ? 'Income by wallet' : 'Spending by wallet'),
+        const SizedBox(height: TrackXSpace.s),
+        WalletFlowBreakdownCard(
+          stats: summary.walletBreakdown,
+          isCredit: isCredit,
+          onTapWallet: onTapWallet,
+        ),
+      ],
+    );
+  }
+}
+
+class _AccountsSection extends StatelessWidget {
+  const _AccountsSection({
+    super.key,
+    required this.period,
+    required this.detail,
+    required this.balance,
+    required this.selectedWalletId,
+    required this.trendWalletId,
+    required this.onSelectWallet,
+    required this.onSelectTrendWallet,
+    this.onTapWalletLogs,
+    this.onRecordTransaction,
+  });
+
+  final ReportPeriod period;
+  final AnalyticsDetailReport detail;
+  final WalletBalance? balance;
+  final String? selectedWalletId;
+  final String? trendWalletId;
+  final ValueChanged<String?> onSelectWallet;
+  final ValueChanged<String?> onSelectTrendWallet;
+  final ValueChanged<String>? onTapWalletLogs;
+  final VoidCallback? onRecordTransaction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final palette = TrackXColors.of(context);
+    final b = balance;
+    final isSingleDigital = b == null || b.isSingleDigital;
+    final total = b?.totalPaise ?? 0;
+
+    final availableTrendIds = detail.walletBalanceTrends.keys.toList();
+    final activeTrendId =
+        trendWalletId != null &&
+            detail.walletBalanceTrends.containsKey(trendWalletId)
+        ? trendWalletId!
+        : (availableTrendIds.isNotEmpty ? availableTrendIds.first : null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!isSingleDigital && b.allKnownSummaries.isNotEmpty) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('All accounts'),
+                  selected: selectedWalletId == null,
+                  onSelected: (_) => onSelectWallet(null),
+                ),
+                const SizedBox(width: TrackXSpace.s),
+                for (final w in b.allKnownSummaries) ...[
+                  ChoiceChip(
+                    label: Text(w.archived ? '${w.name} (Archived)' : w.name),
+                    selected: selectedWalletId == w.id,
+                    onSelected: (sel) => onSelectWallet(sel ? w.id : null),
+                  ),
+                  const SizedBox(width: TrackXSpace.s),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: TrackXSpace.m),
+        ],
+        FinancePanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Current balances', style: theme.textTheme.labelLarge),
+              const SizedBox(height: TrackXSpace.xs),
+              FinanceAmount(total, style: theme.textTheme.headlineLarge),
+              const SizedBox(height: TrackXSpace.m),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MetricTile(
+                      label: 'Cash',
+                      paise: b?.cashPaise ?? 0,
+                      color: palette.credit,
+                    ),
+                  ),
+                  const SizedBox(width: TrackXSpace.s),
+                  Expanded(
+                    child: _MetricTile(
+                      label: isSingleDigital
+                          ? (b?.primaryDigital.name ?? 'Digital')
+                          : 'Combined Digital',
+                      paise: b?.digitalPaise ?? 0,
+                      color: colors.primary,
+                    ),
+                  ),
+                ],
+              ),
+              if (!isSingleDigital) ...[
+                const Divider(height: TrackXSpace.l),
+                for (final w in b.activeSummaries) ...[
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: onTapWalletLogs == null
+                        ? null
+                        : () => onTapWalletLogs!(w.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          FinanceIcon(
+                            w.icon,
+                            color: w.color.resolve(theme.brightness),
+                            background: w.color
+                                .resolve(theme.brightness)
+                                .withValues(alpha: 0.14),
+                          ),
+                          const SizedBox(width: TrackXSpace.m),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  w.name,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  total == 0
+                                      ? '0% of total'
+                                      : '${((w.balancePaise * 100) / total).toStringAsFixed(1)}% of total',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FinanceAmount(
+                            w.balancePaise,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: TrackXSpace.l),
+        FinanceHeading(
+          isSingleDigital ? 'Cash vs Digital' : 'Wallet distribution',
+          description: 'Current share of total balance',
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        if (isSingleDigital)
+          CashDigitalDonutCard(
+            balance: b,
+            onRecordTransaction: onRecordTransaction,
+          )
+        else
           MultiWalletDistributionCard(
-            balance: wallet,
+            balance: b,
             onRecordTransaction: onRecordTransaction,
           ),
-        ],
-        if (showMultiWallet && report.walletBreakdown.isNotEmpty) ...[
-          const SizedBox(height: TrackXSpace.l),
-          const FinanceHeading(
-            'Wallet comparison',
-            description: 'Period credits, debits, and net flow by wallet',
-          ),
-          const SizedBox(height: TrackXSpace.s),
+        const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading(
+          'Period activity by wallet',
+          description:
+              'External credits, debits, and net cash flow (distinct from current balance)',
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        if (detail.accountStats.isEmpty)
+          FinanceState(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'No wallet activity in this period.',
+            action: onRecordTransaction == null
+                ? null
+                : TextButton(
+                    onPressed: onRecordTransaction,
+                    child: const Text('Go to Home to record'),
+                  ),
+          )
+        else
           WalletComparisonCard(
-            breakdown: report.walletBreakdown,
-            selectedWalletId: report.walletFilter,
+            breakdown: detail.accountStats,
+            selectedWalletId: selectedWalletId,
             onSelectWallet: onSelectWallet,
             onRecordTransaction: onRecordTransaction,
           ),
+        const SizedBox(height: TrackXSpace.l),
+        const FinanceHeading(
+          'Internal transfers',
+          description:
+              'Moves between your wallets (excluded from income & expenditure)',
+        ),
+        const SizedBox(height: TrackXSpace.s),
+        FinancePanel(
+          child: detail.internalTransferCount == 0
+              ? Text(
+                  'No internal transfers in this period.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _MetricTextTile(
+                            label: 'Transfer count',
+                            value: '${detail.internalTransferCount}',
+                          ),
+                        ),
+                        const SizedBox(width: TrackXSpace.s),
+                        Expanded(
+                          child: _MetricTile(
+                            label: 'Total moved',
+                            paise: detail.internalTransferVolumePaise,
+                            color: colors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (detail.transferRoutes.isNotEmpty) ...[
+                      const Divider(height: TrackXSpace.l),
+                      for (final route in detail.transferRoutes)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: TrackXSpace.xs,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${route.fromLabel} → ${route.toLabel} (${route.count})',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                              FinanceAmount(
+                                route.totalPaise,
+                                style: theme.textTheme.labelLarge,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+        ),
+        if (!isSingleDigital && activeTrendId != null) ...[
+          const SizedBox(height: TrackXSpace.l),
+          const FinanceHeading(
+            'Individual wallet balance trend',
+            description:
+                'Available when today falls inside the selected reporting period',
+          ),
+          const SizedBox(height: TrackXSpace.s),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final wId in availableTrendIds) ...[
+                  ChoiceChip(
+                    label: Text(b.nameFor(wId)),
+                    selected: wId == activeTrendId,
+                    onSelected: (_) => onSelectTrendWallet(wId),
+                  ),
+                  const SizedBox(width: TrackXSpace.s),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: TrackXSpace.s),
+          WalletBalanceTrendCard(
+            points: detail.walletBalanceTrends[activeTrendId]!,
+            walletLabel: b.nameFor(activeTrendId),
+            accent:
+                b.digitalById(activeTrendId)?.color.resolve(theme.brightness) ??
+                colors.primary,
+            label: (d) => _intervalLabel(period, d),
+          ),
         ],
       ],
+    );
+  }
+}
+
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({
+    required this.label,
+    required this.paise,
+    required this.color,
+  });
+
+  final String label;
+  final int paise;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(TrackXSpace.s),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.45,
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FinanceAmount(
+            paise,
+            style: theme.textTheme.titleMedium?.copyWith(color: color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricTextTile extends StatelessWidget {
+  const _MetricTextTile({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(TrackXSpace.s),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.45,
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TrackXTypography.financial(theme.textTheme.titleMedium!),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComparisonBadge extends StatelessWidget {
+  const _ComparisonBadge({required this.comparison, required this.isCredit});
+
+  final PeriodComparison comparison;
+  final bool isCredit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pct = comparison.percentChange;
+    final up = comparison.deltaPaise >= 0;
+    final palette = TrackXColors.of(context);
+    final positiveGood = isCredit ? up : !up;
+    final badgeColor = positiveGood ? palette.credit : palette.debit;
+    final label = pct == null
+        ? '${up ? '+' : ''}${formatRupees(comparison.deltaPaise)} vs prev'
+        : '${up ? '+' : ''}${pct.toStringAsFixed(0)}% vs prev';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: badgeColor,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 }

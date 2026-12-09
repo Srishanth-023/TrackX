@@ -5,11 +5,29 @@ import '../../core/firestore_requests.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
+import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 import '../ledger/reversal_sheet.dart';
 import '../wallets/wallets.dart';
+
+class LogsFilterRequest {
+  const LogsFilterRequest({
+    required this.token,
+    this.kind,
+    this.walletId,
+    this.categoryId,
+    this.range,
+  });
+
+  final int token;
+  final EntryKind? kind;
+  final String? walletId;
+  final String? categoryId;
+  final DateTimeRange? range;
+}
 
 class LogsPage extends StatefulWidget {
   const LogsPage({
@@ -19,6 +37,8 @@ class LogsPage extends StatefulWidget {
     required this.onLedgerChanged,
     required this.onUnconfirmed,
     required this.cacheRevision,
+    this.categories,
+    this.externalFilter,
     this.initialPending,
     this.onPendingOperation,
     this.readBalance,
@@ -35,6 +55,8 @@ class LogsPage extends StatefulWidget {
   final ValueChanged<bool> onUnconfirmed;
   final ValueChanged<LedgerIntent?>? onPendingOperation;
   final int cacheRevision;
+  final CategoryRepository? categories;
+  final LogsFilterRequest? externalFilter;
   final LedgerIntent? initialPending;
   final Future<WalletBalance?> Function()? readBalance;
   final VoidCallback? onRecordTransaction;
@@ -59,6 +81,9 @@ class _LogsPageState extends State<LogsPage> {
   final _search = TextEditingController();
   EntryKind? _kind;
   String? _wallet;
+  String? _categoryId;
+  int _lastExternalToken = 0;
+  List<TransactionCategory> _categories = DefaultCategoryCatalog.allDefaults;
   WalletBalance? _balance;
   DateTimeRange? _range;
   bool _filterOpen = false;
@@ -70,11 +95,21 @@ class _LogsPageState extends State<LogsPage> {
   int _request = 0;
 
   void _rebuildVisible({bool entriesChanged = false}) {
+    final catRegistry = CategoryRegistry(_categories);
     if (entriesChanged) {
       _searchIndex.clear();
       for (final entry in _entries) {
+        final allowsCategory =
+            entry.kind == EntryKind.credit ||
+            entry.kind == EntryKind.debit ||
+            entry.kind == EntryKind.reversal;
+        final catLabel = allowsCategory
+            ? catRegistry.resolveForEntry(entry).name
+            : '';
         _searchIndex[entry.id] = [
           entry.note,
+          catLabel,
+          ?entry.categoryNameSnapshot,
           entry.kind.label,
           entry.walletLabel,
           entry.walletLabelFor(_balance),
@@ -94,6 +129,15 @@ class _LogsPageState extends State<LogsPage> {
           entry.walletId != _wallet &&
           entry.destinationId != _wallet) {
         continue;
+      }
+      if (_categoryId case final catId?) {
+        final isCrDb =
+            entry.kind == EntryKind.credit || entry.kind == EntryKind.debit;
+        if (catId == uncategorizedCategoryId) {
+          if (!isCrDb || entry.categoryId != null) continue;
+        } else if (entry.categoryId != catId) {
+          continue;
+        }
       }
       if (query.isNotEmpty &&
           !(_searchIndex[entry.id]?.contains(query) ?? false)) {
@@ -171,6 +215,13 @@ class _LogsPageState extends State<LogsPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.externalFilter case final ext?) {
+      _lastExternalToken = ext.token;
+      _kind = ext.kind;
+      _wallet = ext.walletId;
+      _categoryId = ext.categoryId;
+      _range = ext.range;
+    }
     if (widget.active) _load(refresh: true);
   }
 
@@ -195,6 +246,28 @@ class _LogsPageState extends State<LogsPage> {
       _loading = false;
       _error = null;
     }
+    if (widget.externalFilter case final ext?
+        when ext.token != _lastExternalToken) {
+      _lastExternalToken = ext.token;
+      _kind = ext.kind;
+      _wallet = ext.walletId;
+      _categoryId = ext.categoryId;
+      final rangeChanged = _range != ext.range;
+      _range = ext.range;
+      if (rangeChanged) {
+        _request++;
+        _entries = const [];
+        _visible = const [];
+        _dayLabels = const [];
+        _searchIndex.clear();
+        _next = null;
+        _loaded = false;
+        _loading = false;
+        _error = null;
+      } else {
+        _rebuildVisible();
+      }
+    }
     if (widget.active && !_loaded && !_loading) _load(refresh: true);
   }
 
@@ -215,6 +288,16 @@ class _LogsPageState extends State<LogsPage> {
           // Retain cached wallet metadata if only balance lookup fails.
         }
       }
+      var latestCategories = _categories;
+      if (refresh && widget.categories != null) {
+        try {
+          latestCategories = await widget.categories!.fetchCategories(
+            includeArchived: true,
+          );
+        } on Exception {
+          // Retain previously loaded categories.
+        }
+      }
       final page = await widget.ledger.fetchPage(
         start: range == null
             ? null
@@ -232,6 +315,7 @@ class _LogsPageState extends State<LogsPage> {
       if (!mounted || request != _request) return;
       setState(() {
         _balance = latestBalance;
+        _categories = latestCategories;
         final known = refresh
             ? <String, LedgerEntry>{}
             : {for (final entry in _entries) entry.id: entry};
@@ -316,6 +400,34 @@ class _LogsPageState extends State<LogsPage> {
                 '${entry.walletLabelFor(_balance)} · ${reportingDateLabel(entry.occurredAt)} · ${reportingClock(entry.occurredAt)} IST',
               ),
               if (entry.kind != EntryKind.reversal) ...[
+                if (entry.kind == EntryKind.credit ||
+                    entry.kind == EntryKind.debit) ...[
+                  const SizedBox(height: TrackXSpace.s),
+                  Builder(
+                    builder: (context) {
+                      final resolved = CategoryRegistry(
+                        _categories,
+                      ).resolveForEntry(entry);
+                      return Row(
+                        children: [
+                          CategoryBadge(
+                            icon: resolved.icon,
+                            color: resolved.color,
+                            size: 24,
+                          ),
+                          const SizedBox(width: TrackXSpace.s),
+                          Expanded(
+                            child: Text(
+                              resolved.name,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
                 const SizedBox(height: TrackXSpace.m),
                 Text(entry.note.isEmpty ? 'No note' : entry.note),
               ],
@@ -405,6 +517,8 @@ class _LogsPageState extends State<LogsPage> {
         entry: entry,
         retry: retry,
         readBalance: widget.readBalance,
+        categoryRepository: widget.categories,
+        categories: _categories,
         onUnconfirmed: _setUnconfirmed,
       ),
     );
@@ -435,7 +549,9 @@ class _LogsPageState extends State<LogsPage> {
     if (!widget.active && !_loaded) return const SizedBox.shrink();
     final query = _search.text.trim();
     final visible = _visible;
-    final hasFilters = _kind != null || _wallet != null || _range != null;
+    final catRegistry = CategoryRegistry(_categories);
+    final hasFilters =
+        _kind != null || _wallet != null || _categoryId != null || _range != null;
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
       child: CustomScrollView(
@@ -537,6 +653,18 @@ class _LogsPageState extends State<LogsPage> {
                                     'Remove date range filter',
                                 onDeleted: () => _setRange(null),
                               ),
+                            if (_categoryId case final catId?)
+                              InputChip(
+                                label: Text(
+                                  'Category · ${catId == uncategorizedCategoryId ? uncategorizedCategoryName : (catRegistry.byId(catId)?.name ?? 'Selected')}',
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove category filter',
+                                onDeleted: () => setState(() {
+                                  _categoryId = null;
+                                  _rebuildVisible();
+                                }),
+                              ),
                           ],
                         ),
                       ],
@@ -593,6 +721,62 @@ class _LogsPageState extends State<LogsPage> {
                                 ),
                             ],
                           ),
+                          const FinanceHeading('Category'),
+                          Wrap(
+                            spacing: TrackXSpace.s,
+                            runSpacing: TrackXSpace.xs,
+                            children: [
+                              FilterChip(
+                                label: const Text(uncategorizedCategoryName),
+                                selected:
+                                    _categoryId == uncategorizedCategoryId,
+                                onSelected: (value) => setState(() {
+                                  _categoryId =
+                                      value ? uncategorizedCategoryId : null;
+                                  _rebuildVisible();
+                                }),
+                              ),
+                              for (final cat in _categories.where(
+                                (c) =>
+                                    _kind == null ||
+                                    c.kind == CategoryKind.fromEntryKind(_kind!),
+                              ).take(10))
+                                FilterChip(
+                                  label: Text(cat.name),
+                                  selected: _categoryId == cat.id,
+                                  onSelected: (value) => setState(() {
+                                    _categoryId = value ? cat.id : null;
+                                    _rebuildVisible();
+                                  }),
+                                ),
+                              if (_categories.length > 10)
+                                ActionChip(
+                                  avatar: const Icon(Icons.search, size: 16),
+                                  label: const Text('More categories'),
+                                  onPressed: () async {
+                                    final filterKind =
+                                        _kind == EntryKind.credit
+                                        ? CategoryKind.credit
+                                        : CategoryKind.debit;
+                                    final choice =
+                                        await CategoryPickerSheet.show(
+                                          context,
+                                          kind: filterKind,
+                                          categories: _categories,
+                                          selectedId: _categoryId,
+                                        );
+                                    if (choice != null && mounted) {
+                                      setState(() {
+                                        _categoryId = choice.cleared
+                                            ? uncategorizedCategoryId
+                                            : choice.id;
+                                        _rebuildVisible();
+                                      });
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
                           TextButton.icon(
                             onPressed: _chooseRange,
                             icon: const Icon(Icons.date_range),
@@ -638,6 +822,7 @@ class _LogsPageState extends State<LogsPage> {
                           key: ValueKey(entry.id),
                           entry: entry,
                           wallets: _balance,
+                          categories: catRegistry,
                           onTap: () => _details(entry),
                         ),
                       ),

@@ -20,6 +20,8 @@ class SessionGate extends StatefulWidget {
     this.onDeviceSettings,
     this.resetMockPassword,
     this.onSessionChanged,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
   });
 
   final AuthSessionRepository repository;
@@ -29,6 +31,9 @@ class SessionGate extends StatefulWidget {
   final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
   final ValueChanged<String?>? onSessionChanged;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function(AuthSession session, Future<void> Function() signOut)?
+  deletionRecoveryBuilder;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -115,6 +120,13 @@ class _SessionGateState extends State<SessionGate> {
         accounts: widget.accounts,
         signOut: widget.repository.signOut,
         home: (home) => widget.home(session, home),
+        hasPendingDeletion: widget.hasPendingDeletion,
+        deletionRecoveryBuilder: widget.deletionRecoveryBuilder == null
+            ? null
+            : () => widget.deletionRecoveryBuilder!(
+                session,
+                widget.repository.signOut,
+              ),
         onDeviceSettings: widget.onDeviceSettings,
         initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
       );
@@ -129,6 +141,8 @@ class _AccountGate extends StatefulWidget {
     required this.accounts,
     required this.signOut,
     required this.home,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
     this.initialDraft,
     this.onDeviceSettings,
   });
@@ -137,6 +151,8 @@ class _AccountGate extends StatefulWidget {
   final AccountSetupRepository accounts;
   final Future<void> Function() signOut;
   final Widget Function(HomeViewModel home) home;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function()? deletionRecoveryBuilder;
   final ProfileDraft? initialDraft;
   final VoidCallback? onDeviceSettings;
 
@@ -145,51 +161,65 @@ class _AccountGate extends StatefulWidget {
 }
 
 class _AccountGateState extends State<_AccountGate> {
-  late Future<bool> _ready = widget.accounts.isInitialized(widget.uid);
+  late Future<({bool initialized, bool deleting})> _ready = _loadGate();
   late final HomeViewModel _home = widget.accounts.homeFor(widget.uid);
+
+  Future<({bool initialized, bool deleting})> _loadGate() async {
+    final pending = await widget.hasPendingDeletion?.call(widget.uid) ?? false;
+    if (pending) return (initialized: false, deleting: true);
+    final initialized = await widget.accounts.isInitialized(widget.uid);
+    return (initialized: initialized, deleting: false);
+  }
 
   Future<void> _finish(ProfileDraft draft) async {
     await widget.accounts.initialize(widget.uid, draft);
     if (mounted) {
       setState(() {
-        _ready = Future.value(true);
+        _ready = Future.value((initialized: true, deleting: false));
       });
     }
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<bool>(
-    future: _ready,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const StartupProgress(message: 'Checking your profile');
-      }
-      if (snapshot.hasError) {
-        final error = snapshot.error;
-        return _SessionScreen(
-          message: switch (error) {
-            OnboardingFailure(:final message) ||
-            FirestoreFailure(:final message) => message,
-            _ => 'TrackX couldn’t load your profile. Check your connection and try again.',
-          },
-          onRetry: () {
-            final ready = widget.accounts.isInitialized(widget.uid);
-            setState(() {
-              _ready = ready;
-            });
-          },
-          signOut: widget.signOut,
-          onDeviceSettings: widget.onDeviceSettings,
-        );
-      }
-      if (snapshot.data == true) return widget.home(_home);
-      return _ProfileSetup(
-        initialDraft: widget.initialDraft,
-        finish: _finish,
-        signOut: widget.signOut,
+  Widget build(BuildContext context) =>
+      FutureBuilder<({bool initialized, bool deleting})>(
+        future: _ready,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const StartupProgress(message: 'Checking your profile');
+          }
+          if (snapshot.hasError) {
+            final error = snapshot.error;
+            return _SessionScreen(
+              message: switch (error) {
+                OnboardingFailure(:final message) ||
+                FirestoreFailure(:final message) => message,
+                _ =>
+                  'TrackX couldn’t load your profile. Check your connection and try again.',
+              },
+              onRetry: () {
+                final ready = _loadGate();
+                setState(() {
+                  _ready = ready;
+                });
+              },
+              signOut: widget.signOut,
+              onDeviceSettings: widget.onDeviceSettings,
+            );
+          }
+          final status = snapshot.data;
+          if (status?.deleting == true &&
+              widget.deletionRecoveryBuilder != null) {
+            return widget.deletionRecoveryBuilder!();
+          }
+          if (status?.initialized == true) return widget.home(_home);
+          return _ProfileSetup(
+            initialDraft: widget.initialDraft,
+            finish: _finish,
+            signOut: widget.signOut,
+          );
+        },
       );
-    },
-  );
 }
 
 class _ProfileSetup extends StatefulWidget {

@@ -6,6 +6,8 @@ import '../../app/trackx_theme.dart';
 import '../../app/trackx_typography.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
+import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
 import '../wallets/wallets.dart';
 import 'ledger.dart';
@@ -29,6 +31,10 @@ class LedgerDialog extends StatefulWidget {
     this.entry,
     this.initialAmountPaise,
     this.initialNote,
+    this.initialCategoryId,
+    this.initialCategoryNameSnapshot,
+    this.categoryRepository,
+    this.categories,
     this.reminderId,
     this.reminderOccurrenceKey,
     this.reminderTitle,
@@ -49,6 +55,10 @@ class LedgerDialog extends StatefulWidget {
   final LedgerEntry? entry;
   final int? initialAmountPaise;
   final String? initialNote;
+  final String? initialCategoryId;
+  final String? initialCategoryNameSnapshot;
+  final CategoryRepository? categoryRepository;
+  final List<TransactionCategory>? categories;
   final String? reminderId;
   final String? reminderOccurrenceKey;
   final String? reminderTitle;
@@ -81,6 +91,16 @@ class _LedgerDialogState extends State<LedgerDialog> {
   );
   late DateTime? _occurrence =
       widget.retry?.occurredAt ?? widget.entry?.occurredAt;
+  late String? _categoryId =
+      widget.retry?.categoryId ??
+      widget.entry?.categoryId ??
+      widget.initialCategoryId;
+  late String? _categoryNameSnapshot =
+      widget.retry?.categoryNameSnapshot ??
+      widget.entry?.categoryNameSnapshot ??
+      widget.initialCategoryNameSnapshot;
+  late List<TransactionCategory> _categories =
+      widget.categories ?? DefaultCategoryCatalog.allDefaults;
   String? _error;
   bool _busy = false;
   bool _loadingBalance = false;
@@ -132,6 +152,22 @@ class _LedgerDialogState extends State<LedgerDialog> {
     if ((_transfer || _balance == null) && widget.readBalance != null) {
       if (_balance == null) _refreshBalance();
     }
+    if (widget.categories == null &&
+        widget.categoryRepository != null &&
+        CategoryKind.fromEntryKind(widget.kind) != null) {
+      _refreshCategories();
+    }
+  }
+
+  Future<void> _refreshCategories() async {
+    final repo = widget.categoryRepository;
+    if (repo == null) return;
+    try {
+      final fetched = await repo.fetchCategories(includeArchived: true);
+      if (mounted) setState(() => _categories = fetched);
+    } on Exception {
+      // Falls back to default category catalog cleanly.
+    }
   }
 
   Future<void> _refreshBalance() async {
@@ -162,6 +198,15 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final targetId = _transfer
         ? (_destinationId ?? _otherThan(_walletId))
         : null;
+    final categoryKind = CategoryKind.fromEntryKind(widget.kind);
+    final selectedCatId = categoryKind == null ? null : _categoryId;
+    final resolvedCatName = selectedCatId == null
+        ? null
+        : (_categories.where((c) => c.id == selectedCatId).firstOrNull?.name ??
+              _categoryNameSnapshot);
+    final clearedCategory =
+        widget.entry?.categoryId != null && selectedCatId == null ||
+        (widget.retry?.categoryCleared == true && selectedCatId == null);
     return LedgerIntent(
       operationId: id,
       kind: widget.kind,
@@ -169,6 +214,9 @@ class _LedgerDialogState extends State<LedgerDialog> {
       destinationId: targetId,
       walletNameSnapshot: _nameOf(_walletId),
       destinationNameSnapshot: targetId == null ? null : _nameOf(targetId),
+      categoryId: selectedCatId,
+      categoryNameSnapshot: resolvedCatName,
+      categoryCleared: clearedCategory,
       reminderId: widget.retry?.reminderId ?? widget.reminderId,
       reminderOccurrenceKey:
           widget.retry?.reminderOccurrenceKey ?? widget.reminderOccurrenceKey,
@@ -379,7 +427,9 @@ class _LedgerDialogState extends State<LedgerDialog> {
             _note.text != (entry?.note ?? widget.initialNote ?? '') ||
             _walletId != (entry?.walletId ?? widget.walletId) ||
             dstId != entry?.destinationId ||
+            _categoryId != (entry?.categoryId ?? widget.initialCategoryId) ||
             _occurrence != entry?.occurredAt);
+    final categoryKind = CategoryKind.fromEntryKind(widget.kind);
     final walletName = _nameOf(_walletId);
     return PopScope(
       canPop: !_busy && !changed,
@@ -522,6 +572,24 @@ class _LedgerDialogState extends State<LedgerDialog> {
                     style: figures,
                   ),
                 ],
+              ],
+              if (categoryKind != null) ...[
+                const SizedBox(height: TrackXSpace.l),
+                CompactCategorySelector(
+                  kind: categoryKind,
+                  categories: _categories,
+                  selectedId: _categoryId,
+                  snapshotName: _categoryNameSnapshot,
+                  enabled: editable,
+                  repository: widget.categoryRepository,
+                  onSelected: (choice) => setState(() {
+                    _categoryId = choice.id;
+                    _categoryNameSnapshot = choice.name;
+                  }),
+                  onCreated: (created) => setState(() {
+                    _categories = [..._categories, created];
+                  }),
+                ),
               ],
               if (!adjustment) ...[
                 const SizedBox(height: TrackXSpace.l),

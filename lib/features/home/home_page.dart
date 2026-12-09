@@ -8,6 +8,7 @@ import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../analytics/cash_flow.dart';
+import '../categories/categories.dart';
 import '../debts/debt_management_page.dart';
 import '../debts/debts.dart';
 import '../ledger/ledger.dart';
@@ -23,6 +24,8 @@ class DebitPrefill {
     this.amountPaise,
     this.walletId,
     this.note,
+    this.categoryId,
+    this.categoryNameSnapshot,
     this.reminderId,
     this.reminderOccurrenceKey,
     this.reminderTitle,
@@ -32,6 +35,8 @@ class DebitPrefill {
   final int? amountPaise;
   final String? walletId;
   final String? note;
+  final String? categoryId;
+  final String? categoryNameSnapshot;
   final String? reminderId;
   final String? reminderOccurrenceKey;
   final String? reminderTitle;
@@ -56,6 +61,7 @@ class HomePage extends StatefulWidget {
     this.onManageWallets,
     this.onOpenDebts,
     this.debts,
+    this.categories,
     this.onViewLogs,
     this.onLedgerChanged,
     this.monthlySnapshot,
@@ -80,6 +86,7 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onManageWallets;
   final VoidCallback? onOpenDebts;
   final DebtRepository? debts;
+  final CategoryRepository? categories;
   final VoidCallback? onViewLogs;
   final VoidCallback? onLedgerChanged;
   final ValueNotifier<CashFlowReport?>? monthlySnapshot;
@@ -98,6 +105,7 @@ class _HomePageState extends State<HomePage> {
   int _handledDebit = 0;
   Future<List<LedgerEntry>?>? _recent;
   int _outstandingDebtPaise = 0;
+  List<TransactionCategory> _categories = DefaultCategoryCatalog.allDefaults;
   late LedgerIntent? _unconfirmed = widget.initialPending;
   bool _showBalance = true;
   bool _digitalExpanded = false;
@@ -189,6 +197,20 @@ class _HomePageState extends State<HomePage> {
     })..ignore();
     _recent = _readRecent();
     _readOutstandingDebt(generation);
+    _readCategories(generation);
+  }
+
+  Future<void> _readCategories(int generation) async {
+    final repo = widget.categories;
+    if (repo == null) return;
+    try {
+      final list = await repo.fetchCategories(includeArchived: true);
+      if (mounted && generation == _generation) {
+        setState(() => _categories = list);
+      }
+    } on Exception {
+      // Keep cached or default categories cleanly.
+    }
   }
 
   Future<void> _readOutstandingDebt(int generation) async {
@@ -291,6 +313,10 @@ class _HomePageState extends State<HomePage> {
           onCommitted: (intent) => committed = intent,
           initialAmountPaise: prefill?.amountPaise,
           initialNote: prefill?.note,
+          initialCategoryId: prefill?.categoryId,
+          initialCategoryNameSnapshot: prefill?.categoryNameSnapshot,
+          categoryRepository: widget.categories,
+          categories: _categories,
           reminderId: prefill?.reminderId,
           reminderOccurrenceKey: prefill?.reminderOccurrenceKey,
           reminderTitle: prefill?.reminderTitle,
@@ -828,6 +854,7 @@ class _HomePageState extends State<HomePage> {
                                 TransactionRow(
                                   entry: entry,
                                   wallets: balance,
+                                  categories: CategoryRegistry(_categories),
                                   showAmount: _showBalance,
                                   showDate: true,
                                 ),
