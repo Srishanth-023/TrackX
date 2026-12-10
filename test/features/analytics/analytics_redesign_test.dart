@@ -381,6 +381,87 @@ void main() {
   );
 
   testWidgets(
+    'Analytics view switcher fits unclipped on 360dp and 2-pill filter bar filters Credit by wallet and category',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final now = DateTime.now().subtract(const Duration(minutes: 10));
+      final entries = <LedgerEntry>[
+        _entry(
+          id: 'c1',
+          kind: EntryKind.credit,
+          paise: 100000,
+          walletId: 'cash',
+          categoryId: 'cat_cr_salary',
+          categoryNameSnapshot: 'Salary',
+          occurredAt: now,
+        ),
+        _entry(
+          id: 'c2',
+          kind: EntryKind.credit,
+          paise: 50000,
+          walletId: 'digital',
+          categoryId: 'cat_cr_gifts',
+          categoryNameSnapshot: 'Gifts',
+          occurredAt: now.add(const Duration(minutes: 1)),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: Scaffold(
+            body: AnalyticsPage(
+              ledger: _TestLedger(entries),
+              home: const HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 100000, digitalPaise: 50000),
+                ),
+                profile: FakeProfileRepository(null),
+              ),
+              categories: _TestCategoryRepo(DefaultCategoryCatalog.allDefaults),
+              active: true,
+              cacheRevision: 0,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final label in const ['Overview', 'Credit', 'Debit', 'Accounts']) {
+        final tabFinder = label == 'Overview'
+            ? find.text('Overview').last
+            : find.text(label);
+        final rect = tester.getRect(tabFinder);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(360));
+      }
+
+      await tester.tap(find.text('Credit'));
+      await tester.pumpAndSettle();
+      expect(find.text('All wallets'), findsOneWidget);
+      expect(find.text('All categories'), findsOneWidget);
+
+      await tester.tap(find.text('All wallets'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cash').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Cash'), findsAtLeastNWidgets(1));
+
+      await tester.tap(find.text('All categories'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gifts').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Gifts'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
     'AnalyticsPage renders cleanly in narrow dark mode with 2.0x text scaling',
     (tester) async {
       tester.view.physicalSize = const Size(320, 720);

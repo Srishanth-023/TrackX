@@ -341,11 +341,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               ),
               Wrap(
                 key: widget.tutorialPeriodKey,
-                spacing: TrackXSpace.s,
+                spacing: TrackXSpace.xs,
                 runSpacing: TrackXSpace.xs,
                 children: [
                   for (final period in ReportPeriod.values)
                     ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       label: Text(
                         period == ReportPeriod.general
                             ? 'Overview'
@@ -359,32 +361,16 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                     ),
                 ],
               ),
-              const SizedBox(height: TrackXSpace.s),
-              LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: SegmentedButton<AnalyticsView>(
-                      segments: [
-                        for (final v in AnalyticsView.values)
-                          ButtonSegment(
-                            value: v,
-                            label: Text(v.label, maxLines: 1),
-                          ),
-                      ],
-                      selected: {_view},
-                      showSelectedIcon: false,
-                      onSelectionChanged: (sel) => setState(() {
-                        _view = sel.single;
-                        if (_view == AnalyticsView.credit ||
-                            _view == AnalyticsView.debit) {
-                          _result = _load()..ignore();
-                        }
-                      }),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: TrackXSpace.m),
+              _AnalyticsViewBar(
+                selected: _view,
+                onSelected: (view) => setState(() {
+                  _view = view;
+                  if (_view == AnalyticsView.credit ||
+                      _view == AnalyticsView.debit) {
+                    _result = _load()..ignore();
+                  }
+                }),
               ),
             ],
           ),
@@ -894,82 +880,57 @@ class _FlowDetailSection extends StatelessWidget {
                     .where((c) => c.id == selectedCategoryId)
                     .firstOrNull);
 
+    final selectedWallet = selectedWalletId == null
+        ? null
+        : allWallets.where((w) => w.walletId == selectedWalletId).firstOrNull;
+    final walletLabel = selectedWallet == null
+        ? 'All wallets'
+        : (selectedWallet.archived
+              ? '${selectedWallet.label} (Archived)'
+              : selectedWallet.label);
+    final categoryLabel = selectedCategoryId == null
+        ? 'All categories'
+        : selectedCategoryId == uncategorizedCategoryId
+        ? uncategorizedCategoryName
+        : (selectedCat?.name ?? 'Selected category');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: const Text('All wallets'),
-                selected: selectedWalletId == null,
-                onSelected: (_) => onSelectWallet(null),
-              ),
-              const SizedBox(width: TrackXSpace.s),
-              for (final w in allWallets) ...[
-                ChoiceChip(
-                  label: Text(w.archived ? '${w.label} (Archived)' : w.label),
-                  selected: selectedWalletId == w.walletId,
-                  onSelected: (sel) => onSelectWallet(sel ? w.walletId : null),
-                ),
-                const SizedBox(width: TrackXSpace.s),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: TrackXSpace.s),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: Text(
-                  isCredit ? 'All income categories' : 'All categories',
-                ),
-                selected: selectedCategoryId == null,
-                onSelected: (_) => onSelectCategory(null),
-              ),
-              const SizedBox(width: TrackXSpace.s),
-              ChoiceChip(
-                label: const Text(uncategorizedCategoryName),
-                selected: selectedCategoryId == uncategorizedCategoryId,
-                onSelected: (sel) =>
-                    onSelectCategory(sel ? uncategorizedCategoryId : null),
-              ),
-              const SizedBox(width: TrackXSpace.s),
-              if (selectedCat != null) ...[
-                InputChip(
-                  avatar: Icon(
-                    selectedCat.icon.iconData,
-                    size: 16,
-                    color: selectedCat.color.resolve(theme.brightness),
-                  ),
-                  label: Text(selectedCat.name),
-                  selected: true,
-                  onDeleted: () => onSelectCategory(null),
-                ),
-                const SizedBox(width: TrackXSpace.s),
-              ],
-              ActionChip(
-                avatar: const Icon(Icons.category_outlined, size: 16),
-                label: const Text('Filter by category'),
-                onPressed: () async {
-                  final choice = await CategoryPickerSheet.show(
-                    context,
-                    kind: isCredit ? CategoryKind.credit : CategoryKind.debit,
-                    categories: categories,
-                    selectedId: selectedCategoryId,
-                  );
-                  if (choice != null) {
-                    onSelectCategory(
-                      choice.cleared ? uncategorizedCategoryId : choice.id,
-                    );
-                  }
-                },
-              ),
-            ],
-          ),
+        _FlowFilterBar(
+          walletLabel: walletLabel,
+          walletActive: selectedWalletId != null,
+          onTapWallet: () async {
+            final chosen = await _WalletFilterSheet.show(
+              context,
+              wallets: allWallets,
+              selectedId: selectedWalletId,
+            );
+            if (chosen != null) {
+              onSelectWallet(chosen.walletId);
+            }
+          },
+          onClearWallet: selectedWalletId == null
+              ? null
+              : () => onSelectWallet(null),
+          categoryLabel: categoryLabel,
+          categoryIcon: selectedCat?.icon.iconData ?? Icons.category_outlined,
+          categoryColor: selectedCat?.color.resolve(theme.brightness),
+          categoryActive: selectedCategoryId != null,
+          onTapCategory: () async {
+            final chosen = await _AnalyticsCategoryFilterSheet.show(
+              context,
+              kind: isCredit ? CategoryKind.credit : CategoryKind.debit,
+              categories: categories,
+              selectedId: selectedCategoryId,
+            );
+            if (chosen != null) {
+              onSelectCategory(chosen.categoryId);
+            }
+          },
+          onClearCategory: selectedCategoryId == null
+              ? null
+              : () => onSelectCategory(null),
         ),
         const SizedBox(height: TrackXSpace.m),
         FinancePanel(
@@ -1512,6 +1473,456 @@ class _ComparisonBadge extends StatelessWidget {
           fontWeight: FontWeight.w600,
         ),
       ),
+    );
+  }
+}
+
+class _AnalyticsViewBar extends StatelessWidget {
+  const _AnalyticsViewBar({required this.selected, required this.onSelected});
+
+  final AnalyticsView selected;
+  final ValueChanged<AnalyticsView> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final scaledLabelPx = MediaQuery.textScalerOf(context).scale(13);
+
+    Widget buildSegment(AnalyticsView view, {EdgeInsetsGeometry? margin}) {
+      final isSelected = view == selected;
+      return Semantics(
+        button: true,
+        selected: isSelected,
+        label: view.label,
+        child: Material(
+          color: isSelected ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: () => onSelected(view),
+            borderRadius: BorderRadius.circular(10),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              margin: margin,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: isSelected
+                    ? Border.all(
+                        color: colors.primary.withValues(alpha: 0.28),
+                        width: 1,
+                      )
+                    : null,
+              ),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    view.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: isSelected
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: isSelected
+                          ? colors.onPrimaryContainer
+                          : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactTwoByTwo =
+            constraints.maxWidth < 260 || scaledLabelPx > 20;
+        return Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: colors.outlineVariant.withValues(alpha: 0.7),
+            ),
+          ),
+          child: compactTwoByTwo
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: buildSegment(AnalyticsView.overview)),
+                        const SizedBox(width: 3),
+                        Expanded(child: buildSegment(AnalyticsView.credit)),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Expanded(child: buildSegment(AnalyticsView.debit)),
+                        const SizedBox(width: 3),
+                        Expanded(child: buildSegment(AnalyticsView.accounts)),
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    for (final view in AnalyticsView.values)
+                      Expanded(child: buildSegment(view)),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _FlowFilterBar extends StatelessWidget {
+  const _FlowFilterBar({
+    required this.walletLabel,
+    required this.walletActive,
+    required this.onTapWallet,
+    this.onClearWallet,
+    required this.categoryLabel,
+    required this.categoryIcon,
+    this.categoryColor,
+    required this.categoryActive,
+    required this.onTapCategory,
+    this.onClearCategory,
+  });
+
+  final String walletLabel;
+  final bool walletActive;
+  final VoidCallback onTapWallet;
+  final VoidCallback? onClearWallet;
+  final String categoryLabel;
+  final IconData categoryIcon;
+  final Color? categoryColor;
+  final bool categoryActive;
+  final VoidCallback onTapCategory;
+  final VoidCallback? onClearCategory;
+
+  @override
+  Widget build(BuildContext context) {
+    final stackVertically = MediaQuery.textScalerOf(context).scale(14) > 22;
+    final walletPill = _FilterDropdownPill(
+      icon: Icons.account_balance_wallet_outlined,
+      label: walletLabel,
+      active: walletActive,
+      onTap: onTapWallet,
+      onClear: onClearWallet,
+    );
+    final categoryPill = _FilterDropdownPill(
+      icon: categoryIcon,
+      iconColor: categoryColor,
+      label: categoryLabel,
+      active: categoryActive,
+      onTap: onTapCategory,
+      onClear: onClearCategory,
+    );
+    if (stackVertically) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          walletPill,
+          const SizedBox(height: TrackXSpace.xs),
+          categoryPill,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: walletPill),
+        const SizedBox(width: TrackXSpace.s),
+        Expanded(child: categoryPill),
+      ],
+    );
+  }
+}
+
+class _FilterDropdownPill extends StatelessWidget {
+  const _FilterDropdownPill({
+    required this.icon,
+    this.iconColor,
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.onClear,
+  });
+
+  final IconData icon;
+  final Color? iconColor;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final fg = active ? colors.onSecondaryContainer : colors.onSurface;
+    return Material(
+      color: active ? colors.secondaryContainer : colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: active
+              ? colors.primary.withValues(alpha: 0.35)
+              : colors.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TrackXSpace.s,
+            vertical: 9,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color:
+                    iconColor ??
+                    (active ? colors.primary : colors.onSurfaceVariant),
+              ),
+              const SizedBox(width: TrackXSpace.xs),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: fg,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (onClear != null)
+                GestureDetector(
+                  onTap: onClear,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Icon(Icons.close_rounded, size: 16, color: fg),
+                  ),
+                )
+              else
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: colors.onSurfaceVariant,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WalletFilterSheet extends StatelessWidget {
+  const _WalletFilterSheet({required this.wallets, this.selectedId});
+
+  final List<WalletPeriodStats> wallets;
+  final String? selectedId;
+
+  static Future<({String? walletId})?> show(
+    BuildContext context, {
+    required List<WalletPeriodStats> wallets,
+    String? selectedId,
+  }) => showModalBottomSheet<({String? walletId})>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) =>
+        _WalletFilterSheet(wallets: wallets, selectedId: selectedId),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return FinanceSheet(
+      title: 'Filter by wallet',
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.all_inclusive_rounded),
+            title: const Text('All wallets'),
+            trailing: selectedId == null ? const Icon(Icons.check) : null,
+            onTap: () => Navigator.of(context).pop((walletId: null)),
+          ),
+          for (final w in wallets)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.account_balance_wallet_outlined),
+              title: Text(w.archived ? '${w.label} (Archived)' : w.label),
+              trailing: selectedId == w.walletId
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.of(context).pop((walletId: w.walletId)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AnalyticsCategoryFilterSheet extends StatefulWidget {
+  const _AnalyticsCategoryFilterSheet({
+    required this.kind,
+    required this.categories,
+    this.selectedId,
+  });
+
+  final CategoryKind kind;
+  final List<TransactionCategory> categories;
+  final String? selectedId;
+
+  static Future<({String? categoryId})?> show(
+    BuildContext context, {
+    required CategoryKind kind,
+    required List<TransactionCategory> categories,
+    String? selectedId,
+  }) => showModalBottomSheet<({String? categoryId})>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => _AnalyticsCategoryFilterSheet(
+      kind: kind,
+      categories: categories,
+      selectedId: selectedId,
+    ),
+  );
+
+  @override
+  State<_AnalyticsCategoryFilterSheet> createState() =>
+      _AnalyticsCategoryFilterSheetState();
+}
+
+class _AnalyticsCategoryFilterSheetState
+    extends State<_AnalyticsCategoryFilterSheet> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matching = widget.categories
+        .where((c) => c.kind == widget.kind)
+        .where(
+          (c) =>
+              _query.isEmpty ||
+              c.name.toLowerCase().contains(_query.toLowerCase()),
+        )
+        .toList(growable: false);
+
+    return FinanceSheet(
+      title: 'Filter ${widget.kind.label.toLowerCase()} category',
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _query = v.trim()),
+            decoration: InputDecoration(
+              hintText: 'Search categories…',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: TrackXSpace.s),
+          if (_query.isEmpty) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.all_inclusive_rounded),
+              title: Text(
+                widget.kind == CategoryKind.credit
+                    ? 'All income categories'
+                    : 'All expense categories',
+              ),
+              trailing: widget.selectedId == null
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.of(context).pop((categoryId: null)),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CategoryBadge(
+                icon: CategoryIcon.other,
+                color: CategoryColor.slate,
+              ),
+              title: const Text(uncategorizedCategoryName),
+              trailing: widget.selectedId == uncategorizedCategoryId
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.of(
+                context,
+              ).pop((categoryId: uncategorizedCategoryId)),
+            ),
+          ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: matching.length,
+              itemBuilder: (context, index) {
+                final cat = matching[index];
+                final label = cat.archived
+                    ? '${cat.name} (Archived)'
+                    : cat.name;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CategoryBadge(icon: cat.icon, color: cat.color),
+                  title: Text(label),
+                  trailing: widget.selectedId == cat.id
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: () => Navigator.of(context).pop((categoryId: cat.id)),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }
