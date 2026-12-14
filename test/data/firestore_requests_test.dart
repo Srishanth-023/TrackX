@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/core/firestore_requests.dart';
@@ -111,6 +113,61 @@ void main() {
       expect(throttleCalls, 1);
       throttleNow = throttleNow.add(const Duration(seconds: 80));
       expect(await throttledRequests.read(() async => 'ok'), 'ok');
+    },
+  );
+
+  test(
+    'stalled reads retry bounded attempts and fail with FirestoreIssue.deadline',
+    () async {
+      final requests = FirestoreRequests(
+        readAttemptTimeout: const Duration(milliseconds: 25),
+      );
+      var readAttempts = 0;
+      await expectLater(
+        requests.read(() async {
+          readAttempts++;
+          await Completer<void>().future;
+          return 1;
+        }),
+        throwsA(
+          isA<FirestoreFailure>().having(
+            (failure) => failure.issue,
+            'issue',
+            FirestoreIssue.deadline,
+          ),
+        ),
+      );
+      expect(readAttempts, 3);
+
+      var recoveredAttempts = 0;
+      final recovered = await requests.read(() async {
+        recoveredAttempts++;
+        if (recoveredAttempts == 1) {
+          await Completer<void>().future;
+        }
+        return 'ok';
+      });
+      expect(recovered, 'ok');
+      expect(recoveredAttempts, 2);
+
+      var runAttempts = 0;
+      final writeRequests = FirestoreRequests(
+        runTimeout: const Duration(milliseconds: 25),
+      );
+      await expectLater(
+        writeRequests.run(() async {
+          runAttempts++;
+          await Completer<void>().future;
+        }),
+        throwsA(
+          isA<FirestoreFailure>().having(
+            (failure) => failure.issue,
+            'issue',
+            FirestoreIssue.deadline,
+          ),
+        ),
+      );
+      expect(runAttempts, 1);
     },
   );
 }

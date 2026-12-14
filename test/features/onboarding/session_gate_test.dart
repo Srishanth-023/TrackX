@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/core/firestore_requests.dart';
 import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
@@ -67,6 +68,19 @@ class _AccountRepository implements AccountSetupRepository {
   Future<bool> isInitialized(String uid) async => true;
 }
 
+class _TimeoutOnceAccountRepository extends _AccountRepository {
+  var _calls = 0;
+
+  @override
+  Future<bool> isInitialized(String uid) async {
+    _calls++;
+    if (_calls == 1) {
+      throw const FirestoreFailure(FirestoreIssue.deadline);
+    }
+    return true;
+  }
+}
+
 void main() {
   late _SessionRepository repository;
 
@@ -121,4 +135,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Account ready'), findsOneWidget);
   });
+
+  testWidgets(
+    'profile check timeout stops loading, shows retryable error, and recovers on retry',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SessionGate(
+            repository: repository,
+            accounts: _TimeoutOnceAccountRepository(),
+            home: (uid, home) => const Text('Account ready'),
+          ),
+        ),
+      );
+      repository.subscriptions.single.add(const AuthSession('existing-uid'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Checking your profile'), findsNothing);
+      expect(find.text(FirestoreIssue.deadline.message), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Sign out'), findsOneWidget);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Account ready'), findsOneWidget);
+    },
+  );
 }

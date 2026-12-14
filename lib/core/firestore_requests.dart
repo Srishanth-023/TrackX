@@ -53,31 +53,38 @@ class FirestoreFailure implements Exception {
 
 /// Process-local request cooldown shared by repositories using one database.
 class FirestoreRequests {
-  FirestoreRequests({DateTime Function()? now}) : _now = now ?? DateTime.now;
+  FirestoreRequests({
+    DateTime Function()? now,
+    this.readAttemptTimeout = const Duration(seconds: 8),
+    this.runTimeout = const Duration(seconds: 25),
+  }) : _now = now ?? DateTime.now;
 
   static final _instances = Expando<FirestoreRequests>();
   static FirestoreRequests forDatabase(FirebaseFirestore firestore) =>
       _instances[firestore] ??= FirestoreRequests();
 
   final DateTime Function() _now;
+  final Duration readAttemptTimeout;
+  final Duration runTimeout;
   DateTime? _retryAt;
   FirestoreIssue? _limitedBy;
 
   Future<T> read<T>(Future<T> Function() operation) => run(
     () => retryTransient(() async {
       if (_isCoolingDown) throw FirestoreFailure(_limitedBy!);
-      return operation();
+      return operation().timeout(readAttemptTimeout);
     }),
+    timeout: readAttemptTimeout * 3 + const Duration(seconds: 2),
   );
 
   bool get _isCoolingDown => _retryAt?.isAfter(_now()) ?? false;
 
   /// Runs one write attempt at the application layer. The Firestore SDK can
   /// still repeat a transaction when its atomic preconditions require it.
-  Future<T> run<T>(Future<T> Function() operation) async {
+  Future<T> run<T>(Future<T> Function() operation, {Duration? timeout}) async {
     if (_isCoolingDown) throw FirestoreFailure(_limitedBy!);
     try {
-      return await operation();
+      return await operation().timeout(timeout ?? runTimeout);
     } on FirebaseException catch (error) {
       final issue = FirestoreIssue.fromCode(error.code);
       if (issue.coolsDown) {

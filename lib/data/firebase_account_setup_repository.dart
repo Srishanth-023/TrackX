@@ -11,6 +11,7 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
 
   final FirebaseFirestore _firestore;
   FirestoreRequests get _requests => FirestoreRequests.forDatabase(_firestore);
+  static const GetOptions _server = GetOptions(source: Source.server);
 
   DocumentReference<Map<String, dynamic>> _profile(String uid) =>
       _firestore.collection('users').doc(uid);
@@ -19,13 +20,11 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
       _profile(uid).collection('wallets').doc('current');
 
   @override
-  Future<bool> isInitialized(String uid) => _requests.read(
-    () => _firestore.runTransaction((transaction) async {
-      final profile = await transaction.get(_profile(uid));
-      final wallet = await transaction.get(_wallet(uid));
-      return _validatePair(profile, wallet);
-    }),
-  );
+  Future<bool> isInitialized(String uid) => _requests.read(() async {
+    final profile = await _profile(uid).get(_server);
+    final wallet = await _wallet(uid).get(_server);
+    return _validatePair(profile, wallet);
+  });
 
   @override
   Future<void> initialize(String uid, ProfileDraft draft) async {
@@ -86,9 +85,7 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
 
   @override
   Future<ProfileDraft> readProfile(String uid) => _requests.read(() async {
-    return _decodeProfile(
-      (await _profile(uid).get(const GetOptions(source: Source.server))).data(),
-    );
+    return _decodeProfile((await _profile(uid).get(_server)).data());
   });
 
   ProfileDraft _decodeProfile(Map<String, dynamic>? profile) {
@@ -158,8 +155,9 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
 
   @override
   Future<String?> readNickname() => _requests.read(() async {
-    final data = (await _profile.get(const GetOptions(source: Source.server)))
-        .data();
+    final data = (await _profile.get(
+      const GetOptions(source: Source.server),
+    )).data();
     final nickname = data?['nickname'];
     if (nickname is! String) throw const FormatException('Invalid profile.');
     return nickname;

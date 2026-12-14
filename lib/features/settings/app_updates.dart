@@ -111,6 +111,164 @@ class UpdateRelease {
 
 typedef DownloadJson = Future<Object?> Function(Uri uri);
 
+/// Validates a downloaded `trackx-update.json` manifest against [installed]
+/// and optionally cross-checks GitHub REST API asset metadata ([binarySize]
+/// and [binaryDigest]).
+UpdateRelease? selectProductionUpdateFromManifest(
+  Map<String, Object?> spec,
+  InstalledUpdateInfo installed, {
+  required String tag,
+  required DateTime published,
+  String? name,
+  String notes = '',
+  int? binarySize,
+  String? binaryDigest,
+}) {
+  final tagVersion = stableVersion(tag);
+  final installedVersion = stableVersion(installed.version);
+  if (tagVersion == null || installedVersion == null) {
+    throw const FormatException();
+  }
+  final version = _versionName(tagVersion);
+  final comparison = _compare(tagVersion, installedVersion);
+  if (comparison < 0) {
+    throw const UpdateCheckFailure(
+      'GitHub has no release as recent as this installation.',
+    );
+  }
+  final apk = 'TrackX-v$version.apk';
+  final manifestBuild = spec['buildNumber'];
+  final minSdk = spec['minimumSdk'];
+  final abis = spec['architectures'];
+  final manifestDigest = spec['sha256'];
+  final certificate = spec['certificateSha256'];
+  final manifestSize = spec['sizeBytes'];
+  final commit = spec['gitCommit'];
+  if (spec['schemaVersion'] != 1 ||
+      spec['workingTreeClean'] != true ||
+      spec['releaseStream'] != 'production' ||
+      spec['applicationId'] != _package ||
+      spec['version'] != version ||
+      spec['artifactFile'] != apk ||
+      manifestBuild is! int ||
+      manifestBuild < 1 ||
+      manifestBuild > 2100000000 ||
+      minSdk is! int ||
+      minSdk < 1 ||
+      abis is! List ||
+      abis.isEmpty ||
+      !abis.every(
+        (abi) => const {'arm64-v8a', 'armeabi-v7a', 'x86_64'}.contains(abi),
+      ) ||
+      manifestDigest is! String ||
+      !_sha256.hasMatch(manifestDigest) ||
+      certificate is! String ||
+      !_sha256.hasMatch(certificate) ||
+      manifestSize is! int ||
+      manifestSize < 1 ||
+      commit is! String ||
+      !RegExp(r'^[a-f0-9]{40}$').hasMatch(commit)) {
+    throw const FormatException();
+  }
+  if ((binarySize != null && binarySize != manifestSize) ||
+      (binaryDigest != null && binaryDigest != 'sha256:$manifestDigest')) {
+    throw const UpdateCheckFailure(
+      'GitHub could not confirm the APK checksum.',
+    );
+  }
+  if (certificate != installed.certificate ||
+      minSdk > installed.sdk ||
+      !abis.any(installed.abis.contains)) {
+    throw const UpdateCheckFailure(
+      'This release is incompatible with this installation.',
+    );
+  }
+  if (comparison == 0 && manifestBuild == installed.build) return null;
+  if (manifestBuild <= installed.build) {
+    throw const UpdateCheckFailure(
+      'The release build number cannot update this installation.',
+    );
+  }
+  return UpdateRelease(
+    name: name != null && name.trim().isNotEmpty ? name : tag,
+    version: version,
+    build: manifestBuild,
+    notes: notes.trim(),
+    published: published,
+    bytes: manifestSize,
+    download: _assetUrl(tag, apk),
+    sha256: manifestDigest,
+  );
+}
+
+String? latestReleaseTagFromLocation(Uri base, String? location) {
+  if (location == null || location.isEmpty) return null;
+  final target = base.resolve(location);
+  if (target.scheme != 'https' ||
+      target.port != 443 ||
+      target.userInfo.isNotEmpty ||
+      target.host != 'github.com') {
+    return null;
+  }
+  final segments = target.pathSegments;
+  final expectedPrefix = [..._repository.split('/'), 'releases', 'tag'];
+  if (segments.length != expectedPrefix.length + 1) return null;
+  for (var i = 0; i < expectedPrefix.length; i++) {
+    if (segments[i] != expectedPrefix[i]) return null;
+  }
+  final tag = segments.last;
+  return stableVersion(tag) == null ? null : tag;
+}
+
+/// Runs [fetchApi] first, falling back to [fetchWeb] when the unauthenticated
+/// GitHub REST API is rate-limited or transiently unavailable.
+Future<UpdateRelease?> fetchProductionUpdateWithFallback({
+  required Future<UpdateRelease?> Function() fetchApi,
+  required Future<UpdateRelease?> Function() fetchWeb,
+  required DateTime now,
+  DateTime? apiBlockedUntil,
+  void Function(DateTime until)? onApiRateLimited,
+}) async {
+  if (apiBlockedUntil != null && now.isBefore(apiBlockedUntil)) {
+    return fetchWeb();
+  }
+  try {
+    return await fetchApi();
+  } on UpdateCheckFailure catch (error) {
+    if (error.retryAt case final retry?) {
+      onApiRateLimited?.call(retry);
+      try {
+        return await fetchWeb();
+      } catch (_) {
+        rethrow;
+      }
+    }
+    if (!error.canFallbackToWeb) rethrow;
+    return await _fallbackOrRethrow(fetchWeb, error);
+  } on TimeoutException catch (error) {
+    return await _fallbackOrRethrow(fetchWeb, error);
+  } on SocketException catch (error) {
+    return await _fallbackOrRethrow(fetchWeb, error);
+  } on HttpException catch (error) {
+    return await _fallbackOrRethrow(fetchWeb, error);
+  } on FormatException catch (error) {
+    return await _fallbackOrRethrow(fetchWeb, error);
+  }
+}
+
+Future<UpdateRelease?> _fallbackOrRethrow(
+  Future<UpdateRelease?> Function() fetchWeb,
+  Object originalError,
+) async {
+  try {
+    return await fetchWeb();
+  } on UpdateCheckFailure {
+    rethrow;
+  } catch (_) {
+    throw originalError;
+  }
+}
+
 /// A null result means a verified stable release has no applicable update.
 Future<UpdateRelease?> selectProductionUpdate(
   Object? response,
@@ -178,114 +336,78 @@ Future<UpdateRelease?> selectProductionUpdate(
   final apk = 'TrackX-v$version.apk';
   final binary = requireAsset(apk);
   final manifestAsset = findAsset(_manifest);
-  final int? build;
-  final int bytes;
-  final String digest;
+  final name = latest['name'];
+  final notes = latest['body'];
+  final date = latest['published_at'];
+  final published = date is String ? DateTime.tryParse(date) : null;
+  if (published == null) throw const FormatException();
+  final assetSize = binary['size'];
+  final rawDigest = binary['digest'];
   if (manifestAsset != null) {
     final manifestBytes = manifestAsset['size'];
     if (manifestBytes is! int || manifestBytes < 1 || manifestBytes > 16384) {
       throw const FormatException();
     }
     final spec = _object(await readManifest(_assetUrl(tag, _manifest)));
-    final manifestBuild = spec['buildNumber'];
-    final minSdk = spec['minimumSdk'];
-    final abis = spec['architectures'];
-    final manifestDigest = spec['sha256'];
-    final certificate = spec['certificateSha256'];
-    final manifestSize = spec['sizeBytes'];
-    final commit = spec['gitCommit'];
-    if (spec['schemaVersion'] != 1 ||
-        spec['workingTreeClean'] != true ||
-        spec['releaseStream'] != 'production' ||
-        spec['applicationId'] != _package ||
-        spec['version'] != version ||
-        spec['artifactFile'] != apk ||
-        manifestBuild is! int ||
-        manifestBuild < 1 ||
-        manifestBuild > 2100000000 ||
-        minSdk is! int ||
-        minSdk < 1 ||
-        abis is! List ||
-        abis.isEmpty ||
-        !abis.every(
-          (abi) => const {'arm64-v8a', 'armeabi-v7a', 'x86_64'}.contains(abi),
-        ) ||
-        manifestDigest is! String ||
-        !_sha256.hasMatch(manifestDigest) ||
-        certificate is! String ||
-        !_sha256.hasMatch(certificate) ||
-        manifestSize is! int ||
-        manifestSize < 1 ||
-        commit is! String ||
-        !RegExp(r'^[a-f0-9]{40}$').hasMatch(commit)) {
-      throw const FormatException();
-    }
-    if (binary['size'] != manifestSize ||
-        binary['digest'] != 'sha256:$manifestDigest') {
-      throw const UpdateCheckFailure(
-        'GitHub could not confirm the APK checksum.',
-      );
-    }
-    if (certificate != installed.certificate ||
-        minSdk > installed.sdk ||
-        !abis.any(installed.abis.contains)) {
-      throw const UpdateCheckFailure(
-        'This release is incompatible with this installation.',
-      );
-    }
-    if (comparison == 0 && manifestBuild == installed.build) return null;
-    if (manifestBuild <= installed.build) {
-      throw const UpdateCheckFailure(
-        'The release build number cannot update this installation.',
-      );
-    }
-    build = manifestBuild;
-    bytes = manifestSize;
-    digest = manifestDigest;
-  } else {
-    if (comparison == 0) return null;
-    final assetSize = binary['size'];
-    final rawDigest = binary['digest'];
-    if (assetSize is! int || assetSize < 1) throw const FormatException();
-    if (rawDigest is! String || !rawDigest.startsWith('sha256:')) {
-      throw const UpdateCheckFailure(
-        'GitHub could not confirm the APK checksum.',
-      );
-    }
-    final parsedDigest = rawDigest.substring('sha256:'.length);
-    if (!_sha256.hasMatch(parsedDigest)) {
-      throw const UpdateCheckFailure(
-        'GitHub could not confirm the APK checksum.',
-      );
-    }
-    build = null;
-    bytes = assetSize;
-    digest = parsedDigest;
+    return selectProductionUpdateFromManifest(
+      spec,
+      installed,
+      tag: tag,
+      published: published,
+      name: name is String ? name : null,
+      notes: notes is String ? notes : '',
+      binarySize: assetSize is int ? assetSize : -1,
+      binaryDigest: rawDigest is String ? rawDigest : '',
+    );
   }
-  final name = latest['name'];
-  final notes = latest['body'];
-  final date = latest['published_at'];
-  final published = date is String ? DateTime.tryParse(date) : null;
-  if (published == null) throw const FormatException();
+  if (comparison == 0) return null;
+  if (assetSize is! int || assetSize < 1) throw const FormatException();
+  if (rawDigest is! String || !rawDigest.startsWith('sha256:')) {
+    throw const UpdateCheckFailure(
+      'GitHub could not confirm the APK checksum.',
+    );
+  }
+  final parsedDigest = rawDigest.substring('sha256:'.length);
+  if (!_sha256.hasMatch(parsedDigest)) {
+    throw const UpdateCheckFailure(
+      'GitHub could not confirm the APK checksum.',
+    );
+  }
   return UpdateRelease(
     name: name is String && name.trim().isNotEmpty ? name : tag,
     version: version,
-    build: build,
+    build: null,
     notes: notes is String ? notes.trim() : '',
     published: published,
-    bytes: bytes,
+    bytes: assetSize,
     download: _assetUrl(tag, apk),
-    sha256: digest,
+    sha256: parsedDigest,
   );
+}
+
+DateTime? _tryParseHttpDate(String? value) {
+  if (value == null || value.isEmpty) return null;
+  try {
+    return HttpDate.parse(value);
+  } on FormatException {
+    return null;
+  } on HttpException {
+    return null;
+  }
 }
 
 Uri _assetUrl(String tag, String filename) =>
     Uri.https('github.com', '/$_repository/releases/download/$tag/$filename');
 
 class UpdateCheckFailure implements Exception {
-  const UpdateCheckFailure(this.message, {this.retryAt});
+  const UpdateCheckFailure(
+    this.message, {
+    this.retryAt,
+    this.canFallbackToWeb = false,
+  });
   final String message;
   final DateTime? retryAt;
+  final bool canFallbackToWeb;
 }
 
 enum UpdateCheckOutcome { completed, inProgress, cached, rateLimited, disposed }
@@ -314,7 +436,10 @@ class AppUpdates extends ChangeNotifier {
   DateTime? get lastSuccessfulCheck => _lastSuccess;
   DateTime? get retryAt => _retryAt;
 
-  Future<UpdateCheckOutcome> check({bool manual = false}) async {
+  Future<UpdateCheckOutcome> check({
+    bool manual = false,
+    Duration automaticCooldown = const Duration(hours: 4),
+  }) async {
     if (_disposed) return UpdateCheckOutcome.disposed;
     if (checking) return UpdateCheckOutcome.inProgress;
     final now = _now();
@@ -324,15 +449,14 @@ class AppUpdates extends ChangeNotifier {
     final previous = manual ? _lastSuccess : _lastAttempt;
     final cooldown = manual
         ? const Duration(minutes: 1)
-        : (failure != null
-              ? const Duration(minutes: 1)
-              : const Duration(hours: 4));
+        : (failure != null ? const Duration(minutes: 1) : automaticCooldown);
     if (previous != null) {
       final elapsed = now.difference(previous);
       if (!elapsed.isNegative && elapsed < cooldown) {
         return UpdateCheckOutcome.cached;
       }
     }
+    final previousRelease = release;
     _retryAt = null;
     _lastAttempt = now;
     checking = true;
@@ -348,16 +472,26 @@ class AppUpdates extends ChangeNotifier {
       _lastSuccess = _now();
     } on UpdateCheckFailure catch (error) {
       _retryAt = error.retryAt;
-      _lastSuccess = null;
-      failure = error.message;
+      if (!manual && previousRelease != null && error.canFallbackToWeb) {
+        // Keep displaying an already-verified update badge if a background
+        // check fails transiently.
+      } else {
+        _lastSuccess = null;
+        failure = error.message;
+      }
     } on FormatException {
       _lastSuccess = null;
       failure =
           'The installed version or GitHub release could not be verified.';
     } on Exception {
-      _lastSuccess = null;
-      failure =
-          'Couldn’t check for updates. Check your connection and try again.';
+      if (!manual && previousRelease != null) {
+        // Keep displaying an already-verified update badge if a background
+        // check loses connectivity.
+      } else {
+        _lastSuccess = null;
+        failure =
+            'Couldn’t check for updates. Check your connection and try again.';
+      }
     } finally {
       checking = false;
       if (!_disposed) notifyListeners();
@@ -379,12 +513,22 @@ class _GitHubReleases {
   _GitHubReleases(this._now);
   final DateTime Function() _now;
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-  static const _timeout = Duration(seconds: 12);
+  static const _timeout = Duration(seconds: 10);
   String? _etag;
   UpdateRelease? _cached;
   bool _hasCache = false;
+  DateTime? _apiRateLimitUntil;
 
-  Future<UpdateRelease?> fetch(InstalledUpdateInfo installed) async {
+  Future<UpdateRelease?> fetch(InstalledUpdateInfo installed) =>
+      fetchProductionUpdateWithFallback(
+        now: _now(),
+        apiBlockedUntil: _apiRateLimitUntil,
+        onApiRateLimited: (until) => _apiRateLimitUntil = until,
+        fetchApi: () => _fetchFromApi(installed),
+        fetchWeb: () => _fetchFromLatestWeb(installed),
+      );
+
+  Future<UpdateRelease?> _fetchFromApi(InstalledUpdateInfo installed) async {
     final uri = Uri.https('api.github.com', '/repos/$_repository/releases', {
       'per_page': '20',
     });
@@ -399,6 +543,41 @@ class _GitHubReleases {
     _cached = result;
     _hasCache = true;
     return result;
+  }
+
+  Future<UpdateRelease?> _fetchFromLatestWeb(
+    InstalledUpdateInfo installed,
+  ) async {
+    final latestUri = Uri.https('github.com', '/$_repository/releases/latest');
+    final response = await _open(latestUri);
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    final dateHeader = response.headers.value(HttpHeaders.dateHeader);
+    await response.drain<void>().timeout(_timeout);
+    if (!response.isRedirect) {
+      if (response.statusCode == 404) {
+        throw const UpdateCheckFailure(
+          'No stable production release is available.',
+        );
+      }
+      throw const UpdateCheckFailure(
+        'GitHub couldn’t complete the update check.',
+      );
+    }
+    final tag = latestReleaseTagFromLocation(latestUri, location);
+    if (tag == null) {
+      throw const UpdateCheckFailure(
+        'No stable production release is available.',
+      );
+    }
+    final spec = _object(await _readManifest(_assetUrl(tag, _manifest)));
+    final published = _tryParseHttpDate(dateHeader) ?? _now();
+    return selectProductionUpdateFromManifest(
+      spec,
+      installed,
+      tag: tag,
+      published: published,
+      name: 'TrackX $tag',
+    );
   }
 
   Future<HttpClientResponse> _open(
@@ -429,7 +608,7 @@ class _GitHubReleases {
   Future<Object?> _readManifest(Uri uri) async {
     var current = uri;
     var response = await _open(current);
-    for (var hop = 0; hop < 3 && response.isRedirect; hop++) {
+    for (var hop = 0; hop < 5 && response.isRedirect; hop++) {
       final target = current.resolve(
         response.headers.value(HttpHeaders.locationHeader) ?? '',
       );
@@ -479,13 +658,19 @@ class _GitHubReleases {
       }
       throw const UpdateCheckFailure(
         'GitHub couldn’t complete the update check.',
+        canFallbackToWeb: true,
       );
     }
     final bytes = <int>[];
     final chunks = StreamIterator(response);
     try {
       final deadline = _now().add(_timeout);
-      while (await chunks.moveNext().timeout(deadline.difference(_now()))) {
+      while (true) {
+        final remaining = deadline.difference(_now());
+        if (remaining <= Duration.zero) {
+          throw TimeoutException('Update response timed out.');
+        }
+        if (!await chunks.moveNext().timeout(remaining)) break;
         final chunk = chunks.current;
         if (bytes.length + chunk.length > limit) throw const FormatException();
         bytes.addAll(chunk);
