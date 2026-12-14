@@ -584,6 +584,80 @@ function Get-NextTrackXProductionBuildNumber([string]$ProductionRoot, [string]$G
     return ($maxBuild + 1)
 }
 
+function Get-LatestTrackXProductionVersion([string]$ProductionRoot, [string]$GitRoot) {
+    $semverPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
+    $bestVersion = $null
+    $bestBuild = -1
+
+    $latestPath = Join-Path $ProductionRoot 'latest.json'
+    if (Test-Path -LiteralPath $latestPath -PathType Leaf) {
+        try {
+            $latest = Get-Content -LiteralPath $latestPath -Raw | ConvertFrom-Json
+            if ($latest.version -cmatch $semverPattern) {
+                $latestBuild = if ($latest.buildNumber) { [int]$latest.buildNumber } else { 0 }
+                if ($latestBuild -gt $bestBuild) {
+                    $bestBuild = $latestBuild
+                    $bestVersion = [string]$latest.version
+                }
+            }
+        } catch {}
+    }
+
+    if (Test-Path -LiteralPath $ProductionRoot -PathType Container) {
+        foreach ($verDir in Get-ChildItem -LiteralPath $ProductionRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -cmatch '^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$' }) {
+            $folderVer = $Matches[1]
+            foreach ($buildDir in Get-ChildItem -LiteralPath $verDir.FullName -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^build-(\d+)$' }) {
+                $dirNum = [int]$Matches[1]
+                $candVer = $folderVer
+                $candBuild = $dirNum
+                $metaFile = Join-Path $buildDir.FullName 'metadata.json'
+                if (Test-Path -LiteralPath $metaFile -PathType Leaf) {
+                    try {
+                        $meta = Get-Content -LiteralPath $metaFile -Raw | ConvertFrom-Json
+                        if ($meta.version -cmatch $semverPattern) { $candVer = [string]$meta.version }
+                        if ($meta.buildNumber -and [int]$meta.buildNumber -gt $candBuild) { $candBuild = [int]$meta.buildNumber }
+                    } catch {}
+                }
+                if ($candBuild -gt $bestBuild -or ($candBuild -eq $bestBuild -and (!$bestVersion -or [version]$candVer -gt [version]$bestVersion))) {
+                    $bestBuild = $candBuild
+                    $bestVersion = $candVer
+                }
+            }
+        }
+    }
+
+    if (!$bestVersion) {
+        $gitTags = & git -C $GitRoot tag -l 'v*' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $gitTags) {
+            foreach ($tag in $gitTags) {
+                if ($tag -cmatch '^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:\+(\d+))?$') {
+                    $tagVer = $Matches[1]
+                    $tagBuild = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+                    if ($tagBuild -gt $bestBuild -or ($tagBuild -eq $bestBuild -and (!$bestVersion -or [version]$tagVer -gt [version]$bestVersion))) {
+                        $bestBuild = $tagBuild
+                        $bestVersion = $tagVer
+                    }
+                }
+            }
+        }
+    }
+
+    if (!$bestVersion) {
+        $floorPath = Join-Path $GitRoot 'releases/production-build-floor.json'
+        if (Test-Path -LiteralPath $floorPath -PathType Leaf) {
+            try {
+                $floor = Get-Content -LiteralPath $floorPath -Raw | ConvertFrom-Json
+                if ($floor.version -cmatch $semverPattern) {
+                    $bestVersion = [string]$floor.version
+                }
+            } catch {}
+        }
+    }
+
+    if ($bestVersion) { return $bestVersion }
+    return '0.1.0'
+}
+
 function Verify-TrackXStreamDirectory([string]$StreamRoot, [string]$StreamName) {
     $archiveRoot = Join-Path $StreamRoot 'archive'
     $index = @{}
@@ -1107,10 +1181,11 @@ try {
     Write-Host '========================================'
     Write-Host ''
 
+    $defaultVersion = Get-LatestTrackXProductionVersion -ProductionRoot $productionRoot -GitRoot $root
     if (!$Version) {
-        [Console]::Write('Enter application version [0.1.0]: ')
+        [Console]::Write("Enter application version [$defaultVersion]: ")
         $entered = [Console]::ReadLine()
-        $Version = if ([string]::IsNullOrWhiteSpace($entered)) { '0.1.0' } else { $entered.Trim() }
+        $Version = if ([string]::IsNullOrWhiteSpace($entered)) { $defaultVersion } else { $entered.Trim() }
     } else {
         $Version = $Version.Trim()
     }
