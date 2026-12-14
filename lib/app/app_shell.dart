@@ -28,6 +28,7 @@ import '../features/tutorial/tutorial_feature_sheet.dart';
 import '../features/tutorial/tutorial_models.dart';
 import '../features/tutorial/tutorial_overlay.dart';
 import '../features/tutorial/tutorial_storage.dart';
+import '../features/wallets/default_wallet_preference.dart';
 import '../features/wallets/manage_wallets_page.dart';
 import 'app_dependencies.dart';
 import 'app_environment.dart';
@@ -66,6 +67,7 @@ class AppShell extends StatefulWidget {
     this.sessions,
     this.tutorialStorage,
     this.tutorialScope,
+    this.defaultWalletStorage,
   });
 
   final AppDependencies dependencies;
@@ -87,6 +89,7 @@ class AppShell extends StatefulWidget {
   final AuthSessionRepository? sessions;
   final TutorialStorage? tutorialStorage;
   final String? tutorialScope;
+  final DefaultWalletStorage? defaultWalletStorage;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -104,6 +107,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   DebitPrefill? _debitPrefill;
   int _prefillSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
+  String? _defaultWalletId;
   late bool _wasLocked = widget.security?.isLocked ?? false;
   late final TutorialController _tutorial = TutorialController(
     storage: widget.tutorialStorage,
@@ -116,6 +120,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted) _invalidate();
     },
   );
+
+  String get _preferenceScope =>
+      widget.tutorialScope ?? widget.dependencies.environment?.name ?? 'app';
+
+  Future<void> _loadDefaultWallet() async {
+    final uid = widget.uid;
+    final storage = widget.defaultWalletStorage;
+    if (uid == null || storage == null) return;
+    final saved = await storage.read(_preferenceScope, uid);
+    if (!mounted || widget.uid != uid) return;
+    setState(() => _defaultWalletId = saved);
+  }
+
+  Future<void> _setDefaultWallet(String? walletId) async {
+    setState(() => _defaultWalletId = walletId);
+    final uid = widget.uid;
+    final storage = widget.defaultWalletStorage;
+    if (uid == null || storage == null) return;
+    await storage.write(_preferenceScope, uid, walletId);
+  }
 
   void _onSecurityChanged() {
     final nowLocked = widget.security?.isLocked ?? false;
@@ -149,6 +173,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ),
       );
     }
+    unawaited(_loadDefaultWallet());
     final notices = _notices;
     if (notices == null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -590,6 +615,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       hasSampleData:
                           !inTutorial && widget.dependencies.hasSampleData,
                       ledger: inTutorial ? sandbox! : widget.ledger,
+                      defaultWalletId: inTutorial ? null : _defaultWalletId,
                       refreshRevision: _homeRevision,
                       active: _selected == _Destination.home,
                       initialPending: inTutorial
@@ -745,6 +771,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onFeatureTutorial: widget.tutorialStorage == null
                           ? null
                           : _tutorial.maybeShowFeatureTutorial,
+                      defaultWalletId: _defaultWalletId,
+                      onDefaultWalletChanged:
+                          widget.uid == null ||
+                              widget.defaultWalletStorage == null
+                          ? null
+                          : _setDefaultWallet,
                       onSeedSampleData:
                           !kTrackXTestingStream ||
                               widget.dependencies.seedSampleData == null
@@ -765,6 +797,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                   .clearAllMockForTestingReset();
                               await widget.tutorialStorage
                                   ?.clearAllMockForTestingReset();
+                              await widget.defaultWalletStorage
+                                  ?.clearAllMockForTestingReset();
+                              if (mounted) {
+                                setState(() => _defaultWalletId = null);
+                              }
                               await widget.dependencies.resetMockWorkspace!();
                             },
                     ),

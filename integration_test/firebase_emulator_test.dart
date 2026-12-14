@@ -230,8 +230,9 @@ void main() {
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
     await expectLater(
-      FirebaseAuthSessionRepository(auth)
-          .signIn(email, 'wrong-fixture-password'),
+      FirebaseAuthSessionRepository(
+        auth,
+      ).signIn(email, 'wrong-fixture-password'),
       throwsA(
         isA<OnboardingFailure>().having(
           (error) => error.message,
@@ -250,6 +251,13 @@ void main() {
     await submit('Credit');
     await capture('credit');
     await fill('Amount', '125.50');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
     final creditTimer = Stopwatch()..start();
     await submit('Save');
     await waitFor(find.text('₹125.50'), count: findsNWidgets(2));
@@ -260,6 +268,13 @@ void main() {
     await submit('Debit');
     await capture('debit');
     await fill('Amount', '25.50');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
     final debitTimer = Stopwatch()..start();
     await submit('Save');
     await waitFor(find.text('₹100.00'), count: findsNWidgets(2));
@@ -298,6 +313,13 @@ void main() {
     record('adjustment-confirmation', adjustmentTimer);
     await submit('Credit');
     await fill('Amount', '1');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
     await submit('Save');
     await waitFor(find.text('₹116.00'), count: findsNWidgets(2));
     await capture('home-populated');
@@ -702,6 +724,13 @@ void main() {
     await submit('Credit');
     await fill('Amount', '0.01');
     await fill('Note (optional)', 'Immediate reversal fixture');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
     await submit('Save');
     final undoAction = find
         .widgetWithText(SnackBarAction, 'Undo')

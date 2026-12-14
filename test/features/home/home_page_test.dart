@@ -7,6 +7,7 @@ import 'package:trackx/data/fake_repositories.dart';
 import 'package:trackx/features/home/home_page.dart';
 import 'package:trackx/features/home/home_view_model.dart';
 import 'package:trackx/features/ledger/ledger.dart';
+import 'package:trackx/features/wallets/wallets.dart';
 
 class _RetryWallet implements WalletRepository {
   final firstRead = Completer<WalletBalance?>();
@@ -82,8 +83,17 @@ void main() {
     expect(tester.widget<TextFormField>(amount).controller!.text, isEmpty);
     await tester.tap(save);
     await tester.pumpAndSettle();
+    expect(find.text('Select a wallet.'), findsOneWidget);
     expect(ledger.attempts, isEmpty);
     await tester.enterText(amount, '10.50');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Select a wallet.'), findsNothing);
     await tester.tap(save);
     await tester.pumpAndSettle();
 
@@ -141,6 +151,13 @@ void main() {
         find.widgetWithText(TextFormField, 'Amount'),
         value,
       );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SegmentedButton<String>),
+          matching: find.text('Cash'),
+        ),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
     }
@@ -230,6 +247,13 @@ void main() {
       find.widgetWithText(TextFormField, 'Amount'),
       '1.00',
     );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<String>),
+        matching: find.text('Cash'),
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.tap(find.text('Save'));
     expect(ledger.attempts, hasLength(1));
@@ -352,6 +376,91 @@ void main() {
             .widget<FilledButton>(find.widgetWithText(FilledButton, 'Credit'))
             .onPressed,
         isNotNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'Credit and Debit pre-select only an active defaultWalletId and leave Transfer defaulted',
+    (tester) async {
+      final ledger = _UnconfirmedLedger()..firstResponse.complete();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              viewModel: const HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 5000, digitalPaise: 8000),
+                ),
+                profile: FakeProfileRepository('Sam'),
+              ),
+              hasSampleData: false,
+              ledger: ledger,
+              defaultWalletId: defaultDigitalWalletId,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pre-selected default wallet works cleanly for Debit without re-tapping wallet.
+      await tester.tap(find.widgetWithText(FilledButton, 'Debit'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<String>>(
+              find.byType(SegmentedButton<String>),
+            )
+            .selected,
+        {defaultDigitalWalletId},
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Amount'),
+        '15.00',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(ledger.attempts.last.walletId, defaultDigitalWalletId);
+      expect(ledger.attempts.last.amountPaise, 1500);
+
+      // Transfer still keeps Cash -> Digital defaulted.
+      final transfer = find.text('Transfer');
+      await tester.ensureVisible(transfer);
+      await tester.pumpAndSettle();
+      await tester.tap(transfer);
+      await tester.pumpAndSettle();
+      expect(find.text('Transfer between wallets'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      // Inactive/archived defaultWalletId falls back safely to no default.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              viewModel: const HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 5000, digitalPaise: 8000),
+                ),
+                profile: FakeProfileRepository('Sam'),
+              ),
+              hasSampleData: false,
+              ledger: ledger,
+              defaultWalletId: 'dw_deadbeef0000',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Credit'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<String>>(
+              find.byType(SegmentedButton<String>),
+            )
+            .selected,
+        isEmpty,
       );
     },
   );

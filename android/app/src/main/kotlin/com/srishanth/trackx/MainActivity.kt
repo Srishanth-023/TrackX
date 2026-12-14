@@ -359,6 +359,58 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        val transactionPrefs = getSharedPreferences("trackx_transaction_prefs", MODE_PRIVATE)
+        val validWalletPattern = Regex("""^(cash|digital|dw_[0-9a-f]{12})$""")
+        MethodChannel(messenger, "trackx/transaction-preferences").setMethodCallHandler { call, result ->
+            if (call.method == "clearAllMockForTestingReset") {
+                if (packageName != "com.srishanth.trackx.testing") {
+                    result.error("preferences", "Not permitted outside testing.", null)
+                    return@setMethodCallHandler
+                }
+                transactionPrefs.edit().clear().apply()
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            val scope = call.argument<String>("scope")
+            val uid = call.argument<String>("uid")
+            if (scope.isNullOrEmpty() || uid.isNullOrEmpty()) {
+                result.error("preferences", "Missing account scope.", null)
+                return@setMethodCallHandler
+            }
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest("$scope/$uid".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            when (call.method) {
+                "read" -> {
+                    val value = try {
+                        transactionPrefs.getString(key, null)
+                    } catch (_: ClassCastException) {
+                        null
+                    }
+                    result.success(value)
+                }
+                "write" -> {
+                    val walletId = call.argument<String>("walletId")
+                    when {
+                        walletId.isNullOrEmpty() -> {
+                            transactionPrefs.edit().remove(key).apply()
+                            result.success(null)
+                        }
+                        validWalletPattern.matches(walletId) -> {
+                            transactionPrefs.edit().putString(key, walletId).apply()
+                            result.success(null)
+                        }
+                        else -> result.error("preferences", "Invalid default wallet ID.", null)
+                    }
+                }
+                "clear" -> {
+                    transactionPrefs.edit().remove(key).apply()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         val store = PendingLedgerStorage(applicationContext.noBackupFilesDir)
         MethodChannel(
             messenger, "trackx/pending-ledger", StandardMethodCodec.INSTANCE,

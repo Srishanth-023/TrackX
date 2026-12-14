@@ -291,6 +291,13 @@ void main() {
       await select('Home');
       await submit('Credit');
       await fill('Amount', '10.00');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SegmentedButton<String>),
+          matching: find.text('Cash'),
+        ),
+      );
+      await tester.pumpAndSettle();
       await submit('Save');
       expect(
         find.textContaining('Simulated lost response after save'),

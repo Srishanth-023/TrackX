@@ -62,6 +62,7 @@ class HomePage extends StatefulWidget {
     this.tutorialKeyFor,
     this.onTutorialModalChanged,
     this.onTutorialSnackBarChanged,
+    this.defaultWalletId,
   });
 
   final HomeViewModel viewModel;
@@ -86,6 +87,7 @@ class HomePage extends StatefulWidget {
   final GlobalKey Function(TutorialTargetId)? tutorialKeyFor;
   final ValueChanged<bool>? onTutorialModalChanged;
   final ValueChanged<bool>? onTutorialSnackBarChanged;
+  final String? defaultWalletId;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -254,7 +256,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _open(
     EntryKind kind, {
-    String walletId = cashWalletId,
+    String? walletId,
     WalletBalance? balance,
     DebitPrefill? prefill,
   }) async {
@@ -269,9 +271,16 @@ class _HomePageState extends State<HomePage> {
     if (_undoNotice != null) ScaffoldMessenger.of(context).clearSnackBars();
     if (_saved) setState(() => _saved = false);
     LedgerIntent? committed;
-    final selectedWalletId = balance != null && balance.isActiveWallet(walletId)
-        ? walletId
-        : cashWalletId;
+    final requiresInitialWallet =
+        kind == EntryKind.transfer || kind == EntryKind.adjustment;
+    final candidateWalletId =
+        walletId ??
+        (requiresInitialWallet ? cashWalletId : widget.defaultWalletId);
+    final String? selectedWalletId = candidateWalletId == null
+        ? null
+        : (balance == null || balance.isActiveWallet(candidateWalletId))
+        ? candidateWalletId
+        : (requiresInitialWallet ? cashWalletId : null);
     widget.onTutorialModalChanged?.call(true);
     try {
       await showFinanceSheet<bool>(
@@ -280,7 +289,9 @@ class _HomePageState extends State<HomePage> {
         builder: (context) => LedgerDialog(
           kind: pending?.kind ?? kind,
           walletId: pending?.walletId ?? selectedWalletId,
-          balancePaise: balance?.balanceFor(selectedWalletId),
+          balancePaise: selectedWalletId == null
+              ? null
+              : balance?.balanceFor(selectedWalletId),
           cashPaise: balance?.cashPaise,
           digitalPaise: balance?.digitalPaise,
           balance: balance,
@@ -396,8 +407,9 @@ class _HomePageState extends State<HomePage> {
     if (!mounted || saved != true) return;
     widget.onLedgerChanged?.call();
     setState(() => _saved = false);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Transaction reversed.')));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Transaction reversed.')));
     await _refresh();
   }
 
@@ -481,7 +493,9 @@ class _HomePageState extends State<HomePage> {
                           FirestoreFailure(:final message) => message,
                           _ => 'Balances are unavailable.',
                         },
-                        detail: balance == null ? null : 'Showing your last confirmed balances. Refresh to continue recording.',
+                        detail: balance == null
+                            ? null
+                            : 'Showing your last confirmed balances. Refresh to continue recording.',
                         action: FilledButton.tonal(
                           onPressed: _refresh,
                           child: const Text('Try again'),
@@ -817,7 +831,8 @@ class _HomePageState extends State<HomePage> {
                           return const FinanceState(
                             icon: Icons.receipt_long_outlined,
                             title: 'No recent transactions',
-                            detail: 'Use Credit to record your first transaction. Saved activity will appear here.',
+                            detail:
+                                'Use Credit to record your first transaction. Saved activity will appear here.',
                           );
                         }
                         return FinancePanel(

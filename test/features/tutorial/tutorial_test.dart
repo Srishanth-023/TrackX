@@ -404,6 +404,8 @@ void main() {
       // Tutorial overlay stepped aside and LedgerDialog is open.
       expect(find.text('Recording income'), findsNothing);
       await tester.enterText(find.byType(TextFormField).first, '250');
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Cash'));
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
 

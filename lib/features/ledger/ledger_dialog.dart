@@ -32,13 +32,18 @@ class LedgerDialog extends StatefulWidget {
     this.reminderId,
     this.reminderOccurrenceKey,
     this.reminderTitle,
-  }) : walletId = walletId ?? wallet?.name ?? cashWalletId;
+  }) : walletId =
+           walletId ??
+           wallet?.name ??
+           (kind == EntryKind.transfer || kind == EntryKind.adjustment
+               ? cashWalletId
+               : null);
 
   final EntryKind kind;
   final LedgerRepository repository;
   final ValueChanged<LedgerIntent?> onUnconfirmed;
   final ValueChanged<LedgerIntent>? onCommitted;
-  final String walletId;
+  final String? walletId;
   final String? destinationId;
   final int? balancePaise;
   final int? cashPaise;
@@ -59,6 +64,7 @@ class LedgerDialog extends StatefulWidget {
 
 class _LedgerDialogState extends State<LedgerDialog> {
   final _form = GlobalKey<FormState>();
+  final _walletFieldKey = GlobalKey<FormFieldState<String?>>();
   late WalletBalance? _balance =
       widget.balance ??
       switch ((widget.cashPaise, widget.digitalPaise)) {
@@ -68,7 +74,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
         ),
         _ => null,
       };
-  late String _walletId =
+  late String? _walletId =
       widget.retry?.walletId ?? widget.entry?.walletId ?? widget.walletId;
   late String? _destinationId = _initialDestination();
   late LedgerIntent? _intent = widget.retry;
@@ -110,15 +116,16 @@ class _LedgerDialogState extends State<LedgerDialog> {
     if (widget.kind != EntryKind.transfer) return null;
     if (widget.retry?.destinationId case final d?) return d;
     if (widget.entry?.destinationId case final d?) return d;
-    if (widget.destinationId case final d? when d != _walletId) return d;
-    return _wallets.firstWhere((w) => w.id != _walletId).id;
+    final src = _walletId ?? cashWalletId;
+    if (widget.destinationId case final d? when d != src) return d;
+    return _wallets.firstWhere((w) => w.id != src).id;
   }
 
   int? get _initialPaise =>
       widget.entry?.amountPaise ??
       widget.initialAmountPaise ??
-      (widget.kind == EntryKind.adjustment
-          ? (widget.balancePaise ?? _balance?.balanceFor(_walletId))
+      (widget.kind == EntryKind.adjustment && _walletId != null
+          ? (widget.balancePaise ?? _balance?.balanceFor(_walletId!))
           : null);
 
   String? _input(int? paise) {
@@ -146,7 +153,18 @@ class _LedgerDialogState extends State<LedgerDialog> {
     } finally {
       if (mounted) {
         setState(() {
-          if (latest != null) _balance = latest;
+          if (latest != null) {
+            _balance = latest;
+            if (_walletId != null &&
+                !latest.isActiveWallet(_walletId!) &&
+                widget.retry == null &&
+                widget.entry == null) {
+              _walletId = _transfer || widget.kind == EntryKind.adjustment
+                  ? cashWalletId
+                  : null;
+              _walletFieldKey.currentState?.didChange(_walletId);
+            }
+          }
           _loadingBalance = false;
         });
       }
@@ -159,15 +177,16 @@ class _LedgerDialogState extends State<LedgerDialog> {
       (isCashWalletId(id) ? 'Cash' : 'Digital');
 
   LedgerIntent _newIntent(String id, int paise) {
+    final walletId = _walletId!;
     final targetId = _transfer
-        ? (_destinationId ?? _otherThan(_walletId))
+        ? (_destinationId ?? _otherThan(walletId))
         : null;
     return LedgerIntent(
       operationId: id,
       kind: widget.kind,
-      walletId: _walletId,
+      walletId: walletId,
       destinationId: targetId,
-      walletNameSnapshot: _nameOf(_walletId),
+      walletNameSnapshot: _nameOf(walletId),
       destinationNameSnapshot: targetId == null ? null : _nameOf(targetId),
       reminderId: widget.retry?.reminderId ?? widget.reminderId,
       reminderOccurrenceKey:
@@ -234,17 +253,21 @@ class _LedgerDialogState extends State<LedgerDialog> {
     if (!uncertain) _refreshBalance();
   }
 
-  void _setSourceWallet(String walletId) => setState(() {
-    if (_transfer && walletId == _destinationId) {
-      _destinationId = _walletId;
-    }
-    _walletId = walletId;
-    if (widget.kind == EntryKind.adjustment) {
-      final bal = _balance?.balanceFor(walletId);
-      if (bal != null) _amount.text = _input(bal) ?? '';
-    }
-    _error = null;
-  });
+  void _setSourceWallet(String walletId) {
+    setState(() {
+      if (_transfer && walletId == _destinationId) {
+        _destinationId = _walletId ?? _otherThan(walletId);
+      }
+      _walletId = walletId;
+      if (widget.kind == EntryKind.adjustment) {
+        final bal = _balance?.balanceFor(walletId);
+        if (bal != null) _amount.text = _input(bal) ?? '';
+      }
+      _error = null;
+    });
+    _walletFieldKey.currentState?.didChange(walletId);
+    _walletFieldKey.currentState?.validate();
+  }
 
   void _setDestinationWallet(String targetId) => setState(() {
     if (targetId == _walletId) {
@@ -255,7 +278,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
   });
 
   void _swapDirection() => setState(() {
-    final oldSource = _walletId;
+    final oldSource = _walletId ?? cashWalletId;
     _walletId = _destinationId ?? _otherThan(oldSource);
     _destinationId = oldSource;
     _error = null;
@@ -267,7 +290,8 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final figures = TrackXTypography.financial(
       Theme.of(context).textTheme.bodyMedium!,
     );
-    final dstId = _destinationId ?? _otherThan(_walletId);
+    final sourceId = _walletId ?? cashWalletId;
+    final dstId = _destinationId ?? _otherThan(sourceId);
     String? message;
     List<({String name, int afterPaise})>? projected;
     if (_unconfirmed) {
@@ -295,7 +319,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
         }
 
         projected = [
-          (name: _nameOf(_walletId), afterPaise: after(_walletId)),
+          (name: _nameOf(sourceId), afterPaise: after(sourceId)),
           (name: _nameOf(dstId), afterPaise: after(dstId)),
         ];
       } on LedgerFailure catch (failure) {
@@ -370,7 +394,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
     final entry = widget.entry;
     final editing = entry != null || widget.retry?.isEdit == true;
     final editable = !_busy && !_unconfirmed;
-    final current = _balance?.balanceFor(_walletId);
+    final current = _walletId == null ? null : _balance?.balanceFor(_walletId!);
     final fieldText = _input(_initialPaise) ?? '';
     final dstId = _destinationId;
     final changed =
@@ -380,7 +404,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
             _walletId != (entry?.walletId ?? widget.walletId) ||
             dstId != entry?.destinationId ||
             _occurrence != entry?.occurredAt);
-    final walletName = _nameOf(_walletId);
+    final walletName = _walletId == null ? 'Wallet' : _nameOf(_walletId!);
     return PopScope(
       canPop: !_busy && !changed,
       child: FinanceSheet(
@@ -449,7 +473,10 @@ class _LedgerDialogState extends State<LedgerDialog> {
                     ),
                   ],
                 ),
-                _walletPicker(_walletId, editable ? _setSourceWallet : null),
+                _walletPicker(
+                  _walletId ?? cashWalletId,
+                  editable ? _setSourceWallet : null,
+                ),
                 if (current != null) ...[
                   const SizedBox(height: TrackXSpace.s),
                   Text(
@@ -461,7 +488,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
                 const Text('To wallet'),
                 const SizedBox(height: TrackXSpace.xs),
                 _walletPicker(
-                  dstId ?? _otherThan(_walletId),
+                  dstId ?? _otherThan(_walletId ?? cashWalletId),
                   editable ? _setDestinationWallet : null,
                   excludeId: _wallets.length > 2 ? _walletId : null,
                 ),
@@ -512,9 +539,35 @@ class _LedgerDialogState extends State<LedgerDialog> {
               ),
               if (!adjustment && !_transfer) ...[
                 const SizedBox(height: TrackXSpace.l),
-                Text('Wallet', style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: TrackXSpace.s),
-                _walletPicker(_walletId, editable ? _setSourceWallet : null),
+                FormField<String?>(
+                  key: _walletFieldKey,
+                  initialValue: _walletId,
+                  validator: (_) =>
+                      _walletId == null ? 'Select a wallet.' : null,
+                  builder: (field) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Wallet',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      const SizedBox(height: TrackXSpace.s),
+                      _walletPicker(
+                        _walletId,
+                        editable ? _setSourceWallet : null,
+                      ),
+                      if (field.hasError) ...[
+                        const SizedBox(height: TrackXSpace.s),
+                        Text(
+                          field.errorText!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
                 if (current != null) ...[
                   const SizedBox(height: TrackXSpace.s),
                   Text(
@@ -590,7 +643,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
   }
 
   Widget _walletPicker(
-    String selected,
+    String? selected,
     ValueChanged<String>? onChanged, {
     String? excludeId,
   }) {
@@ -598,19 +651,23 @@ class _LedgerDialogState extends State<LedgerDialog> {
       for (final w in _wallets)
         if (w.id != excludeId) w,
     ];
+    final validSelection =
+        selected != null && options.any((w) => w.id == selected);
     if (_wallets.length <= 2 && excludeId == null) {
       return SegmentedButton<String>(
         segments: [
           for (final w in options)
             ButtonSegment(value: w.id, label: Text(w.name)),
         ],
-        selected: {
-          options.any((w) => w.id == selected) ? selected : options.first.id,
-        },
+        selected: {if (validSelection) selected},
+        emptySelectionAllowed: !validSelection,
         showSelectedIcon: false,
         onSelectionChanged: onChanged == null
             ? null
-            : (selection) => onChanged(selection.single),
+            : (selection) {
+                if (selection.isEmpty) return;
+                onChanged(selection.single);
+              },
       );
     }
     final brightness = Theme.of(context).brightness;

@@ -66,6 +66,8 @@ class SettingsPage extends StatefulWidget {
     this.onReplayWalkthrough,
     this.availableFeatureTutorials,
     this.onFeatureTutorial,
+    this.defaultWalletId,
+    this.onDefaultWalletChanged,
   });
 
   final bool active;
@@ -101,6 +103,8 @@ class SettingsPage extends StatefulWidget {
   final Set<FeatureTutorialId>? availableFeatureTutorials;
   final Future<void> Function(BuildContext, FeatureTutorialId)?
   onFeatureTutorial;
+  final String? defaultWalletId;
+  final Future<void> Function(String?)? onDefaultWalletChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -109,6 +113,8 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final _scroll = ScrollController();
   Future<ProfileDraft>? _profile;
+  WalletBalance? _walletBalance;
+  bool _loadingWallets = false;
   bool _clearing = false;
   bool _sendingReset = false;
   bool _signingOut = false;
@@ -156,6 +162,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (kTrackXTestingStream) _buildInfo;
     if (widget.active) {
       _profile = widget.readProfile?.call();
+      _refreshWalletBalance();
       _checkUpdatesAfterFrame();
     }
   }
@@ -165,6 +172,10 @@ class _SettingsPageState extends State<SettingsPage> {
     super.didUpdateWidget(oldWidget);
     if (widget.active && _profile == null) {
       _profile = widget.readProfile?.call();
+    }
+    if (widget.active &&
+        (!oldWidget.active || widget.readBalance != oldWidget.readBalance)) {
+      _refreshWalletBalance();
     }
     if (widget.active &&
         (!oldWidget.active || widget.updates != oldWidget.updates)) {
@@ -361,6 +372,136 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+    await _refreshWalletBalance();
+  }
+
+  Future<void> _refreshWalletBalance() async {
+    final readBalance = widget.readBalance;
+    if (readBalance == null || _loadingWallets) return;
+    _loadingWallets = true;
+    try {
+      final loaded = await readBalance();
+      if (mounted && loaded != null) {
+        setState(() => _walletBalance = loaded);
+      }
+    } on Exception {
+      // Wallet list falls back cleanly to Cash and Digital when offline.
+    } finally {
+      _loadingWallets = false;
+    }
+  }
+
+  String _defaultWalletLabel() {
+    final selected = widget.defaultWalletId;
+    if (selected == null || selected.isEmpty) {
+      return 'No default (ask each time)';
+    }
+    final balance = _walletBalance;
+    if (balance != null) {
+      if (!balance.isActiveWallet(selected)) {
+        return 'No default (ask each time)';
+      }
+      return balance.nameFor(selected);
+    }
+    if (isCashWalletId(selected)) return 'Cash';
+    if (selected == defaultDigitalWalletId) return 'Digital';
+    return 'Digital wallet';
+  }
+
+  Future<void> _chooseDefaultWallet() async {
+    final onChanged = widget.onDefaultWalletChanged;
+    if (onChanged == null) return;
+    if (_walletBalance == null) {
+      await _refreshWalletBalance();
+      if (!mounted) return;
+    }
+    final balance = _walletBalance;
+    final summaries =
+        balance?.activeSummaries ??
+        const [
+          WalletSummary(
+            id: cashWalletId,
+            name: 'Cash',
+            balancePaise: 0,
+            icon: Icons.payments_outlined,
+            color: WalletColor.emerald,
+          ),
+          WalletSummary(
+            id: defaultDigitalWalletId,
+            name: 'Digital',
+            balancePaise: 0,
+            icon: Icons.account_balance_wallet_outlined,
+            color: WalletColor.indigo,
+          ),
+        ];
+    final current = widget.defaultWalletId;
+    final activeSelection =
+        current != null && (balance == null || balance.isActiveWallet(current))
+        ? current
+        : null;
+    final chosen = await showFinanceSheet<({bool changed, String? walletId})>(
+      context: context,
+      builder: (sheetContext) => FinanceSheet(
+        title: 'Default transaction wallet',
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Choose whether Credit and Debit pre-select a wallet or ask you each time.',
+            ),
+            const SizedBox(height: TrackXSpace.m),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.touch_app_outlined),
+              title: const Text('No default'),
+              subtitle: const Text('Ask me to select a wallet every time'),
+              trailing: activeSelection == null
+                  ? Icon(
+                      Icons.check_rounded,
+                      color: Theme.of(sheetContext).colorScheme.primary,
+                    )
+                  : null,
+              onTap: () => Navigator.of(
+                sheetContext,
+              ).pop((changed: true, walletId: null)),
+            ),
+            const Divider(height: 1),
+            for (final wallet in summaries) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(wallet.icon),
+                title: Text(wallet.name),
+                trailing: activeSelection == wallet.id
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: Theme.of(sheetContext).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => Navigator.of(
+                  sheetContext,
+                ).pop((changed: true, walletId: wallet.id)),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(sheetContext).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null || !chosen.changed || !mounted) return;
+    await onChanged(chosen.walletId);
+    if (!mounted) return;
+    final label = chosen.walletId == null
+        ? 'No default wallet set for Credit & Debit.'
+        : 'Default wallet set to ${balance?.nameFor(chosen.walletId!) ?? (isCashWalletId(chosen.walletId!) ? 'Cash' : 'Digital')}.';
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(label)));
   }
 
   Future<void> _openExport(FinancialExport source) async {
@@ -617,23 +758,35 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        if (widget.walletManager case final manager?
-            when widget.readBalance != null && widget.ledger != null)
+        if ((widget.walletManager != null &&
+                widget.readBalance != null &&
+                widget.ledger != null) ||
+            widget.onDefaultWalletChanged != null)
           _SettingsSection(
             title: 'Wallets',
             children: [
-              ListTile(
-                leading: const Icon(Icons.account_balance_wallet_outlined),
-                title: const Text('Manage wallets'),
-                subtitle: const Text(
-                  'Add, rename, reorder, adjust, or archive Digital wallets',
+              if (widget.walletManager case final manager?
+                  when widget.readBalance != null && widget.ledger != null)
+                ListTile(
+                  leading: const Icon(Icons.account_balance_wallet_outlined),
+                  title: const Text('Manage wallets'),
+                  subtitle: const Text(
+                    'Add, rename, reorder, adjust, or archive Digital wallets',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: !widget.hasUnconfirmedOperation,
+                  onTap: widget.hasUnconfirmedOperation
+                      ? null
+                      : () => _openManageWallets(manager),
                 ),
-                trailing: const Icon(Icons.chevron_right),
-                enabled: !widget.hasUnconfirmedOperation,
-                onTap: widget.hasUnconfirmedOperation
-                    ? null
-                    : () => _openManageWallets(manager),
-              ),
+              if (widget.onDefaultWalletChanged != null)
+                ListTile(
+                  leading: const Icon(Icons.payments_outlined),
+                  title: const Text('Default transaction wallet'),
+                  subtitle: Text(_defaultWalletLabel()),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _chooseDefaultWallet,
+                ),
             ],
           ),
         if (widget.clearCache != null ||
