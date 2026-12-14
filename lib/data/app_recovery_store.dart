@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -70,9 +71,9 @@ class AndroidRecoveryStore implements RecoveryStore {
   @override
   Future<StartupGuardState> beginStartup() async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
-        'beginStartup',
-      );
+      final result = await _channel
+          .invokeMapMethod<String, dynamic>('beginStartup')
+          .timeout(const Duration(seconds: 5));
       final failures = result?['consecutiveFailures'];
       final nativeCrash = result?['lastNativeCrash'];
       return StartupGuardState(
@@ -81,6 +82,8 @@ class AndroidRecoveryStore implements RecoveryStore {
             ? nativeCrash
             : null,
       );
+    } on TimeoutException {
+      return const StartupGuardState(consecutiveFailures: 0);
     } on PlatformException {
       return const StartupGuardState(consecutiveFailures: 0);
     } on MissingPluginException {

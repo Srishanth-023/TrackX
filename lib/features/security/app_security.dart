@@ -230,11 +230,13 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
     Map<String, Object?> extras = const {},
   ]) async {
     try {
-      final map = await _channel.invokeMapMethod<Object?, Object?>(method, {
-        'scope': scope,
-        'uid': uid,
-        ...extras,
-      });
+      final map = await _channel
+          .invokeMapMethod<Object?, Object?>(method, {
+            'scope': scope,
+            'uid': uid,
+            ...extras,
+          })
+          .timeout(const Duration(seconds: 10));
       if (map == null) {
         throw const AppSecurityFailure(
           'Security status is unavailable on this device.',
@@ -244,6 +246,10 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
     } on PlatformException catch (error) {
       throw AppSecurityFailure(
         error.message ?? 'Could not update application security.',
+      );
+    } on TimeoutException {
+      throw const AppSecurityFailure(
+        'Checking app security timed out. Try again.',
       );
     } on MissingPluginException {
       return const AppSecurityState.initial(supported: false, enrolled: false);
@@ -318,16 +324,14 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
     required String subtitle,
   }) async {
     try {
-      final map = await _channel.invokeMapMethod<Object?, Object?>(
-        'authenticateBiometrics',
-        {
-          'scope': scope,
-          'uid': uid,
-          'enabling': enabling,
-          'title': title,
-          'subtitle': subtitle,
-        },
-      );
+      final map = await _channel
+          .invokeMapMethod<Object?, Object?>('authenticateBiometrics', {
+            'scope': scope,
+            'uid': uid,
+            'enabling': enabling,
+            'title': title,
+            'subtitle': subtitle,
+          });
       return BiometricPromptOutcome.fromWire(map?['status'] as String?);
     } on PlatformException {
       return BiometricPromptOutcome.unavailable;

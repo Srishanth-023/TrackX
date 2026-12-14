@@ -135,8 +135,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<({String? version, String? build})> _readBuildInfo() async {
     try {
-      final info = await const MethodChannel('trackx/package')
-          .invokeMapMethod<String, String>('version');
+      final info = await const MethodChannel(
+        'trackx/package',
+      ).invokeMapMethod<String, String>('version');
       if (info != null) {
         _cachedBuildInfo = (version: info['version'], build: info['build']);
         return _cachedBuildInfo;
@@ -188,7 +189,11 @@ class _SettingsPageState extends State<SettingsPage> {
   void _checkUpdatesAfterFrame() {
     if (widget.updates == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.active) unawaited(widget.updates?.check());
+      if (mounted && widget.active) {
+        unawaited(
+          widget.updates?.check(automaticCooldown: const Duration(minutes: 5)),
+        );
+      }
     });
   }
 
@@ -201,7 +206,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _clearCache() async {
     final approved = await _confirm(
       title: 'Clear Cache?',
-      detail: 'TrackX will refresh temporary in-app views. You will stay signed in and your ledger will be preserved.',
+      detail:
+          'TrackX will refresh temporary in-app views. You will stay signed in and your ledger will be preserved.',
       action: 'Clear temporary data',
     );
     if (approved != true || !mounted) return;
@@ -253,15 +259,17 @@ class _SettingsPageState extends State<SettingsPage> {
       final message = widget.environment == AppEnvironment.emulator
           ? 'Password reset requested. Look for the link in the Auth emulator output.'
           : 'If an account exists, look for a password reset email.';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     } on Exception catch (error) {
       if (mounted) {
         final message = error is OnboardingFailure
             ? error.message
             : 'Couldn’t request a reset. Check your connection and try again.';
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _sendingReset = false);
@@ -305,7 +313,8 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final approved = await _confirm(
         title: 'Sign out of TrackX?',
-        detail: 'You’ll need to sign in again to access your account on this device.',
+        detail:
+            'You’ll need to sign in again to access your account on this device.',
         action: 'Sign out',
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
@@ -434,8 +443,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _profile = updated;
     });
     if (saved != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Profile saved.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Profile saved.')));
     }
   }
 
@@ -800,7 +810,8 @@ class _SettingsPageState extends State<SettingsPage> {
             onResetMockWorkspace: widget.onResetMockWorkspace,
             onConfirmReset: () => _confirm(
               title: 'Reset mock database?',
-              detail: 'TrackX Testing will erase all local mock accounts, balances, and transactions and restore only the default demo@example.test account.',
+              detail:
+                  'TrackX Testing will erase all local mock accounts, balances, and transactions and restore only the default demo@example.test account.',
               action: 'Reset mock workspace',
             ),
           ),
@@ -1021,7 +1032,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     } on Exception {
       if (mounted) {
         setState(() {
-          _error = 'Couldn’t save your profile. Check your connection and try again.';
+          _error =
+              'Couldn’t save your profile. Check your connection and try again.';
         });
       }
     } finally {

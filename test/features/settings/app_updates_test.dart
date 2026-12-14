@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -431,46 +432,49 @@ void main() {
     expect(find.text('You’re up to date'), findsNothing);
   });
 
-  test('manual retry recovers right after offline error while throttling auto checks', () async {
-    var now = DateTime.utc(2026, 11, 30);
-    var failOffline = true;
-    var calls = 0;
-    final updates = AppUpdates(
-      readInstalled: () async => _installed,
-      now: () => now,
-      fetch: (_) async {
-        calls++;
-        if (failOffline) throw TimeoutException('offline');
-        return null;
-      },
-    );
-    addTearDown(updates.dispose);
-    await updates.check();
-    expect(calls, 1);
-    expect(updates.failure, isNotNull);
+  test(
+    'manual retry recovers right after offline error while throttling auto checks',
+    () async {
+      var now = DateTime.utc(2026, 11, 30);
+      var failOffline = true;
+      var calls = 0;
+      final updates = AppUpdates(
+        readInstalled: () async => _installed,
+        now: () => now,
+        fetch: (_) async {
+          calls++;
+          if (failOffline) throw TimeoutException('offline');
+          return null;
+        },
+      );
+      addTearDown(updates.dispose);
+      await updates.check();
+      expect(calls, 1);
+      expect(updates.failure, isNotNull);
 
-    // Auto checks remain throttled within 4 hours.
-    now = now.add(const Duration(seconds: 10));
-    await updates.check();
-    expect(calls, 1);
+      // Auto checks remain throttled within 4 hours.
+      now = now.add(const Duration(seconds: 10));
+      await updates.check();
+      expect(calls, 1);
 
-    // Manual retry proceeds right after an offline error once connectivity returns.
-    failOffline = false;
-    await updates.check(manual: true);
-    expect(calls, 2);
-    expect(updates.failure, isNull);
-    expect(updates.checked, isTrue);
+      // Manual retry proceeds right after an offline error once connectivity returns.
+      failOffline = false;
+      await updates.check(manual: true);
+      expect(calls, 2);
+      expect(updates.failure, isNull);
+      expect(updates.checked, isTrue);
 
-    // Manual checks after a completed check wait 1 minute.
-    now = now.add(const Duration(seconds: 20));
-    await updates.check(manual: true);
-    expect(calls, 2);
+      // Manual checks after a completed check wait 1 minute.
+      now = now.add(const Duration(seconds: 20));
+      await updates.check(manual: true);
+      expect(calls, 2);
 
-    // A clock correction must not extend a successful check's cooldown.
-    now = now.subtract(const Duration(hours: 1));
-    await updates.check(manual: true);
-    expect(calls, 3);
-  });
+      // A clock correction must not extend a successful check's cooldown.
+      now = now.subtract(const Duration(hours: 1));
+      await updates.check(manual: true);
+      expect(calls, 3);
+    },
+  );
 
   testWidgets(
     'confirms browser handoff, handles browser unavailability, and badges Settings tab',
@@ -560,83 +564,202 @@ void main() {
     },
   );
 
-  test('automatic checks recover promptly after a transient failure instead of waiting 4 hours', () async {
-    var now = DateTime.utc(2026, 12, 7, 10, 0);
-    var failNext = true;
-    final updates = AppUpdates(
-      readInstalled: () async => _installed,
-      now: () => now,
-      fetch: (_) async {
-        if (failNext) throw const FormatException();
-        return UpdateRelease(
-          version: '1.0.4',
-          build: 14,
-          name: 'TrackX 1.0.4',
-          notes: 'Clean build.',
-          published: now,
-          bytes: 123456,
-          download: Uri.https(
-            'github.com',
-            '/Srishanth-023/TrackX/releases/download/v1.0.4/TrackX-v1.0.4.apk',
-          ),
-          sha256: _digest,
-        );
-      },
-    );
-    addTearDown(updates.dispose);
+  test(
+    'automatic checks recover promptly after a transient failure instead of waiting 4 hours',
+    () async {
+      var now = DateTime.utc(2026, 12, 7, 10, 0);
+      var failNext = true;
+      final updates = AppUpdates(
+        readInstalled: () async => _installed,
+        now: () => now,
+        fetch: (_) async {
+          if (failNext) throw const FormatException();
+          return UpdateRelease(
+            version: '1.0.4',
+            build: 14,
+            name: 'TrackX 1.0.4',
+            notes: 'Clean build.',
+            published: now,
+            bytes: 123456,
+            download: Uri.https(
+              'github.com',
+              '/Srishanth-023/TrackX/releases/download/v1.0.4/TrackX-v1.0.4.apk',
+            ),
+            sha256: _digest,
+          );
+        },
+      );
+      addTearDown(updates.dispose);
 
-    expect(await updates.check(), UpdateCheckOutcome.completed);
-    expect(updates.failure, isNotNull);
+      expect(await updates.check(), UpdateCheckOutcome.completed);
+      expect(updates.failure, isNotNull);
 
-    // Still inside 1-minute failure backoff.
-    now = now.add(const Duration(seconds: 30));
-    expect(await updates.check(), UpdateCheckOutcome.cached);
+      // Still inside 1-minute failure backoff.
+      now = now.add(const Duration(seconds: 30));
+      expect(await updates.check(), UpdateCheckOutcome.cached);
 
-    // After 61 seconds, automatic check retries and recovers without waiting 4 hours.
-    failNext = false;
-    now = now.add(const Duration(seconds: 31));
-    expect(await updates.check(), UpdateCheckOutcome.completed);
-    expect(updates.failure, isNull);
-    expect(updates.release?.version, '1.0.4');
-  });
+      // After 61 seconds, automatic check retries and recovers without waiting 4 hours.
+      failNext = false;
+      now = now.add(const Duration(seconds: 31));
+      expect(await updates.check(), UpdateCheckOutcome.completed);
+      expect(updates.failure, isNull);
+      expect(updates.release?.version, '1.0.4');
+    },
+  );
 
-  test('automatic checks recover promptly after a transient failure instead of waiting 4 hours', () async {
-    var now = DateTime.utc(2026, 12, 7, 10, 0);
-    var failNext = true;
-    final updates = AppUpdates(
-      readInstalled: () async => _installed,
-      now: () => now,
-      fetch: (_) async {
-        if (failNext) throw const FormatException();
-        return UpdateRelease(
-          version: '1.0.4',
-          build: 14,
-          name: 'TrackX 1.0.4',
-          notes: 'Clean build.',
-          published: now,
-          bytes: 123456,
-          download: Uri.https(
-            'github.com',
-            '/Srishanth-023/TrackX/releases/download/v1.0.4/TrackX-v1.0.4.apk',
-          ),
-          sha256: _digest,
-        );
-      },
-    );
-    addTearDown(updates.dispose);
+  test(
+    'falls back to GitHub Web release CDN when API is rate-limited or times out',
+    () async {
+      final latestBase = Uri.https(
+        'github.com',
+        '/Srishanth-023/TrackX/releases/latest',
+      );
+      expect(
+        latestReleaseTagFromLocation(
+          latestBase,
+          'https://github.com/Srishanth-023/TrackX/releases/tag/v1.0.8',
+        ),
+        'v1.0.8',
+      );
+      expect(
+        latestReleaseTagFromLocation(
+          latestBase,
+          'https://github.com/Srishanth-023/TrackX/releases/tag/V1.0.8',
+        ),
+        'V1.0.8',
+      );
+      expect(
+        latestReleaseTagFromLocation(
+          latestBase,
+          'https://evil.example/Srishanth-023/TrackX/releases/tag/v1.0.8',
+        ),
+        isNull,
+      );
+      expect(
+        latestReleaseTagFromLocation(
+          latestBase,
+          'https://github.com/Srishanth-023/TrackX/releases/tag/v1.0.8-rc.1',
+        ),
+        isNull,
+      );
 
-    expect(await updates.check(), UpdateCheckOutcome.completed);
-    expect(updates.failure, isNotNull);
+      var now = DateTime.utc(2026, 12, 14, 6);
+      var apiCalls = 0;
+      var webCalls = 0;
+      DateTime? blockedUntil;
+      final webRelease = selectProductionUpdateFromManifest(
+        _manifest('1.0.8', 18),
+        _installed,
+        tag: 'v1.0.8',
+        published: now,
+        name: 'TrackX v1.0.8',
+      );
 
-    // Still inside 1-minute failure backoff.
-    now = now.add(const Duration(seconds: 30));
-    expect(await updates.check(), UpdateCheckOutcome.cached);
+      final first = await fetchProductionUpdateWithFallback(
+        now: now,
+        apiBlockedUntil: blockedUntil,
+        onApiRateLimited: (until) => blockedUntil = until,
+        fetchApi: () async {
+          apiCalls++;
+          throw UpdateCheckFailure(
+            'Rate limited',
+            retryAt: now.add(const Duration(minutes: 15)),
+          );
+        },
+        fetchWeb: () async {
+          webCalls++;
+          return webRelease;
+        },
+      );
+      expect(first?.version, '1.0.8');
+      expect(apiCalls, 1);
+      expect(webCalls, 1);
+      expect(blockedUntil, now.add(const Duration(minutes: 15)));
 
-    // After 61 seconds, automatic check retries and recovers without waiting 4 hours.
-    failNext = false;
-    now = now.add(const Duration(seconds: 31));
-    expect(await updates.check(), UpdateCheckOutcome.completed);
-    expect(updates.failure, isNull);
-    expect(updates.release?.version, '1.0.4');
-  });
+      // While blockedUntil is active, skips the rate-limited API cleanly.
+      now = now.add(const Duration(minutes: 2));
+      final second = await fetchProductionUpdateWithFallback(
+        now: now,
+        apiBlockedUntil: blockedUntil,
+        onApiRateLimited: (until) => blockedUntil = until,
+        fetchApi: () async {
+          apiCalls++;
+          return null;
+        },
+        fetchWeb: () async {
+          webCalls++;
+          return webRelease;
+        },
+      );
+      expect(second?.version, '1.0.8');
+      expect(apiCalls, 1);
+      expect(webCalls, 2);
+
+      // TimeoutException also falls back to Web CDN.
+      now = now.add(const Duration(minutes: 20));
+      final third = await fetchProductionUpdateWithFallback(
+        now: now,
+        apiBlockedUntil: blockedUntil,
+        fetchApi: () async {
+          apiCalls++;
+          throw TimeoutException('api stalled');
+        },
+        fetchWeb: () async {
+          webCalls++;
+          return webRelease;
+        },
+      );
+      expect(third?.version, '1.0.8');
+      expect(apiCalls, 2);
+      expect(webCalls, 3);
+    },
+  );
+
+  test(
+    'preserves discovered update across transient background failure and respects Settings auto cooldown',
+    () async {
+      var now = DateTime.utc(2026, 12, 14, 8);
+      var mode = 'ok';
+      var calls = 0;
+      final found = selectProductionUpdateFromManifest(
+        _manifest('1.0.8', 18),
+        _installed,
+        tag: 'v1.0.8',
+        published: now,
+      );
+      final updates = AppUpdates(
+        readInstalled: () async => _installed,
+        now: () => now,
+        fetch: (_) async {
+          calls++;
+          if (mode == 'offline') throw const SocketException('offline');
+          if (mode == 'none') return null;
+          return found;
+        },
+      );
+      addTearDown(updates.dispose);
+
+      // Initial startup check sees no update yet.
+      mode = 'none';
+      await updates.check();
+      expect(calls, 1);
+      expect(updates.release, isNull);
+
+      // 6 minutes later, Settings opens with a 5-minute cooldown and finds v1.0.8.
+      now = now.add(const Duration(minutes: 6));
+      mode = 'ok';
+      await updates.check(automaticCooldown: const Duration(minutes: 5));
+      expect(calls, 2);
+      expect(updates.release?.version, '1.0.8');
+      expect(updates.failure, isNull);
+
+      // Later background check offline preserves the already-discovered update.
+      now = now.add(const Duration(hours: 5));
+      mode = 'offline';
+      await updates.check();
+      expect(calls, 3);
+      expect(updates.release?.version, '1.0.8');
+      expect(updates.failure, isNull);
+    },
+  );
 }
