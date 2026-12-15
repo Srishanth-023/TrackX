@@ -7,23 +7,24 @@
   <link rel="icon" type="image/png" href="./trackx-mark.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="./theme.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-inner">
+    <div class="container topbar-inner">
       <a class="brand" href="./index.html">
         <img class="brand-mark" src="./trackx-mark.png" alt="" />
-        <span>TrackX</span>
+        <span class="brand-name">TrackX</span>
+        <span class="brand-tag">PRIVACY POLICY</span>
       </a>
       <nav class="nav-group" aria-label="Primary">
         <a class="nav-link" href="./index.html">Overview</a>
         <a class="nav-link" href="./privacy-policy.html" aria-current="page">Privacy Policy</a>
         <a class="nav-link" href="./delete-account.html">Account Deletion</a>
         <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
@@ -33,109 +34,132 @@
   </header>
 
   <main>
-    <section class="page-header">
-      <h1>Privacy Policy for TrackX</h1>
-      <p>
-        TrackX is designed around strict privacy and user control. Your financial entries are strictly manual and scoped to your verified account.
-      </p>
-      <div class="meta-chips">
-        <span class="chip"><strong>App:</strong> TrackX (<code>com.srishanth.trackx</code>)</span>
-        <span class="chip"><strong>Developer:</strong> Srishanth</span>
-        <span class="chip"><strong>Effective:</strong> December 15, 2026</span>
-        <span class="chip"><strong>Contact:</strong> <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a></span>
+    <section class="band band-tight">
+      <div class="container">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>Legal &amp; Data Protection</span>
+        </div>
+        <h1 class="page-title">Privacy Policy</h1>
+        <p class="page-lead">
+          TrackX is built around data minimization: financial records are entered manually by you, isolated strictly per verified account, and never monetized or shared with advertisers.
+        </p>
+        <div class="meta-bar">
+          <span><strong>Application:</strong> TrackX (<code>com.srishanth.trackx</code>)</span>
+          <span><strong>Developer:</strong> Srishanth</span>
+          <span><strong>Effective Date:</strong> December 15, 2026</span>
+          <span><strong>Contact:</strong> <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a></span>
+        </div>
       </div>
     </section>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">01</span>
-        <h2>Information You Provide &amp; Account Data</h2>
-      </div>
-      <p>
-        When you register or sign in using Firebase Authentication, TrackX stores your Firebase User ID (<code>UID</code>) and email address alongside financial records you explicitly enter in Cloud Firestore:
-      </p>
-      <ul>
-        <li><strong>Profile details:</strong> username, nickname, and currency preference (<code>INR</code>).</li>
-        <li><strong>Wallets:</strong> manual Cash and Digital wallet names, icons, colors, and balances (including archived wallets).</li>
-        <li><strong>Ledger records:</strong> manual Credit, Debit, internal Transfer, Adjustment, and Reversal entries, notes, and timestamps.</li>
-        <li><strong>Debt notes:</strong> money lent and repayment tracking records.</li>
-        <li><strong>Reminders:</strong> custom and SIP reminder schedules and notification settings.</li>
-      </ul>
-    </article>
+    <section class="band" style="border-bottom: 0;">
+      <div class="container docs-layout">
+        <aside class="toc" aria-label="Sections">
+          <div class="toc-title">On this page</div>
+          <a href="#sec-01">01. Account &amp; Financial Data</a>
+          <a href="#sec-02">02. Data Never Collected</a>
+          <a href="#sec-03">03. On-Device Security</a>
+          <a href="#sec-04">04. Cloud Processors</a>
+          <a href="#sec-05">05. Retention &amp; Deletion</a>
+          <a href="#sec-06">06. Children’s Privacy</a>
+          <a href="#sec-07">07. Contact &amp; Inquiries</a>
+        </aside>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">02</span>
-        <h2>Permissions &amp; Data TrackX Does Not Collect</h2>
-      </div>
-      <p>
-        TrackX does <strong>not</strong> access, read, or collect SMS messages, call logs, bank or UPI credentials, contacts, device location, camera, or microphone. TrackX includes <strong>no</strong> third-party advertising SDKs or behavioral analytics trackers.
-      </p>
-    </article>
+        <div>
+          <article id="sec-01" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">01</span>
+              <h2>Information You Provide &amp; Account Data</h2>
+            </div>
+            <p>
+              When you register or sign in using Firebase Authentication, TrackX stores your Firebase User ID (<code>UID</code>) and email address alongside information you explicitly enter in Cloud Firestore:
+            </p>
+            <ul>
+              <li><strong>Profile preferences:</strong> username, nickname, and currency identifier (<code>INR</code>).</li>
+              <li><strong>Wallets:</strong> manual Cash and Digital wallet names, icons, colors, and balances (including archived wallets).</li>
+              <li><strong>Ledger transactions:</strong> manual Credit, Debit, internal Transfer, Adjustment, and Reversal records, notes, and timestamps.</li>
+              <li><strong>Debt tracking:</strong> money lent and repayment records you create.</li>
+              <li><strong>Reminders:</strong> custom and SIP recurring reminder schedules and notification preferences.</li>
+            </ul>
+          </article>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">03</span>
-        <h2>On-Device Security &amp; Local Storage</h2>
-      </div>
-      <ul>
-        <li>Your optional 6-digit Application Lock PIN verifier, biometric Keystore keys, and encrypted pending transaction retry records are stored only in Android app-private storage (<code>noBackupFilesDir</code>) sealed using Android Keystore AES-GCM.</li>
-        <li>Android OS Auto Backup and device-to-device data extraction are disabled (<code>allowBackup="false"</code>) in the app manifest.</li>
-        <li>Optional CSV, JSON, and passphrase-encrypted <code>.txbk</code> backups exported via Android Storage Access Framework remain exclusively in the location you choose.</li>
-      </ul>
-    </article>
+          <article id="sec-02" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">02</span>
+              <h2>Permissions &amp; Data TrackX Does Not Collect</h2>
+            </div>
+            <p>
+              TrackX does <strong>not</strong> access, read, or collect SMS messages, call logs, bank or UPI credentials, contacts, device location, camera, or microphone. TrackX ships zero third-party advertising SDKs and zero behavioral analytics trackers.
+            </p>
+          </article>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">04</span>
-        <h2>Infrastructure &amp; Third-Party Processors</h2>
-      </div>
-      <p>
-        TrackX uses Google Firebase (Firebase Authentication, Cloud Firestore, and Firebase App Check backed by Android Play Integrity) to authenticate your session, synchronize your account over HTTPS/TLS, and enforce server-side UID isolation rules.
-      </p>
-    </article>
+          <article id="sec-03" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">03</span>
+              <h2>On-Device Security &amp; Local Storage</h2>
+            </div>
+            <ul>
+              <li><strong>Encrypted device secrets:</strong> optional 6-digit Application Lock PIN verifiers, biometric Keystore keys, and pending transaction retry records are stored solely in Android app-private storage (<code>noBackupFilesDir</code>) protected by Android Keystore AES-GCM.</li>
+              <li><strong>OS backup exclusion:</strong> Android cloud Auto Backup and device-to-device data extraction are disabled (<code>android:allowBackup="false"</code>).</li>
+              <li><strong>User-owned exports:</strong> CSV, JSON, and passphrase-encrypted <code>.txbk</code> backups exported via Android Storage Access Framework are saved exclusively where you choose.</li>
+            </ul>
+          </article>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">05</span>
-        <h2>Data Retention &amp; Account Deletion</h2>
-      </div>
-      <p>
-        Your account and ledger remain stored while your account is active. You can permanently delete your TrackX account and associated cloud and device data anytime directly in-app under <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>, or submit an off-app deletion request via our <a href="./delete-account.html">Account &amp; Data Deletion page</a>.
-      </p>
-    </article>
+          <article id="sec-04" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">04</span>
+              <h2>Infrastructure &amp; Service Processors</h2>
+            </div>
+            <p>
+              TrackX uses Google Firebase (Firebase Authentication, Cloud Firestore, and Firebase App Check backed by Android Play Integrity) to authenticate sessions, synchronize ledger entries over HTTPS/TLS, and enforce strict UID-scoped Firestore Security Rules.
+            </p>
+          </article>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">06</span>
-        <h2>Children’s Privacy</h2>
-      </div>
-      <p>
-        TrackX is not directed at children under 13 years of age and does not knowingly collect personal information from children.
-      </p>
-    </article>
+          <article id="sec-05" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">05</span>
+              <h2>Data Retention &amp; Account Deletion</h2>
+            </div>
+            <p>
+              Your account and cloud ledger are retained only while your account remains active. You may permanently delete your account, cloud data, and device security records anytime inside TrackX via <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>, or submit an off-app deletion request via our <a href="./delete-account.html">Account &amp; Data Deletion page</a>.
+            </p>
+          </article>
 
-    <article class="section-card">
-      <div class="section-head">
-        <span class="sec-num">07</span>
-        <h2>Contact &amp; Privacy Inquiries</h2>
+          <article id="sec-06" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">06</span>
+              <h2>Children’s Privacy</h2>
+            </div>
+            <p>
+              TrackX is not intended for children under 13 years of age and does not knowingly collect personal information from children.
+            </p>
+          </article>
+
+          <article id="sec-07" class="prose-section">
+            <div class="prose-head">
+              <span class="prose-num">07</span>
+              <h2>Contact &amp; Privacy Inquiries</h2>
+            </div>
+            <p>
+              For privacy inquiries, data access questions, or off-device deletion requests, contact <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>.
+            </p>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="./delete-account.html">Account Deletion Guide</a>
+              <a class="btn btn-secondary" href="./index.html">Back to Overview</a>
+            </div>
+          </article>
+        </div>
       </div>
-      <p>
-        For privacy questions, policy inquiries, or account deletion assistance, contact <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>.
-      </p>
-      <div class="btn-row">
-        <a class="btn btn-primary" href="./delete-account.html">Account Deletion Instructions</a>
-        <a class="btn btn-secondary" href="./index.html">Back to Overview</a>
-      </div>
-    </article>
+    </section>
   </main>
 
   <footer>
-    <div class="footer-inner">
+    <div class="container footer-inner">
       <span>TrackX (<code>com.srishanth.trackx</code>) &middot; Published by Srishanth</span>
       <div class="footer-links">
         <a href="./index.html">Overview</a>
-        <a href="./delete-account.html">Delete Account</a>
+        <a href="./delete-account.html">Account Deletion</a>
         <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>
       </div>
     </div>
