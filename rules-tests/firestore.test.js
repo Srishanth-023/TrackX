@@ -1162,3 +1162,95 @@ test('v2 digital wallet (dw_...) supports createDebt and recordRepayment atomica
   });
   await assertSucceeds(debtBatch.commit());
 });
+
+test('account deletion freezes financial writes, blocks cross-user access, and enforces ordered cleanup', async () => {
+  const uid = 'delete-rules-owner';
+  const db = environment.authenticatedContext(uid).firestore();
+  const otherDb = environment.authenticatedContext('intruder').firestore();
+  const profileRef = doc(db, `users/${uid}`);
+  const walletRef = doc(db, `users/${uid}/wallets/current`);
+  const deletionRef = doc(db, `users/${uid}/accountMeta/deletion`);
+
+  const setup = writeBatch(db);
+  setup.set(profileRef, {
+    username: 'delowner', nickname: 'DelOwner', currency: 'INR',
+    schemaVersion: 1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  setup.set(walletRef, {
+    cashPaise: 0, digitalPaise: 0, revision: 0, lastOperationId: '',
+    schemaVersion: 1, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(setup.commit());
+
+  const op1 = (401).toString(16).padStart(32, '0');
+  const b1 = writeBatch(db);
+  b1.set(doc(db, `users/${uid}/operations/${op1}`), {
+    action: 'create', entryId: op1, kind: 'credit', wallet: 'cash',
+    walletNameSnapshot: 'Cash', amountPaise: 1000, note: 'Income',
+    occurredAt: new Date(), expectedRevision: -1, resultRevision: 0,
+    createdAt: serverTimestamp(),
+  });
+  b1.set(doc(db, `users/${uid}/transactions/${op1}`), {
+    kind: 'credit', wallet: 'cash', walletNameSnapshot: 'Cash',
+    amountPaise: 1000, adjustmentDirection: 0, note: 'Income',
+    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 1, lastOperationId: op1,
+  });
+  b1.update(walletRef, {
+    cashPaise: increment(1000), revision: increment(1),
+    lastOperationId: op1, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(b1.commit());
+
+  // Cross-account read/write on accountMeta/deletion and normal deletes before marker fail.
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/accountMeta/deletion`)));
+  await assertFails(setDoc(doc(otherDb, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'pending',
+    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(doc(db, `users/${uid}/transactions/${op1}`)));
+  await assertFails(setDoc(doc(db, `users/${uid}/accountMeta/other`), {
+    schemaVersion: 1, status: 'pending',
+    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  // Owner marks deletion pending.
+  await assertSucceeds(setDoc(deletionRef, {
+    schemaVersion: 1, status: 'pending',
+    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  // While deletion is pending, new writes / profile updates / marker premature delete are denied.
+  await assertFails(updateDoc(profileRef, {
+    nickname: 'Changed', updatedAt: serverTimestamp(),
+  }));
+  const op2 = (402).toString(16).padStart(32, '0');
+  const blockedWrite = writeBatch(db);
+  blockedWrite.set(doc(db, `users/${uid}/operations/${op2}`), {
+    action: 'create', entryId: op2, kind: 'credit', wallet: 'cash',
+    walletNameSnapshot: 'Cash', amountPaise: 500, note: 'Blocked',
+    occurredAt: new Date(), expectedRevision: -1, resultRevision: 0,
+    createdAt: serverTimestamp(),
+  });
+  blockedWrite.set(doc(db, `users/${uid}/transactions/${op2}`), {
+    kind: 'credit', wallet: 'cash', walletNameSnapshot: 'Cash',
+    amountPaise: 500, adjustmentDirection: 0, note: 'Blocked',
+    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    revision: 0, schemaVersion: 1, lastOperationId: op2,
+  });
+  blockedWrite.update(walletRef, {
+    cashPaise: increment(500), revision: increment(1),
+    lastOperationId: op2, updatedAt: serverTimestamp(),
+  });
+  await assertFails(blockedWrite.commit());
+
+  await assertFails(deleteDoc(deletionRef));
+  await assertFails(deleteDoc(profileRef));
+
+  // Ordered cleanup: subcollections -> wallet -> profile -> accountMeta/deletion.
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/transactions/${op1}`)));
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/operations/${op1}`)));
+  await assertSucceeds(deleteDoc(walletRef));
+  await assertSucceeds(deleteDoc(profileRef));
+  await assertSucceeds(deleteDoc(deletionRef));
+});

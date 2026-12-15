@@ -36,6 +36,9 @@ class _SessionRepository implements AuthSessionRepository {
       throw UnimplementedError();
 
   @override
+  Future<void> deleteAuthUser() async => throw UnimplementedError();
+
+  @override
   Future<void> signOut() async => throw UnimplementedError();
 }
 

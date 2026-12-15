@@ -18,6 +18,7 @@ abstract interface class AuthSessionRepository {
   Future<void> signIn(String email, String password);
   Future<void> reauthenticate(String password);
   Future<void> sendPasswordReset(String email);
+  Future<void> deleteAuthUser();
   Future<void> signOut();
 }
 

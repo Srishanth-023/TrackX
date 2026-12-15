@@ -178,19 +178,22 @@ void main() {
     },
   );
 
-  test('a device clock change never hides a persisted operation awaiting confirmation', () async {
-    final store = _Store();
-    final server = _ReceiptedLedger(store);
-    final raw = jsonEncode({
-      ..._intent().toRecoveryJson(),
-      'occurredAt': DateTime.now()
-          .add(const Duration(days: 1))
-          .millisecondsSinceEpoch,
-    });
-    store.value = raw;
-    expect(await RecoverableLedger(server, store).loadPending(), isNotNull);
-    expect(store.value, raw);
-  });
+  test(
+    'a device clock change never hides a persisted operation awaiting confirmation',
+    () async {
+      final store = _Store();
+      final server = _ReceiptedLedger(store);
+      final raw = jsonEncode({
+        ..._intent().toRecoveryJson(),
+        'occurredAt': DateTime.now()
+            .add(const Duration(days: 1))
+            .millisecondsSinceEpoch,
+      });
+      store.value = raw;
+      expect(await RecoverableLedger(server, store).loadPending(), isNotNull);
+      expect(store.value, raw);
+    },
+  );
 
   test(
     'the restored pending transfer retains the other wallet and canonical ID',

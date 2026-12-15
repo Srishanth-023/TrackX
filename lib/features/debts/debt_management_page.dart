@@ -82,8 +82,9 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Debt recorded.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Debt recorded.')));
     }
   }
 
@@ -99,8 +100,9 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Debt details updated.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Debt details updated.')));
     }
   }
 
@@ -116,8 +118,9 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Repayment recorded.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Repayment recorded.')));
     }
   }
 
@@ -168,8 +171,9 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _errorMessage(Object? error) => switch (error) {

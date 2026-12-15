@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TrackX — Legal &amp; Account Information</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #181a20;
+      --muted: #5a6070;
+      --accent: #3f51b5;
+      --border: #e2e5ef;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111318;
+        --card: #1a1d24;
+        --text: #eceef4;
+        --muted: #a4aabe;
+        --accent: #8c9eff;
+        --border: #2c313d;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    main {
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+    }
+    h1 { margin: 0 0 8px; font-size: 1.75rem; }
+    p { color: var(--muted); }
+    .links {
+      display: grid;
+      gap: 12px;
+      margin-top: 24px;
+    }
+    a.btn {
+      display: block;
+      padding: 14px 18px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 600;
+    }
+    a.btn:hover { border-color: var(--accent); color: var(--accent); }
+    small { display: block; margin-top: 24px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <h1>TrackX</h1>
+      <p>Personal INR expense, multi-wallet, debt, and reminder organizer by Srishanth.</p>
+      <div class="links">
+        <a class="btn" href="./privacy-policy.html">Privacy Policy</a>
+        <a class="btn" href="./delete-account.html">Account &amp; Data Deletion</a>
+        <a class="btn" href="mailto:srishanth232007@gmail.com?subject=TrackX%20Support">Support: srishanth232007@gmail.com</a>
+      </div>
+      <small>Package: <code>com.srishanth.trackx</code></small>
+    </div>
+  </main>
+</body>
+</html>

@@ -79,6 +79,7 @@ void main() {
           await tester.scrollUntilVisible(
             row,
             150,
+            maxScrolls: 80,
             scrollable: settingsScroll(),
           );
         }
@@ -103,8 +104,8 @@ void main() {
 
       Future<void> skipSecuritySetupIfShown() async {
         final skip = find.widgetWithText(TextButton, 'Skip for now');
-        if (skip.evaluate().isNotEmpty) {
-          await press(skip);
+        for (var i = 0; i < 3 && skip.evaluate().isNotEmpty; i++) {
+          await press(skip.first);
         }
       }
 
@@ -125,14 +126,12 @@ void main() {
       }) async {
         await submit(name);
         await fill('Amount', amount);
-        if (digital) {
-          await press(
-            find.descendant(
-              of: find.byType(SegmentedButton<String>),
-              matching: find.text('Digital'),
-            ),
-          );
-        }
+        await press(
+          find.descendant(
+            of: find.byType(SegmentedButton<String>),
+            matching: find.text(digital ? 'Digital' : 'Cash'),
+          ),
+        );
         await submit('Save');
       }
 
@@ -211,10 +210,20 @@ void main() {
 
       await select('Settings');
       await setting('Export & backup');
+      if (find.text('Got it').evaluate().isNotEmpty) {
+        await press(find.text('Got it'));
+      }
       expect(find.text('Transaction reports'), findsOneWidget);
+      final exportScroll = find
+          .descendant(
+            of: find.byType(Scaffold).last,
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.scrollUntilVisible(
         find.text('Export transaction report'),
         160,
+        scrollable: exportScroll,
       );
       await submit('Export transaction report');
       expect(find.text('Save an unencrypted report?'), findsOneWidget);
@@ -223,7 +232,7 @@ void main() {
         FilledButton,
         'Create encrypted backup',
       );
-      await tester.scrollUntilVisible(encrypt, 160);
+      await tester.scrollUntilVisible(encrypt, 160, scrollable: exportScroll);
       await press(encrypt);
       expect(find.text('Set backup passphrase'), findsOneWidget);
       await textButton('Cancel');
@@ -349,6 +358,7 @@ void main() {
           await tester.scrollUntilVisible(
             row,
             150,
+            maxScrolls: 80,
             scrollable: settingsScroll(),
           );
         }
@@ -361,11 +371,9 @@ void main() {
       app.main();
       await tester.pumpAndSettle();
 
-      if (find
-          .widgetWithText(TextButton, 'Skip for now')
-          .evaluate()
-          .isNotEmpty) {
-        await press(find.widgetWithText(TextButton, 'Skip for now'));
+      final skipPrompt = find.widgetWithText(TextButton, 'Skip for now');
+      for (var i = 0; i < 3 && skipPrompt.evaluate().isNotEmpty; i++) {
+        await press(skipPrompt.first);
       }
 
       // Sign out cleanly if previous session is still signed in.
@@ -384,11 +392,8 @@ void main() {
       await fill('Email', email);
       await fill('Password', password);
       await press(find.widgetWithText(FilledButton, 'Create account'));
-      if (find
-          .widgetWithText(TextButton, 'Skip for now')
-          .evaluate()
-          .isNotEmpty) {
-        await press(find.widgetWithText(TextButton, 'Skip for now'));
+      for (var i = 0; i < 3 && skipPrompt.evaluate().isNotEmpty; i++) {
+        await press(skipPrompt.first);
       }
       expect(find.textContaining(', Multi'), findsOneWidget);
 
@@ -398,6 +403,9 @@ void main() {
       // Navigate Settings -> Wallets -> Manage wallets.
       await select('Settings');
       await setting('Manage wallets');
+      if (find.text('Got it').evaluate().isNotEmpty) {
+        await press(find.text('Got it'));
+      }
       expect(find.text('Manage wallets'), findsOneWidget);
 
       // Add a 2nd Digital wallet with ₹500.00 opening balance (lazy v1->v2 migration).
@@ -423,9 +431,9 @@ void main() {
       await select('Home');
       expect(find.widgetWithText(TextButton, 'Manage'), findsOneWidget);
       expect(find.text('HDFC Bank'), findsNothing);
-      await press(find.text('Digital'));
+      await press(find.byIcon(Icons.keyboard_arrow_down_rounded));
       expect(find.text('HDFC Bank'), findsWidgets);
-      await press(find.text('Digital').first);
+      await press(find.byIcon(Icons.keyboard_arrow_down_rounded));
       expect(find.text('HDFC Bank'), findsNothing);
 
       // Record a Digital-to-Digital transfer from HDFC Bank -> Digital.
@@ -433,6 +441,8 @@ void main() {
       await fill('Amount', '100.00');
       await press(find.widgetWithText(ChoiceChip, 'HDFC Bank').first);
       await press(find.widgetWithText(FilledButton, 'Confirm transfer'));
+      await press(find.byIcon(Icons.keyboard_arrow_down_rounded));
+      expect(find.text('HDFC Bank'), findsWidgets);
       expect(find.text('₹400.00'), findsWidgets);
 
       // Verify Adaptive Analytics renders multi-wallet charts.
@@ -442,11 +452,14 @@ void main() {
 
       // Verify Logs displays transactions with multi-wallet labels.
       await select('Logs');
-      expect(find.text('HDFC Bank'), findsWidgets);
+      expect(find.textContaining('HDFC Bank'), findsWidgets);
 
       // Navigate Settings -> Notifications -> Custom & SIP reminders & create a reminder.
       await select('Settings');
       await setting('Custom & SIP reminders');
+      if (find.text('Got it').evaluate().isNotEmpty) {
+        await press(find.text('Got it'));
+      }
       expect(find.text('Custom & SIP reminders'), findsWidgets);
       await press(find.text('New reminder'));
       await fill('Reminder title', 'Nifty 50 SIP');
@@ -459,6 +472,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Buy me a coffee'),
         150,
+        maxScrolls: 80,
         scrollable: settingsScroll(),
       );
       expect(find.text('Enjoying TrackX?'), findsOneWidget);

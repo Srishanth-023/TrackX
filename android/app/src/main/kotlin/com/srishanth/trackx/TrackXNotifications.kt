@@ -35,7 +35,8 @@ internal class TrackXNotifications(private val ctx: Context) {
         var foreground = false
     }
     private val jobs = ctx.getSystemService(JobScheduler::class.java)
-    private fun canCheckUpdates() = ctx.packageName == "com.srishanth.trackx" && owner != null &&
+    private fun canCheckUpdates() = !BuildConfig.TRACKX_PLAY_DISTRIBUTION &&
+        ctx.packageName == "com.srishanth.trackx" && owner != null &&
         on("enabled") && on("update") && available(Notice.update)
 
     private fun syncUpdateJob() {

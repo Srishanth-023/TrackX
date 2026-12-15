@@ -419,3 +419,36 @@ class FinanceSheet extends StatelessWidget {
     ),
   );
 }
+
+class FinanceBanner extends StatelessWidget {
+  const FinanceBanner({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.child,
+  });
+
+  final IconData icon;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(TrackXSpace.cardRadius),
+      border: Border.all(color: color.withValues(alpha: 0.28)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(TrackXSpace.m),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: TrackXSpace.m),
+          Expanded(child: child),
+        ],
+      ),
+    ),
+  );
+}

@@ -31,24 +31,27 @@ void main() {
     }
   });
 
-  test('production requires release mode and staging is available for profile builds', () {
-    expect(
-      AppEnvironment.fromBuild(value: 'staging', isDebug: false),
-      AppEnvironment.staging,
-    );
-    expect(
-      () => AppEnvironment.fromBuild(value: 'production', isDebug: false),
-      throwsA(isA<BuildConfigurationFailure>()),
-    );
-    expect(
-      AppEnvironment.fromBuild(
-        value: 'production',
-        isDebug: false,
-        isRelease: true,
-      ),
-      AppEnvironment.production,
-    );
-  });
+  test(
+    'production requires release mode and staging is available for profile builds',
+    () {
+      expect(
+        AppEnvironment.fromBuild(value: 'staging', isDebug: false),
+        AppEnvironment.staging,
+      );
+      expect(
+        () => AppEnvironment.fromBuild(value: 'production', isDebug: false),
+        throwsA(isA<BuildConfigurationFailure>()),
+      );
+      expect(
+        AppEnvironment.fromBuild(
+          value: 'production',
+          isDebug: false,
+          isRelease: true,
+        ),
+        AppEnvironment.production,
+      );
+    },
+  );
 
   test(
     'cloud builds validate project separation and Android client identifiers',
@@ -79,8 +82,9 @@ void main() {
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
-        () => config('demo-trackx')
-            .options(environment: AppEnvironment.staging, otherProjectId: ''),
+        () => config(
+          'demo-trackx',
+        ).options(environment: AppEnvironment.staging, otherProjectId: ''),
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
@@ -91,8 +95,9 @@ void main() {
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(
-        () => config('trackx-23')
-            .options(environment: AppEnvironment.staging, otherProjectId: ''),
+        () => config(
+          'trackx-23',
+        ).options(environment: AppEnvironment.staging, otherProjectId: ''),
         throwsA(isA<BuildConfigurationFailure>()),
       );
       expect(

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/app_environment.dart';
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
@@ -162,9 +163,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
   bool _on(String key) => _prefs?[key] == true;
   int _number(String key) => _prefs?[key] as int? ?? 0;
 
-  void _feedback(String message) =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+  void _feedback(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _save(String key, Object value) async {
     if (_saving) return;
@@ -307,7 +308,8 @@ class _NotificationSettingsState extends State<NotificationSettings>
                     'enabled',
                     'Enable notifications',
                     master: true,
-                    subtitle: 'Allow TrackX to send the reminders and alerts you choose.',
+                    subtitle:
+                        'Allow TrackX to send the reminders and alerts you choose.',
                   ),
                   ListTile(
                     leading: const Icon(Icons.notifications_outlined),
@@ -389,7 +391,8 @@ class _NotificationSettingsState extends State<NotificationSettings>
                   ),
                 ]),
                 _group('Application alerts', [
-                  if (!widget.testing) _toggle('update', 'Application updates'),
+                  if (!widget.testing && !kTrackXPlayDistribution)
+                    _toggle('update', 'Application updates'),
                   _toggle('recovery', 'Transaction recovery'),
                 ]),
                 _group('Privacy', [

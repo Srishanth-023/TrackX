@@ -222,9 +222,18 @@ void main() {
       await enterDigits('135790');
       await enterDigits('135790');
 
+      await waitFor(find.text('Skip for now'));
+      await press(find.text('Skip for now'));
+
       await waitFor(find.textContaining(', Sec'));
       await press(find.widgetWithText(FilledButton, 'Credit'));
       await fill('Amount', '750.00');
+      await press(
+        find.descendant(
+          of: find.byType(SegmentedButton<String>),
+          matching: find.text('Cash'),
+        ),
+      );
       await press(find.widgetWithText(FilledButton, 'Save'));
       await waitFor(find.text('₹750.00'));
 

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
+import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/reminders.dart';
@@ -35,7 +36,11 @@ class AndroidMockStorage implements MockStorage {
       .invokeMethod<String>('digest', {'password': password, 'salt': salt}))!;
 }
 
-class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
+class MockWorkspace
+    implements
+        AuthSessionRepository,
+        AccountSetupRepository,
+        AccountDeletionRepository {
   FinancialExport exportFor(String uid) => FinancialExport(
     identity: (realm: 'mock', uid: uid),
     isCurrentAccount: () => _state.uid == uid,
@@ -264,12 +269,71 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
   });
 
   @override
+  Future<bool> isDeletionPending(String uid) async =>
+      _state.accountFor(uid).deletionPending;
+
+  @override
+  Future<void> markDeletionPending(String uid) => _change((state) {
+    final account = state.accountFor(uid);
+    if (!account.deletionPending) {
+      account.deletionPending = true;
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<void> deleteAllCloudData(
+    String uid, {
+    void Function(String stage, int deletedCount)? onProgress,
+  }) => _change((state) {
+    final account = state.accountFor(uid);
+    final total =
+        account.debtRepayments.length +
+        account.debts.length +
+        account.occurrences.length +
+        account.reminders.length +
+        account.entries.length +
+        account.receipts.length +
+        account.archivedWallets.length +
+        (account.profile == null ? 0 : 1);
+    onProgress?.call('Removing cloud financial records…', total);
+    account
+      ..debtRepayments.clear()
+      ..debts.clear()
+      ..occurrences.clear()
+      ..reminders.clear()
+      ..entries.clear()
+      ..receipts.clear()
+      ..archivedWallets.clear()
+      ..digitalWallets.clear()
+      ..cashPaise = 0
+      ..profile = null
+      .._sortedEntries = null
+      ..deletionPending = false;
+    state.changed = true;
+  });
+
+  @override
+  Future<void> deleteAuthUser() => _change((state) {
+    final uid = state.uid;
+    if (uid == null || !state.accounts.containsKey(uid)) {
+      throw const OnboardingFailure('No mock account is currently signed in.');
+    }
+    state.accounts.remove(uid);
+    state.uid = null;
+    state.changed = true;
+  });
+
+  @override
   Future<bool> isInitialized(String uid) async =>
       _state.accountFor(uid).profile != null;
 
   @override
   Future<void> initialize(String uid, ProfileDraft draft) => _change((state) {
     final account = state.accountFor(uid);
+    if (account.deletionPending) {
+      throw const OnboardingFailure('Account deletion is in progress.');
+    }
     if (account.profile != null) return;
     _validateProfile(draft);
     account.profile = draft;
@@ -289,6 +353,9 @@ class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
     ProfileDraft draft,
   ) => _change((state) {
     final account = state.accountFor(uid);
+    if (account.deletionPending) {
+      throw const OnboardingFailure('Account deletion is in progress.');
+    }
     final profile = account.profile;
     if (profile?.username != previous.username ||
         profile?.nickname != previous.nickname) {
@@ -462,6 +529,7 @@ class _MockAccount {
     required this.salt,
     required this.digest,
     this.profile,
+    this.deletionPending = false,
     this.schemaVersion = 1,
     this.cashPaise = 0,
     List<DigitalWalletAccount>? digitalWallets,
@@ -494,6 +562,7 @@ class _MockAccount {
   String salt;
   String digest;
   ProfileDraft? profile;
+  bool deletionPending;
   int schemaVersion;
   int cashPaise;
   final List<DigitalWalletAccount> digitalWallets;
@@ -523,6 +592,7 @@ class _MockAccount {
     salt: salt,
     digest: digest,
     profile: profile,
+    deletionPending: deletionPending,
     schemaVersion: schemaVersion,
     cashPaise: cashPaise,
     digitalWallets: List<DigitalWalletAccount>.of(digitalWallets),
@@ -783,6 +853,9 @@ class _MockAccount {
   }
 
   bool commit(LedgerIntent intent) {
+    if (deletionPending) {
+      throw const LedgerFailure('Account deletion is in progress.');
+    }
     intent.validateAt(intent.occurredAt);
     final balance = toWalletBalance();
     final withSnapshots = LedgerIntent(
@@ -985,6 +1058,7 @@ class _MockAccount {
     'digest': digest,
     'username': profile?.username,
     'nickname': profile?.nickname,
+    if (deletionPending) 'deletionPending': true,
     'schemaVersion': schemaVersion,
     'cashPaise': cashPaise,
     'digitalPaise': digitalPaise,
@@ -1220,6 +1294,7 @@ class _MockAccount {
               json['username'] as String,
               json['nickname'] as String,
             ),
+      deletionPending: json['deletionPending'] == true,
       schemaVersion: (json['schemaVersion'] as int?) ?? 1,
       cashPaise: json['cashPaise'] as int,
       digitalPaise: json['digitalPaise'] as int,

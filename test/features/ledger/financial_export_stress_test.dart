@@ -100,15 +100,18 @@ void main() {
     );
   });
 
-  test('exports exceeding the supported volume fail without returning partial data', () async {
-    final ledger = _PagedLedger(maxExportRecords + 1);
-    final source = _source(ledger);
-    await expectLater(source.backup('test'), throwsA(isA<ExportFailure>()));
-    expect(ledger.pages, 0);
-    await expectLater(
-      source.report(csv: true, appVersion: 'test'),
-      throwsA(isA<ExportFailure>()),
-    );
-    expect(ledger.pages, 101);
-  });
+  test(
+    'exports exceeding the supported volume fail without returning partial data',
+    () async {
+      final ledger = _PagedLedger(maxExportRecords + 1);
+      final source = _source(ledger);
+      await expectLater(source.backup('test'), throwsA(isA<ExportFailure>()));
+      expect(ledger.pages, 0);
+      await expectLater(
+        source.report(csv: true, appVersion: 'test'),
+        throwsA(isA<ExportFailure>()),
+      );
+      expect(ledger.pages, 101);
+    },
+  );
 }

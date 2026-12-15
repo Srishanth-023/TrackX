@@ -33,113 +33,119 @@ void main() {
         expectedRevision: original.revision,
       );
 
-  test('spent credits, full wallets, stale revisions and forbidden edits are rejected', () {
-    final credit = entry(EntryKind.credit);
-    final debit = entry(EntryKind.debit);
-    final undo = reverse(credit);
-    expect(
-      () => planLedgerMutation(
-        undo,
-        cashPaise: 99,
-        digitalPaise: 900,
-        previous: credit,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-    expect(
-      () => planLedgerMutation(
-        reverse(debit),
-        cashPaise: maxWalletPaise,
-        digitalPaise: 0,
-        previous: debit,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-    final edited = entry(EntryKind.credit, revision: 1, amount: 143);
-    expect(
-      () => planLedgerMutation(
-        undo,
+  test(
+    'spent credits, full wallets, stale revisions and forbidden edits are rejected',
+    () {
+      final credit = entry(EntryKind.credit);
+      final debit = entry(EntryKind.debit);
+      final undo = reverse(credit);
+      expect(
+        () => planLedgerMutation(
+          undo,
+          cashPaise: 99,
+          digitalPaise: 900,
+          previous: credit,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+      expect(
+        () => planLedgerMutation(
+          reverse(debit),
+          cashPaise: maxWalletPaise,
+          digitalPaise: 0,
+          previous: debit,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+      final edited = entry(EntryKind.credit, revision: 1, amount: 143);
+      expect(
+        () => planLedgerMutation(
+          undo,
+          cashPaise: 143,
+          digitalPaise: 0,
+          previous: edited,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+      final corrected = planLedgerMutation(
+        reverse(edited),
         cashPaise: 143,
         digitalPaise: 0,
         previous: edited,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-    final corrected = planLedgerMutation(
-      reverse(edited),
-      cashPaise: 143,
-      digitalPaise: 0,
-      previous: edited,
-    );
-    expect(corrected.cashDelta, -143);
-    expect(corrected.reversedOriginal!.revision, edited.revision);
-    expect(corrected.reversedOriginal!.reversedByEntryId, corrected.entry.id);
-    expect(
-      () => planLedgerMutation(
-        reverse(edited, number: 3),
-        cashPaise: 143,
-        digitalPaise: 0,
-        previous: corrected.reversedOriginal,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-    final edit = LedgerIntent(
-      operationId: id(3),
-      kind: EntryKind.credit,
-      wallet: WalletKind.cash,
-      amountPaise: 90,
-      note: '',
-      occurredAt: date,
-      entryId: edited.id,
-      expectedRevision: edited.revision,
-    );
-    expect(
-      () => planLedgerMutation(
-        edit,
-        cashPaise: 0,
-        digitalPaise: 0,
-        previous: corrected.reversedOriginal,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-    final transfer = entry(EntryKind.transfer);
-    expect(
-      () => planLedgerMutation(
-        reverse(transfer),
-        cashPaise: 143,
-        digitalPaise: 0,
-        previous: transfer,
-      ),
-      throwsA(isA<LedgerFailure>()),
-    );
-  });
-
-  test('a reversal spanning India midnight and year-end is excluded from both periods', () {
-    final credit = entry(EntryKind.credit);
-    final nextYear = DateTime.utc(2024, 12, 31, 18, 31);
-    final mutation = planLedgerMutation(
-      reverse(credit, at: nextYear),
-      cashPaise: 100,
-      digitalPaise: 0,
-      previous: credit,
-    );
-    final pair = [mutation.reversedOriginal!, mutation.entry];
-    for (final anchor in [date, nextYear]) {
-      final report = summarize(
-        ReportPeriod.yearly,
-        reportWindow(ReportPeriod.yearly, anchor),
-        pair,
       );
-      expect(report.creditPaise, 0);
-      expect(report.debitPaise, 0);
-      expect(report.netPaise, 0);
-      expect(report.adjustments, 0);
-    }
-    expect(
-      reconcileLedgerEntries(pair, cashPaise: 0, digitalPaise: 0).matches,
-      isTrue,
-    );
-  });
+      expect(corrected.cashDelta, -143);
+      expect(corrected.reversedOriginal!.revision, edited.revision);
+      expect(corrected.reversedOriginal!.reversedByEntryId, corrected.entry.id);
+      expect(
+        () => planLedgerMutation(
+          reverse(edited, number: 3),
+          cashPaise: 143,
+          digitalPaise: 0,
+          previous: corrected.reversedOriginal,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+      final edit = LedgerIntent(
+        operationId: id(3),
+        kind: EntryKind.credit,
+        wallet: WalletKind.cash,
+        amountPaise: 90,
+        note: '',
+        occurredAt: date,
+        entryId: edited.id,
+        expectedRevision: edited.revision,
+      );
+      expect(
+        () => planLedgerMutation(
+          edit,
+          cashPaise: 0,
+          digitalPaise: 0,
+          previous: corrected.reversedOriginal,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+      final transfer = entry(EntryKind.transfer);
+      expect(
+        () => planLedgerMutation(
+          reverse(transfer),
+          cashPaise: 143,
+          digitalPaise: 0,
+          previous: transfer,
+        ),
+        throwsA(isA<LedgerFailure>()),
+      );
+    },
+  );
+
+  test(
+    'a reversal spanning India midnight and year-end is excluded from both periods',
+    () {
+      final credit = entry(EntryKind.credit);
+      final nextYear = DateTime.utc(2024, 12, 31, 18, 31);
+      final mutation = planLedgerMutation(
+        reverse(credit, at: nextYear),
+        cashPaise: 100,
+        digitalPaise: 0,
+        previous: credit,
+      );
+      final pair = [mutation.reversedOriginal!, mutation.entry];
+      for (final anchor in [date, nextYear]) {
+        final report = summarize(
+          ReportPeriod.yearly,
+          reportWindow(ReportPeriod.yearly, anchor),
+          pair,
+        );
+        expect(report.creditPaise, 0);
+        expect(report.debitPaise, 0);
+        expect(report.netPaise, 0);
+        expect(report.adjustments, 0);
+      }
+      expect(
+        reconcileLedgerEntries(pair, cashPaise: 0, digitalPaise: 0).matches,
+        isTrue,
+      );
+    },
+  );
 
   test(
     'random credits, debits and reversals match an independent integer journal',

@@ -10,6 +10,18 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
+    function deletionPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/accountMeta/deletion;
+    }
+
+    function isDeleting(uid) {
+      return exists(deletionPath(uid));
+    }
+
+    function notDeleting(uid) {
+      return !exists(deletionPath(uid));
+    }
+
     function walletPath(uid) {
       return /databases/$(database)/documents/users/$(uid)/wallets/current;
     }
@@ -586,45 +598,60 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isOwner(uid);
-      allow create: if isOwner(uid) && newProfile(request.resource.data) &&
+      allow create: if isOwner(uid) && notDeleting(uid) && newProfile(request.resource.data) &&
         !exists(walletPath(uid)) && openingWallet(getAfter(walletPath(uid)).data);
-      allow update: if isOwner(uid) &&
+      allow update: if isOwner(uid) && notDeleting(uid) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'nickname', 'updatedAt']) &&
         request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'nickname']) &&
         validProfileName(request.resource.data.username) &&
         validProfileName(request.resource.data.nickname) &&
         request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid) && isDeleting(uid) && !exists(walletPath(uid));
+
+      match /accountMeta/{docId} {
+        allow get: if isOwner(uid) && docId == 'deletion';
+        allow create: if isOwner(uid) && docId == 'deletion' &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'status', 'requestedAt', 'updatedAt']) &&
+          request.resource.data.schemaVersion == 1 &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.requestedAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid) && docId == 'deletion' &&
+          !exists(profilePath(uid)) && !exists(walletPath(uid));
+      }
 
       match /wallets/current {
         allow get: if isOwner(uid);
-        allow create: if isOwner(uid) && openingWallet(request.resource.data) &&
+        allow create: if isOwner(uid) && notDeleting(uid) && openingWallet(request.resource.data) &&
           !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
-        allow update: if isOwner(uid) &&
+        allow update: if isOwner(uid) && notDeleting(uid) &&
           'lastOperationId' in request.resource.data &&
           (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
            hasFreshWalletOp(uid, request.resource.data.lastOperationId));
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /archivedWallets/{walletId} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validDigitalWalletId(walletId) &&
+        allow create: if isOwner(uid) && notDeleting(uid) && validDigitalWalletId(walletId) &&
           'lastOperationId' in request.resource.data &&
           hasFreshWalletOp(uid, request.resource.data.lastOperationId) &&
           getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.action == 'wallet_archive' &&
           getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.wallet == walletId;
-        allow delete: if isOwner(uid) && validDigitalWalletId(walletId) &&
+        allow delete: if isOwner(uid) && (isDeleting(uid) ||
+          (notDeleting(uid) && validDigitalWalletId(walletId) &&
           existsAfter(walletPath(uid)) &&
           'lastOperationId' in getAfter(walletPath(uid)).data &&
           hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
           getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
-          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId;
+          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId));
       }
 
       match /transactions/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) &&
+        allow create: if isOwner(uid) && notDeleting(uid) &&
           'lastOperationId' in request.resource.data &&
           validEntrySelf(request.resource.data, true) &&
           ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
@@ -633,7 +660,7 @@ service cloud.firestore {
             hasFreshWalletOp(uid, id) &&
             getAfter(walletOpPath(uid, id)).data.action == 'wallet_add' &&
             getAfter(walletOpPath(uid, id)).data.amountPaise > 0));
-        allow update: if isOwner(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
+        allow update: if isOwner(uid) && notDeleting(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
           (request.resource.data.keys().hasAny(['reversedByEntryId'])
             ? hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
               getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
@@ -643,22 +670,24 @@ service cloud.firestore {
               hasFreshOperation(uid, request.resource.data.lastOperationId) &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.action == 'edit' &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /operations/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && notDeleting(uid) && 'action' in request.resource.data &&
           request.resource.data.action in ['create', 'adjust', 'edit', 'reverse'] &&
           validLedgerOp(uid, id, request.resource.data);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /walletOps/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && notDeleting(uid) && 'action' in request.resource.data &&
           (request.resource.data.action == 'migrate_v2'
             ? validMigrateV2Op(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_add'
@@ -671,14 +700,15 @@ service cloud.firestore {
             ? validWalletArchiveOp(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_restore' &&
               validWalletRestoreOp(uid, id, request.resource.data));
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /reminders/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+        allow create: if isOwner(uid) && notDeleting(uid) && validReminderDoc(request.resource.data, id) &&
           request.resource.data.createdAt == request.time;
-        allow update: if isOwner(uid) && validReminderDoc(request.resource.data, id) &&
+        allow update: if isOwner(uid) && notDeleting(uid) && validReminderDoc(request.resource.data, id) &&
           request.resource.data.createdAt == resource.data.createdAt;
         allow delete: if isOwner(uid);
       }
@@ -686,14 +716,15 @@ service cloud.firestore {
       match /reminderOccurrences/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
-        allow update: if isOwner(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+        allow create: if isOwner(uid) && notDeleting(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
+        allow update: if isOwner(uid) && notDeleting(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debts/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+        allow create: if isOwner(uid) && notDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
           request.resource.data.keys().hasOnly(['schemaVersion', 'borrowerName', 'amountLentPaise',
             'repaidPaise', 'sourceWalletId', 'sourceWalletNameSnapshot', 'lentAt',
             'expectedRepaymentDay', 'note', 'reminderEnabled', 'reminderTimeMinutes',
@@ -711,7 +742,7 @@ service cloud.firestore {
           existsAfter(entryPath(uid, request.resource.data.entryId)) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && id.matches('db_[0-9a-f]{24}') &&
+        allow update: if isOwner(uid) && notDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'borrowerName', 'expectedRepaymentDay', 'note', 'reminderEnabled',
             'reminderTimeMinutes', 'repaidPaise', 'cancelled', 'updatedAt'
@@ -724,12 +755,13 @@ service cloud.firestore {
           request.resource.data.repaidPaise <= resource.data.amountLentPaise &&
           request.resource.data.cancelled is bool &&
           request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debtRepayments/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+        allow create: if isOwner(uid) && notDeleting(uid) && id.matches('[0-9a-f]{32}') &&
           request.resource.data.keys().hasOnly(['schemaVersion', 'debtId', 'amountPaise',
             'walletId', 'walletNameSnapshot', 'note', 'occurredAt', 'reversed',
             'createdAt', 'updatedAt']) &&
@@ -742,10 +774,11 @@ service cloud.firestore {
           existsAfter(entryPath(uid, id)) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && id.matches('[0-9a-f]{32}') &&
+        allow update: if isOwner(uid) && notDeleting(uid) && id.matches('[0-9a-f]{32}') &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed', 'updatedAt']) &&
           request.resource.data.reversed == true &&
           request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
     }
 

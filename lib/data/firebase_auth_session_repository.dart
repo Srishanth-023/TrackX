@@ -89,6 +89,27 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
   }
 
   @override
+  Future<void> deleteAuthUser() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw const OnboardingFailure(
+        'Sign in again to finish deleting your account.',
+      );
+    }
+    await _runAuth(
+      () => user.delete(),
+      onError: (error) {
+        if (error.code == 'requires-recent-login') {
+          return const OnboardingFailure(
+            'For security, confirm your account password again to complete deletion.',
+          );
+        }
+        return _failure(error.code);
+      },
+    );
+  }
+
+  @override
   Future<void> signOut() => _runAuth(() => _auth.signOut());
 
   OnboardingFailure _failure(String code) => OnboardingFailure(switch (code) {

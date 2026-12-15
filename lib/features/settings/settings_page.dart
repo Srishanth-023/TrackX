@@ -28,6 +28,7 @@ import 'app_updates.dart';
 import 'app_updates_section.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
+import 'legal_support_pages.dart';
 import 'notification_settings.dart';
 import 'support_development.dart';
 
@@ -68,6 +69,7 @@ class SettingsPage extends StatefulWidget {
     this.onFeatureTutorial,
     this.defaultWalletId,
     this.onDefaultWalletChanged,
+    this.onDeleteAccount,
   });
 
   final bool active;
@@ -105,6 +107,7 @@ class SettingsPage extends StatefulWidget {
   onFeatureTutorial;
   final String? defaultWalletId;
   final Future<void> Function(String?)? onDefaultWalletChanged;
+  final VoidCallback? onDeleteAccount;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -159,7 +162,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    if (kTrackXTestingStream) _buildInfo;
+    unawaited(_buildInfo);
     if (widget.active) {
       _profile = widget.readProfile?.call();
       _refreshWalletBalance();
@@ -874,6 +877,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 enabled: _canSignOut,
                 onTap: _canSignOut ? _signOut : null,
               ),
+            if (widget.onDeleteAccount case final deleteAccount?)
+              ListTile(
+                leading: const Icon(Icons.delete_forever_outlined),
+                title: const Text('Delete account'),
+                subtitle: const Text(
+                  'Permanently delete your TrackX account and data.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                iconColor: colors.error,
+                textColor: colors.error,
+                enabled: !widget.hasUnconfirmedOperation && !_clearing,
+                onTap: widget.hasUnconfirmedOperation || _clearing
+                    ? null
+                    : deleteAccount,
+              ),
           ],
         ),
         if (widget.notifications != null || widget.onCustomReminders != null)
@@ -929,6 +947,55 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+        _SettingsSection(
+          title: 'Support & legal',
+          children: [
+            ListTile(
+              leading: const Icon(Icons.help_outline_rounded),
+              title: const Text('Help, FAQ & support'),
+              subtitle: const Text('FAQ, bug reports & support links'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final info = await _buildInfo;
+                if (!context.mounted) return;
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => HelpSupportPage(
+                      environment: widget.environment,
+                      appVersion: info.version,
+                      buildNumber: info.build,
+                      onOpenAccountDeletion: widget.onDeleteAccount,
+                      onOpenExport:
+                          widget.financialExport == null ||
+                              widget.hasUnconfirmedOperation
+                          ? null
+                          : () => _openExport(widget.financialExport!),
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('About & legal'),
+              subtitle: const Text('Version, privacy, terms & licenses'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final info = await _buildInfo;
+                if (!context.mounted) return;
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => AboutTrackXPage(
+                      environment: widget.environment,
+                      appVersion: info.version,
+                      buildNumber: info.build,
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),

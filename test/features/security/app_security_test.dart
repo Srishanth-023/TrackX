@@ -60,60 +60,66 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  test('repository stores salted non-plaintext verifier, isolates accounts/streams, and enforces progressive cooldown across restarts', () async {
-    var now = DateTime(2026, 12, 7, 10, 0, 0);
-    final repo = InMemoryAppSecurityRepository(clock: () => now);
+  test(
+    'repository stores salted non-plaintext verifier, isolates accounts/streams, and enforces progressive cooldown across restarts',
+    () async {
+      var now = DateTime(2026, 12, 7, 10, 0, 0);
+      final repo = InMemoryAppSecurityRepository(clock: () => now);
 
-    await repo.setupPin('mock', 'uid-a', '135790');
-    await repo.setupPin('mock', 'uid-b', '135790');
-    await repo.setupPin('production', 'uid-a', '246801');
+      await repo.setupPin('mock', 'uid-a', '135790');
+      await repo.setupPin('mock', 'uid-b', '135790');
+      await repo.setupPin('production', 'uid-a', '246801');
 
-    final rawA = repo.debugRawStoredRecord('mock', 'uid-a')!;
-    final rawB = repo.debugRawStoredRecord('mock', 'uid-b')!;
-    expect(rawA, isNot(contains('135790')));
-    expect(rawA, isNot(equals(rawB)));
-    expect((await repo.verifyPin('mock', 'uid-a', '135790')).verified, isTrue);
-    expect(
-      (await repo.verifyPin('production', 'uid-a', '135790')).verified,
-      isFalse,
-    );
-    expect(
-      (await repo.verifyPin('production', 'uid-a', '246801')).verified,
-      isTrue,
-    );
+      final rawA = repo.debugRawStoredRecord('mock', 'uid-a')!;
+      final rawB = repo.debugRawStoredRecord('mock', 'uid-b')!;
+      expect(rawA, isNot(contains('135790')));
+      expect(rawA, isNot(equals(rawB)));
+      expect(
+        (await repo.verifyPin('mock', 'uid-a', '135790')).verified,
+        isTrue,
+      );
+      expect(
+        (await repo.verifyPin('production', 'uid-a', '135790')).verified,
+        isFalse,
+      );
+      expect(
+        (await repo.verifyPin('production', 'uid-a', '246801')).verified,
+        isTrue,
+      );
 
-    // Failed-attempt progressive cooldown: 5->30s, 6->60s, 7->300s, 8->900s.
-    for (var attempt = 1; attempt <= 4; attempt++) {
-      final r = await repo.verifyPin('mock', 'uid-a', '000000');
-      expect(r.verified, isFalse);
-      expect(r.failedAttempts, attempt);
-      expect(r.lockoutRemainingSeconds, 0);
-    }
+      // Failed-attempt progressive cooldown: 5->30s, 6->60s, 7->300s, 8->900s.
+      for (var attempt = 1; attempt <= 4; attempt++) {
+        final r = await repo.verifyPin('mock', 'uid-a', '000000');
+        expect(r.verified, isFalse);
+        expect(r.failedAttempts, attempt);
+        expect(r.lockoutRemainingSeconds, 0);
+      }
 
-    final fifth = await repo.verifyPin('mock', 'uid-a', '000000');
-    expect(fifth.failedAttempts, 5);
-    expect(fifth.lockoutRemainingSeconds, 30);
+      final fifth = await repo.verifyPin('mock', 'uid-a', '000000');
+      expect(fifth.failedAttempts, 5);
+      expect(fifth.lockoutRemainingSeconds, 30);
 
-    // Even the correct PIN is blocked while cooldown is active (simulating app restart).
-    final restartedController = AppSecurityController(
-      repository: repo,
-      clock: () => now,
-    );
-    await restartedController.bindAccount('mock', 'uid-a');
-    expect(restartedController.isLocked, isTrue);
-    expect(restartedController.state.lockoutRemainingSeconds, 30);
+      // Even the correct PIN is blocked while cooldown is active (simulating app restart).
+      final restartedController = AppSecurityController(
+        repository: repo,
+        clock: () => now,
+      );
+      await restartedController.bindAccount('mock', 'uid-a');
+      expect(restartedController.isLocked, isTrue);
+      expect(restartedController.state.lockoutRemainingSeconds, 30);
 
-    final blockedAttempt = await restartedController.unlockWithPin('135790');
-    expect(blockedAttempt.verified, isFalse);
-    expect(blockedAttempt.lockoutRemainingSeconds, 30);
-    expect(restartedController.isLocked, isTrue);
+      final blockedAttempt = await restartedController.unlockWithPin('135790');
+      expect(blockedAttempt.verified, isFalse);
+      expect(blockedAttempt.lockoutRemainingSeconds, 30);
+      expect(restartedController.isLocked, isTrue);
 
-    // Advance clock 31 seconds -> cooldown clears and valid PIN succeeds.
-    now = now.add(const Duration(seconds: 31));
-    final recovered = await restartedController.unlockWithPin('135790');
-    expect(recovered.verified, isTrue);
-    expect(restartedController.isLocked, isFalse);
-  });
+      // Advance clock 31 seconds -> cooldown clears and valid PIN succeeds.
+      now = now.add(const Duration(seconds: 31));
+      final recovered = await restartedController.unlockWithPin('135790');
+      expect(recovered.verified, isTrue);
+      expect(restartedController.isLocked, isFalse);
+    },
+  );
 
   testWidgets(
     'first-time security setup allows skipping once without re-prompting, and hides biometrics when unsupported',

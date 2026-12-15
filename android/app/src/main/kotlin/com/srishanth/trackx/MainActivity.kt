@@ -187,13 +187,13 @@ class MainActivity : FlutterFragmentActivity() {
                 @Suppress("DEPRECATION")
                 val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
                 result.success(mapOf("version" to info.versionName, "build" to build.toString()))
-            } else if (call.method == "installedUpdateInfo" && packageName == "com.srishanth.trackx") {
+            } else if (call.method == "installedUpdateInfo" && packageName == "com.srishanth.trackx" && !BuildConfig.TRACKX_PLAY_DISTRIBUTION) {
                 try {
                     result.success(readInstalledUpdateInfo(this))
                 } catch (_: Exception) {
                     result.error("package_info", "Installed package metadata is unavailable.", null)
                 }
-            } else if (call.method == "openReleaseDownload" && packageName == "com.srishanth.trackx") {
+            } else if (call.method == "openReleaseDownload" && packageName == "com.srishanth.trackx" && !BuildConfig.TRACKX_PLAY_DISTRIBUTION) {
                 openExternalBrowser(
                     call.arguments as? String,
                     Regex("""https://github\.com/Srishanth-023/TrackX/releases/download/[vV]?\d+\.\d+\.\d+(?:%2B[\w.-]+|\+[\w.-]+)?/TrackX-v\d+\.\d+\.\d+\.apk"""),
@@ -427,6 +427,10 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "clear" -> {
                         store.clear(projectId, uid, requireNotNull(call.argument<String>("payload")))
+                        result.success(null)
+                    }
+                    "clearAccount" -> {
+                        store.clearAccount(projectId, uid)
                         result.success(null)
                     }
                     else -> result.notImplemented()

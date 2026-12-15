@@ -211,10 +211,12 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
           'Android could not complete the file operation. Try again.';
       error = true;
     } on MissingPluginException {
-      message = 'The Android file service is unavailable. Reopen TrackX and try again.';
+      message =
+          'The Android file service is unavailable. Reopen TrackX and try again.';
       error = true;
     } on Exception {
-      message = 'TrackX couldn’t complete the operation. Check your connection and try again.';
+      message =
+          'TrackX couldn’t complete the operation. Check your connection and try again.';
       error = true;
     } finally {
       if (mounted) {
@@ -411,12 +413,12 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                   ),
                   title: Text(option.value),
                   selected: option.key == current,
-                  selectedColor: Theme.of(context)
-                      .colorScheme
-                      .onPrimaryContainer,
-                  selectedTileColor: Theme.of(context)
-                      .colorScheme
-                      .primaryContainer,
+                  selectedColor: Theme.of(
+                    context,
+                  ).colorScheme.onPrimaryContainer,
+                  selectedTileColor: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer,
                   trailing: option.key == current
                       ? const Icon(Icons.check_rounded)
                       : null,
@@ -465,9 +467,9 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     canPop: !_busy,
     child: Scaffold(
       appBar: AppBar(
-        toolbarHeight: MediaQuery.textScalerOf(context)
-            .scale(52)
-            .clamp(kToolbarHeight, double.infinity),
+        toolbarHeight: MediaQuery.textScalerOf(
+          context,
+        ).scale(52).clamp(kToolbarHeight, double.infinity),
         leading: IconButton(
           icon: const BackButtonIcon(),
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
@@ -623,7 +625,8 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                           } else if (!supported) {
                             primaryAction = const _ExportNotice(
                               icon: Icons.info_outline,
-                              message: 'Encrypted backups require Android 8 or newer.',
+                              message:
+                                  'Encrypted backups require Android 8 or newer.',
                             );
                           } else {
                             primaryAction = FilledButton.icon(

@@ -268,45 +268,48 @@ void main() {
     },
   );
 
-  test('MockFaultController simulates uncertain post-commit failure without duplicate mutation', () async {
-    final workspace = await MockWorkspace.open(_InMemoryMockStorage());
-    final uid = await workspace.createAccount(
-      'fault@example.test',
-      'faultpass123',
-    );
-    await workspace.initialize(uid, ProfileDraft('fault', 'Fault'));
+  test(
+    'MockFaultController simulates uncertain post-commit failure without duplicate mutation',
+    () async {
+      final workspace = await MockWorkspace.open(_InMemoryMockStorage());
+      final uid = await workspace.createAccount(
+        'fault@example.test',
+        'faultpass123',
+      );
+      await workspace.initialize(uid, ProfileDraft('fault', 'Fault'));
 
-    final faults = MockFaultController();
-    final pendingStore = _InMemoryPendingStore();
-    final ledger = RecoverableLedger(
-      FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
-      pendingStore,
-    );
-    final home = workspace.homeFor(uid);
+      final faults = MockFaultController();
+      final pendingStore = _InMemoryPendingStore();
+      final ledger = RecoverableLedger(
+        FaultInjectingLedgerRepository(workspace.ledgerFor(uid), faults),
+        pendingStore,
+      );
+      final home = workspace.homeFor(uid);
 
-    faults.nextCommitFault = MockCommitFault.failAfterCommitUncertain;
-    final intent = LedgerIntent(
-      operationId: LedgerIntent.newOperationId(),
-      kind: EntryKind.credit,
-      wallet: WalletKind.cash,
-      amountPaise: 5000,
-      note: 'Uncertain credit',
-      occurredAt: DateTime.utc(2026, 11, 29, 11),
-    );
-    await expectLater(
-      ledger.commit(intent),
-      throwsA(
-        isA<LedgerFailure>().having((e) => e.uncertain, 'uncertain', isTrue),
-      ),
-    );
-    expect(await ledger.loadPending(), isNotNull);
-    expect((await home.wallet.readBalance())?.cashPaise, 5000);
+      faults.nextCommitFault = MockCommitFault.failAfterCommitUncertain;
+      final intent = LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.cash,
+        amountPaise: 5000,
+        note: 'Uncertain credit',
+        occurredAt: DateTime.utc(2026, 11, 29, 11),
+      );
+      await expectLater(
+        ledger.commit(intent),
+        throwsA(
+          isA<LedgerFailure>().having((e) => e.uncertain, 'uncertain', isTrue),
+        ),
+      );
+      expect(await ledger.loadPending(), isNotNull);
+      expect((await home.wallet.readBalance())?.cashPaise, 5000);
 
-    // Replay the exact pending intent: must succeed idempotently without double-crediting.
-    await ledger.commit(intent);
-    expect(await ledger.loadPending(), isNull);
-    expect((await home.wallet.readBalance())?.cashPaise, 5000);
-  });
+      // Replay the exact pending intent: must succeed idempotently without double-crediting.
+      await ledger.commit(intent);
+      expect(await ledger.loadPending(), isNull);
+      expect((await home.wallet.readBalance())?.cashPaise, 5000);
+    },
+  );
 
   test('RecoverableLedger rejects corrupted pending payload safely', () async {
     final store = _InMemoryPendingStore()..payload = '{corrupted-json';

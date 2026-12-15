@@ -248,15 +248,7 @@ void main() {
             )
             .first,
       );
-      await tester.drag(
-        find
-            .descendant(
-              of: find.byType(SettingsPage),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-        const Offset(0, -150),
-      );
+      await tester.ensureVisible(find.text('Feature tutorials & quick start'));
       await tester.pumpAndSettle();
       expect(find.text('Help & tutorials'), findsOneWidget);
       expect(find.text('Application walkthrough'), findsOneWidget);

@@ -10,6 +10,7 @@ import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
 import 'core/app_reliability.dart';
 import 'data/app_recovery_store.dart';
+import 'data/firebase_account_deletion_repository.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
 import 'data/firebase_cloud.dart';
@@ -29,8 +30,12 @@ import 'features/wallets/default_wallet_preference.dart';
 @pragma('vm:entry-point')
 Future<void> trackxNotificationUpdate() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final updates = AppUpdates();
   const worker = MethodChannel('trackx/background-update');
+  if (kTrackXPlayDistribution) {
+    await worker.invokeMethod<void>('finish', const <String, Object?>{});
+    return;
+  }
+  final updates = AppUpdates();
   try {
     await updates.check();
     final release = updates.failure == null ? updates.release : null;
@@ -135,6 +140,7 @@ Future<AppDependencies> _initialize() async {
       remindersFor: workspace.remindersFor,
       debtsFor: workspace.debtsFor,
       exportFor: workspace.exportFor,
+      accountDeletion: workspace,
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
       seedSampleData: workspace.seedSampleEntriesForCurrent,
@@ -164,5 +170,6 @@ Future<AppDependencies> _initialize() async {
           environment: environment.name,
           reminders: FirebaseReminderRepository(firebase.firestore, uid),
         ),
+    accountDeletion: FirebaseAccountDeletionRepository(firebase.firestore),
   );
 }

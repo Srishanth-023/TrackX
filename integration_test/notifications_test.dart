@@ -34,7 +34,8 @@ void main() {
         expect(
           initial?['allowed'],
           true,
-          reason: 'Grant notification permission to the disposable Testing emulator first.',
+          reason:
+              'Grant notification permission to the disposable Testing emulator first.',
         );
         await setValue(first, 'enabled', true);
         await setValue(first, 'daily', true);

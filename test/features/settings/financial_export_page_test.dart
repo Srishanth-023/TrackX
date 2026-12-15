@@ -70,8 +70,9 @@ void main() {
       MaterialApp(
         theme: trackxTheme(Brightness.light),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
         home: FinancialExportPage(source: source, appVersion: '0.1.1+5'),

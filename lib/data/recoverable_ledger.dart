@@ -30,6 +30,16 @@ class AndroidPendingLedgerStore implements PendingLedgerStore {
   @override
   Future<void> clear(String payload) =>
       _channel.invokeMethod<void>('clear', {..._scope, 'payload': payload});
+
+  Future<void> clearAccount() async {
+    try {
+      await _channel.invokeMethod<void>('clearAccount', _scope);
+    } on MissingPluginException {
+      // Desktop/host widget runner has no Android pending-ledger storage.
+    } on PlatformException {
+      // Deletion cleanup continues even if local file was never created.
+    }
+  }
 }
 
 class RecoverableLedger implements LedgerRepository {
@@ -144,4 +154,11 @@ class RecoverableLedger implements LedgerRepository {
     LedgerCursor? after,
     int limit = 100,
   }) => _ledger.fetchPage(start: start, end: end, after: after, limit: limit);
+
+  Future<void> clearAccount() async {
+    final store = _store;
+    if (store is AndroidPendingLedgerStore) {
+      await store.clearAccount();
+    }
+  }
 }

@@ -182,7 +182,8 @@ void main() {
           expect(find.text(nickname), findsOneWidget);
           await tester.scrollUntilVisible(
             find.text('Buy me a coffee'),
-            120,
+            200,
+            maxScrolls: 80,
             scrollable: find.descendant(
               of: find.byKey(const PageStorageKey<String>('settings')),
               matching: find.byType(Scrollable),

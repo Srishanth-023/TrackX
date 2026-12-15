@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TrackX — Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #181a20;
+      --muted: #555b6b;
+      --accent: #3f51b5;
+      --border: #e2e5ef;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111318;
+        --card: #1a1d24;
+        --text: #eceef4;
+        --muted: #a4aabe;
+        --accent: #8c9eff;
+        --border: #2c313d;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 780px;
+      margin: 36px auto;
+      padding: 0 20px 48px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+    }
+    h1 { margin-top: 0; font-size: 1.85rem; }
+    h2 { margin-top: 28px; font-size: 1.15rem; }
+    p, li { color: var(--muted); }
+    a { color: var(--accent); }
+    .meta {
+      font-size: 0.92rem;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <article class="card">
+      <h1>Privacy Policy for TrackX</h1>
+      <div class="meta">
+        <strong>App:</strong> TrackX (<code>com.srishanth.trackx</code>)<br />
+        <strong>Developer:</strong> Srishanth<br />
+        <strong>Contact Email:</strong> <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a><br />
+        <strong>Effective Date:</strong> December 15, 2026
+      </div>
+
+      <h2>1. Information You Provide &amp; Account Data</h2>
+      <p>
+        When you create an account using Firebase Authentication, TrackX stores your Firebase User ID (UID) and email address
+        alongside information you explicitly enter in Cloud Firestore:
+      </p>
+      <ul>
+        <li>Profile fields: username, nickname, and currency preference (INR).</li>
+        <li>Manual Cash and Digital wallet names, icons, colors, and balances (including archived wallets).</li>
+        <li>Manual Credit, Debit, internal Transfer, Adjustment, and Reversal transaction records, notes, and timestamps.</li>
+        <li>Money lent and repayment tracking entries.</li>
+        <li>Custom and SIP reminder schedules and notification preferences.</li>
+      </ul>
+
+      <h2>2. Permissions &amp; Data TrackX Does Not Collect</h2>
+      <p>
+        TrackX does <strong>not</strong> access or collect SMS messages, call logs, bank/UPI account credentials, contacts,
+        location, camera, or microphone. TrackX does not include third-party advertising SDKs or behavioral analytics trackers.
+      </p>
+
+      <h2>3. On-Device Security &amp; Local Storage</h2>
+      <ul>
+        <li>Your optional 6-digit Application Lock PIN verifier, biometric Keystore references, and pending transaction retry payload are stored in Android app-private storage encrypted with Android Keystore AES-GCM.</li>
+        <li>Android cloud Auto Backup and device-to-device data extraction are disabled in the app manifest.</li>
+        <li>User-exported CSV, JSON, and passphrase-encrypted <code>.txbk</code> backup files are written via Android Storage Access Framework solely to the location you select.</li>
+      </ul>
+
+      <h2>4. Third-Party Service Providers</h2>
+      <p>
+        TrackX relies on Google Firebase (Firebase Authentication, Cloud Firestore, and Firebase App Check with Android Play Integrity)
+        to authenticate your account, synchronize your ledger over HTTPS/TLS, and enforce strict UID-scoped server access rules.
+      </p>
+
+      <h2>5. Data Retention &amp; Account Deletion</h2>
+      <p>
+        Your cloud account and ledger data remain stored while your account is active. You can permanently delete your TrackX account
+        and associated cloud/local data at any time in-app via <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>,
+        or follow our <a href="./delete-account.html">Account &amp; Data Deletion instructions</a> to request deletion via email without reinstalling the app.
+      </p>
+
+      <h2>6. Children’s Privacy</h2>
+      <p>
+        TrackX is not directed at children under 13 and does not knowingly collect personal information from children.
+      </p>
+
+      <h2>7. Contact</h2>
+      <p>
+        For privacy inquiries, support, or deletion requests, email
+        <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>.
+      </p>
+    </article>
+  </main>
+</body>
+</html>

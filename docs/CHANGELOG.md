@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Hardened Android release & Play Store readiness: disabled Android Auto Backup/device transfer (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml`), enabled R8 minification & resource shrinking (`proguard-rules.pro`), enabled Dart `--obfuscate --split-debug-info`, added 16 KB ELF page-alignment verification on APK & Play AAB (`scripts/trackx-build.ps1`), and gated off-Play GitHub APK update checks/notifications behind `TRACKX_DISTRIBUTION=play`.
+- Implemented Spark-compatible multi-step In-App Account Deletion (`AccountDeletionPage`, `FirebaseAccountDeletionRepository`, `SessionGate` interrupted-deletion recovery, and Firestore Rules write freeze via `users/{uid}/accountMeta/deletion` before bounded batch cleanup, local keystore/notification cleanup, and Firebase Auth deletion).
+- Added In-App Legal, Privacy & Support UI (`Privacy Policy`, `Terms & Conditions`, `Financial Disclaimer`, `Help & support` with FAQ and sanitized diagnostic copy, `About TrackX`, and Auth sign-in footer links; clearly marked owner review placeholders).
+- Added configurable Default Transaction Wallet preference (`DefaultWalletStorage` + Settings selector; Credit & Debit default to explicit wallet selection unless configured) and updated `scripts/trackx-build.ps1` Production version prompt to default to the latest release version.
+- Aligned CI/maintenance Flutter pin (`3.44.5` / Dart `3.12.2`) across GitHub Actions and `scripts/trackx-maintenance.ps1`, updated `rules-tests` tooling dependencies to resolve critical/high npm advisories (`0` critical, `0` high), and documented data inventory & SBOM (`docs/audit/PRIVACY_DATA_INVENTORY.md`, `docs/audit/SBOM_LICENSES.md`).
 - Replaced the startup arcs with two money tracks that converge into the supplied TrackX mark.
 - Added an isolated Android mock workspace with local auth, saved sessions, and a fully interactive account and ledger.
 - Added Cash ↔ Digital transfers, transfer previews and edits, and separate transfer reporting outside income and expenditure.

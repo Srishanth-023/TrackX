@@ -146,7 +146,8 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
           context,
           onSavePin: widget.controller.setupPinAndUnlock,
           title: 'Create fallback PIN',
-          subtitle: 'Set up a 6-digit PIN as a fallback before enabling biometric unlock.',
+          subtitle:
+              'Set up a 6-digit PIN as a fallback before enabling biometric unlock.',
           confirmSubtitle: 'Re-enter your fallback 6-digit PIN to confirm.',
         );
         if (!createdPin || !mounted) return;
@@ -232,7 +233,9 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
       final state = widget.controller.state;
       if (state.appLockEnabled) {
         final verified = await _verifyExisting(
-          hide ? 'Confirm your identity to hide app previews.' : 'Confirm your identity before showing app previews in recent apps.',
+          hide
+              ? 'Confirm your identity to hide app previews.'
+              : 'Confirm your identity before showing app previews in recent apps.',
         );
         if (!verified) return;
       }

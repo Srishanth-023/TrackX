@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TrackX — Account &amp; Data Deletion</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #181a20;
+      --muted: #555b6b;
+      --accent: #3f51b5;
+      --danger: #b3261e;
+      --border: #e2e5ef;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111318;
+        --card: #1a1d24;
+        --text: #eceef4;
+        --muted: #a4aabe;
+        --accent: #8c9eff;
+        --danger: #f2b8b5;
+        --border: #2c313d;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 780px;
+      margin: 36px auto;
+      padding: 0 20px 48px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+    }
+    h1 { margin-top: 0; font-size: 1.85rem; }
+    h2 { margin-top: 26px; font-size: 1.15rem; }
+    p, li { color: var(--muted); }
+    a { color: var(--accent); }
+    .cta {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 12px 18px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .note {
+      border-left: 3px solid var(--danger);
+      padding: 10px 14px;
+      margin: 18px 0;
+      background: rgba(179, 38, 30, 0.06);
+      border-radius: 0 8px 8px 0;
+    }
+    .meta {
+      font-size: 0.92rem;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <article class="card">
+      <h1>Delete Your TrackX Account &amp; Data</h1>
+      <div class="meta">
+        <strong>App:</strong> TrackX (<code>com.srishanth.trackx</code>)<br />
+        <strong>Developer:</strong> Srishanth &middot; <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>
+      </div>
+
+      <h2>Option 1 — Instant In-App Deletion (Recommended)</h2>
+      <ol>
+        <li>Open <strong>TrackX</strong> and sign in to the account you want to delete.</li>
+        <li>Go to <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>.</li>
+        <li>Review what will be removed, optionally create a CSV/JSON export or encrypted <code>.txbk</code> backup, verify your App Lock PIN/biometrics (if enabled) and your account password, and type <code>DELETE</code> to confirm.</li>
+      </ol>
+
+      <h2>Option 2 — Request Deletion Without the App (Web / Email)</h2>
+      <p>
+        If you have already uninstalled TrackX or cannot access the app on your device, you can submit an account deletion request by email
+        <strong>from the email address registered with your TrackX account</strong>:
+      </p>
+      <p>
+        <a class="cta" href="mailto:srishanth232007@gmail.com?subject=TrackX%20Account%20Deletion%20Request&amp;body=Please%20permanently%20delete%20my%20TrackX%20account%20and%20all%20associated%20cloud%20data.%0A%0ARegistered%20Account%20Email%3A%20%0AConfirmation%3A%20I%20understand%20this%20action%20is%20permanent%20and%20cannot%20be%20undone.">
+          Request Account Deletion via Email
+        </a>
+      </p>
+      <ol>
+        <li>Send the email from your registered TrackX account address to <strong>srishanth232007@gmail.com</strong> with subject <code>TrackX Account Deletion Request</code>.</li>
+        <li>To prevent unauthorized deletion, we will verify ownership via the registered email address before deleting the account.</li>
+        <li>Verified requests are permanently processed within <strong>7 business days</strong>.</li>
+      </ol>
+
+      <h2>Data Deleted vs. Data Retained</h2>
+      <ul>
+        <li><strong>Permanently deleted:</strong> Your Firebase Authentication account (UID &amp; email), user profile (username/nickname), active and archived wallets, financial transactions, receipts, operation records, debt &amp; repayment records, and custom/SIP reminders stored in Cloud Firestore.</li>
+        <li><strong>On-device data:</strong> In-app deletion also removes local App Lock PIN/Keystore secrets, pending retry records, reminder schedules, and app preferences. Uninstalling TrackX clears remaining app-private device storage.</li>
+        <li><strong>Not deleted automatically:</strong> Any CSV, JSON, or encrypted <code>.txbk</code> backup files you manually exported outside TrackX remain under your control on your device or cloud drive.</li>
+      </ul>
+
+      <div class="note">
+        <strong>Note:</strong> TrackX does not connect to banks or UPI accounts. Deleting your TrackX account only removes TrackX data and never affects external bank accounts or investments.
+      </div>
+
+      <p><a href="./privacy-policy.html">Read the TrackX Privacy Policy</a></p>
+    </article>
+  </main>
+</body>
+</html>

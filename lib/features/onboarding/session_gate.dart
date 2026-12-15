@@ -20,6 +20,8 @@ class SessionGate extends StatefulWidget {
     this.onDeviceSettings,
     this.resetMockPassword,
     this.onSessionChanged,
+    this.isDeletionPending,
+    this.deletionRecovery,
   });
 
   final AuthSessionRepository repository;
@@ -29,6 +31,8 @@ class SessionGate extends StatefulWidget {
   final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
   final ValueChanged<String?>? onSessionChanged;
+  final Future<bool> Function(String uid)? isDeletionPending;
+  final Widget Function(AuthSession session)? deletionRecovery;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -117,6 +121,10 @@ class _SessionGateState extends State<SessionGate> {
         home: (home) => widget.home(session, home),
         onDeviceSettings: widget.onDeviceSettings,
         initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
+        isDeletionPending: widget.isDeletionPending,
+        deletionRecovery: widget.deletionRecovery == null
+            ? null
+            : () => widget.deletionRecovery!(session),
       );
     },
   );
@@ -131,6 +139,8 @@ class _AccountGate extends StatefulWidget {
     required this.home,
     this.initialDraft,
     this.onDeviceSettings,
+    this.isDeletionPending,
+    this.deletionRecovery,
   });
 
   final String uid;
@@ -139,26 +149,41 @@ class _AccountGate extends StatefulWidget {
   final Widget Function(HomeViewModel home) home;
   final ProfileDraft? initialDraft;
   final VoidCallback? onDeviceSettings;
+  final Future<bool> Function(String uid)? isDeletionPending;
+  final Widget Function()? deletionRecovery;
 
   @override
   State<_AccountGate> createState() => _AccountGateState();
 }
 
 class _AccountGateState extends State<_AccountGate> {
-  late Future<bool> _ready = widget.accounts.isInitialized(widget.uid);
+  late Future<({bool initialized, bool deleting})> _ready = _check();
   late final HomeViewModel _home = widget.accounts.homeFor(widget.uid);
+
+  Future<({bool initialized, bool deleting})> _check() async {
+    final deleting =
+        await (widget.isDeletionPending?.call(widget.uid) ??
+            Future.value(false));
+    if (deleting) {
+      return (initialized: false, deleting: true);
+    }
+    final initialized = await widget.accounts.isInitialized(widget.uid);
+    return (initialized: initialized, deleting: false);
+  }
 
   Future<void> _finish(ProfileDraft draft) async {
     await widget.accounts.initialize(widget.uid, draft);
     if (mounted) {
       setState(() {
-        _ready = Future.value(true);
+        _ready = Future.value((initialized: true, deleting: false));
       });
     }
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<bool>(
+  Widget build(
+    BuildContext context,
+  ) => FutureBuilder<({bool initialized, bool deleting})>(
     future: _ready,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
@@ -170,10 +195,11 @@ class _AccountGateState extends State<_AccountGate> {
           message: switch (error) {
             OnboardingFailure(:final message) ||
             FirestoreFailure(:final message) => message,
-            _ => 'TrackX couldn’t load your profile. Check your connection and try again.',
+            _ =>
+              'TrackX couldn’t load your profile. Check your connection and try again.',
           },
           onRetry: () {
-            final ready = widget.accounts.isInitialized(widget.uid);
+            final ready = _check();
             setState(() {
               _ready = ready;
             });
@@ -182,7 +208,17 @@ class _AccountGateState extends State<_AccountGate> {
           onDeviceSettings: widget.onDeviceSettings,
         );
       }
-      if (snapshot.data == true) return widget.home(_home);
+      if (snapshot.data?.deleting == true) {
+        final recovery = widget.deletionRecovery;
+        if (recovery != null) return recovery();
+        return _SessionScreen(
+          message:
+              'Account deletion is currently in progress for this account.',
+          signOut: widget.signOut,
+          onDeviceSettings: widget.onDeviceSettings,
+        );
+      }
+      if (snapshot.data?.initialized == true) return widget.home(_home);
       return _ProfileSetup(
         initialDraft: widget.initialDraft,
         finish: _finish,
@@ -239,7 +275,8 @@ class _ProfileSetupState extends State<_ProfileSetup> {
     } on FirestoreFailure catch (failure) {
       error = failure.message;
     } on Exception {
-      error = 'TrackX couldn’t save your profile. Check your connection and try again.';
+      error =
+          'TrackX couldn’t save your profile. Check your connection and try again.';
     } finally {
       if (mounted) {
         setState(() {

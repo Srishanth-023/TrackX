@@ -17,6 +17,7 @@ class TrackXUpdateJob : JobService() {
     private val watchdog = Runnable { running?.let { finish(it) } }
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (BuildConfig.TRACKX_PLAY_DISTRIBUTION) return false
         val notifications = TrackXNotifications(this)
         val account = notifications.startBackgroundUpdate() ?: return false
         running = params

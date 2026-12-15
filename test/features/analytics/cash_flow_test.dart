@@ -23,40 +23,43 @@ LedgerEntry entry(
 );
 
 void main() {
-  test('general report processes 5,000 entries with exact totals and bounds', () async {
-    final anchor = reportingDate(2024, 3, 1, 12);
-    final window = reportWindow(ReportPeriod.general, anchor);
-    expect(window.start, reportingDate(2024, 2, 1));
-    expect(window.end, reportingDate(2024, 3, 2));
-    final fixtures = [
-      for (var i = 0; i < 10000; i++)
-        entry(
-          '$i',
-          i.isEven ? EntryKind.credit : EntryKind.debit,
-          WalletKind.digital,
-          i.isEven ? 125 : 100,
-          window.start,
-        ),
-    ];
-    final atLimit = _SyntheticPages(fixtures.take(5000).toList());
-    final timer = Stopwatch()..start();
-    final report = await loadCashFlow(atLimit, ReportPeriod.general, anchor);
-    timer.stop();
-    debugPrint(
-      'Synthetic 5,000-entry pagination and summary: ${timer.elapsedMicroseconds} us',
-    );
-    expect(report.creditPaise, 312500);
-    expect(report.digitalDebitPaise, 250000);
-    expect(report.netPaise, 62500);
-    expect(report.buckets, hasLength(30));
-    expect(atLimit.reads, 51);
-    final tenThousand = _SyntheticPages(fixtures);
-    await expectLater(
-      loadCashFlow(tenThousand, ReportPeriod.general, anchor),
-      throwsA(isA<LedgerFailure>()),
-    );
-    expect(tenThousand.reads, 51);
-  });
+  test(
+    'general report processes 5,000 entries with exact totals and bounds',
+    () async {
+      final anchor = reportingDate(2024, 3, 1, 12);
+      final window = reportWindow(ReportPeriod.general, anchor);
+      expect(window.start, reportingDate(2024, 2, 1));
+      expect(window.end, reportingDate(2024, 3, 2));
+      final fixtures = [
+        for (var i = 0; i < 10000; i++)
+          entry(
+            '$i',
+            i.isEven ? EntryKind.credit : EntryKind.debit,
+            WalletKind.digital,
+            i.isEven ? 125 : 100,
+            window.start,
+          ),
+      ];
+      final atLimit = _SyntheticPages(fixtures.take(5000).toList());
+      final timer = Stopwatch()..start();
+      final report = await loadCashFlow(atLimit, ReportPeriod.general, anchor);
+      timer.stop();
+      debugPrint(
+        'Synthetic 5,000-entry pagination and summary: ${timer.elapsedMicroseconds} us',
+      );
+      expect(report.creditPaise, 312500);
+      expect(report.digitalDebitPaise, 250000);
+      expect(report.netPaise, 62500);
+      expect(report.buckets, hasLength(30));
+      expect(atLimit.reads, 51);
+      final tenThousand = _SyntheticPages(fixtures);
+      await expectLater(
+        loadCashFlow(tenThousand, ReportPeriod.general, anchor),
+        throwsA(isA<LedgerFailure>()),
+      );
+      expect(tenThousand.reads, 51);
+    },
+  );
 
   test('abandoned reports stop requesting older pages', () async {
     final repository = _PageRepository();

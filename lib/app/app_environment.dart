@@ -13,6 +13,11 @@ const bool kTrackXTestingStream =
         String.fromEnvironment('TRACKX_ENV') == 'staging' ||
         String.fromEnvironment('TRACKX_STREAM') == 'testing');
 
+/// Compile-time distribution flag. Play Store builds set `TRACKX_DISTRIBUTION=play`
+/// to disable off-Play APK update checking and GitHub release downloads.
+const bool kTrackXPlayDistribution =
+    String.fromEnvironment('TRACKX_DISTRIBUTION') == 'play';
+
 enum AppEnvironment {
   mock,
   emulator,

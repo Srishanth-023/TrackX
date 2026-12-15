@@ -8,6 +8,7 @@ import '../core/app_reliability.dart';
 import '../data/app_recovery_store.dart';
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
+import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
@@ -110,6 +111,27 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _clearLocalAccountData({
+    required String uid,
+    required String scope,
+    LedgerRepository? ledger,
+  }) async {
+    TrackXDiagnostics.instance.clearTemporary();
+    if (ledger is RecoverableLedger) {
+      await ledger.clearAccount();
+    }
+    await widget.recoveryStore?.clearUiState();
+    final security = _security;
+    if (security != null) {
+      await security.unbindAccount();
+      await security.repository.clearScope(scope, uid);
+    }
+    await widget.tutorialStorage?.clear(scope, uid);
+    await widget.defaultWalletStorage?.clear(scope, uid);
+    await AccountNotifications(uid, scope).call<void>('clear');
+    await AccountNotifications.clearAccount();
+  }
+
   void _notifyHealthyIfNeeded() {
     if (_markedHealthy || widget.recoveryStore == null) return;
     _markedHealthy = true;
@@ -143,6 +165,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
     final dependencies = await widget.initialize();
     if (mounted &&
         !kTrackXTestingStream &&
+        !kTrackXPlayDistribution &&
         defaultTargetPlatform == TargetPlatform.android &&
         dependencies.environment == AppEnvironment.production) {
       final updates = _updates ??= AppUpdates();
@@ -367,6 +390,40 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                         onDeviceSettings: () =>
                             _openDeviceSettings(dependencies.environment),
                         resetMockPassword: dependencies.resetMockPassword,
+                        isDeletionPending:
+                            dependencies.accountDeletion?.isDeletionPending,
+                        deletionRecovery: dependencies.accountDeletion == null
+                            ? null
+                            : (session) {
+                                final scope =
+                                    dependencies.environment?.name ?? 'app';
+                                final uid = session.uid!;
+                                final ledger = dependencies.ledgerFor?.call(
+                                  uid,
+                                );
+                                return AccountDeletionPage(
+                                  uid: uid,
+                                  email: session.email,
+                                  appVersion: 'current',
+                                  sessions: onboarding.sessions,
+                                  deletionRepository:
+                                      dependencies.accountDeletion!,
+                                  security: _security,
+                                  financialExport: dependencies.exportFor?.call(
+                                    uid,
+                                  ),
+                                  resumePending: true,
+                                  onSignOut: () async {
+                                    await widget.recoveryStore?.clearUiState();
+                                    await onboarding.sessions.signOut();
+                                  },
+                                  onLocalCleanup: () => _clearLocalAccountData(
+                                    uid: uid,
+                                    scope: scope,
+                                    ledger: ledger,
+                                  ),
+                                );
+                              },
                         signInHelp: switch (dependencies.environment) {
                           AppEnvironment.mock when kDebugMode =>
                             'Mock workspace · local only. Sign in with demo@example.test / TrackX@1234 or create any @example.test account.',
@@ -404,6 +461,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                                 remindersFor: dependencies.remindersFor,
                                 debtsFor: dependencies.debtsFor,
                                 exportFor: dependencies.exportFor,
+                                accountDeletion: dependencies.accountDeletion,
                                 mockFaults: dependencies.mockFaults,
                                 seedSampleData: dependencies.seedSampleData,
                                 resetMockWorkspace:
@@ -439,6 +497,13 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                               tutorialScope:
                                   dependencies.environment?.name ?? 'app',
                               defaultWalletStorage: widget.defaultWalletStorage,
+                              onClearAccountLocalData: () =>
+                                  _clearLocalAccountData(
+                                    uid: session.uid!,
+                                    scope:
+                                        dependencies.environment?.name ?? 'app',
+                                    ledger: ledger,
+                                  ),
                             ),
                           );
 

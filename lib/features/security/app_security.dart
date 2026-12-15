@@ -215,6 +215,7 @@ abstract interface class AppSecurityRepository {
   );
   Future<void> applyWindowPrivacy({required bool secured});
   Future<void> cancelBiometrics();
+  Future<void> clearScope(String scope, String uid);
   Future<void> clearAllMockForTestingReset();
 }
 
@@ -375,6 +376,20 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
       // Host widget tests do not host BiometricPrompt.
     } on PlatformException {
       // Best-effort cancellation.
+    }
+  }
+
+  @override
+  Future<void> clearScope(String scope, String uid) async {
+    try {
+      await _channel.invokeMethod<void>('clearScope', {
+        'scope': scope,
+        'uid': uid,
+      });
+    } on MissingPluginException {
+      // Host widget tests do not host Android channels.
+    } on PlatformException {
+      // Best-effort account cleanup.
     }
   }
 
@@ -702,6 +717,12 @@ class InMemoryAppSecurityRepository implements AppSecurityRepository {
   @override
   Future<void> cancelBiometrics() async {
     biometricCancelCount += 1;
+  }
+
+  @override
+  Future<void> clearScope(String scope, String uid) async {
+    _entries.remove('$scope:$uid');
+    lastWindowPrivacySecured = false;
   }
 
   @override

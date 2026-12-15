@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
+import '../settings/legal_support_pages.dart';
 import 'account_setup.dart';
 import 'auth_session.dart';
 import 'auth_widgets.dart';
@@ -133,11 +134,13 @@ class _AuthLandingState extends State<AuthLanding> {
           final resetMockPassword = widget.resetMockPassword;
           if (resetMockPassword == null) {
             await widget.resetPassword(email);
-            status = 'If an account exists for that email, a password reset link has been sent.';
+            status =
+                'If an account exists for that email, a password reset link has been sent.';
           } else {
             await resetMockPassword(email, password);
             if (mounted) _password.clear();
-            status = 'Mock password updated. Go back to sign in with the new password.';
+            status =
+                'Mock password updated. Go back to sign in with the new password.';
           }
           isSuccess = true;
       }
@@ -357,22 +360,105 @@ class _AuthLandingState extends State<AuthLanding> {
                   ),
                 if (_mode == _AuthMode.signIn)
                   Center(
-                    child: TextButton(
-                      key: const ValueKey('auth-licenses'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      onPressed: _busy
-                          ? null
-                          : () => showLicensePage(
-                              context: context,
-                              applicationName: 'TrackX',
-                              applicationIcon: const TrackXLogo(size: 48),
-                            ),
-                      child: Text(
-                        'Open-source licenses',
-                        style: theme.textTheme.bodySmall,
-                      ),
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 4,
+                      runSpacing: 0,
+                      children: [
+                        TextButton(
+                          key: const ValueKey('auth-privacy'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            minimumSize: Size.zero,
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => const LegalDocumentPage(
+                                      document:
+                                          TrackXLegalDocument.privacyPolicy,
+                                    ),
+                                  ),
+                                ),
+                          child: Text(
+                            'Privacy',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('auth-terms'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            minimumSize: Size.zero,
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => const LegalDocumentPage(
+                                      document:
+                                          TrackXLegalDocument.termsConditions,
+                                    ),
+                                  ),
+                                ),
+                          child: Text(
+                            'Terms',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('auth-disclaimer'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            minimumSize: Size.zero,
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => const LegalDocumentPage(
+                                      document: TrackXLegalDocument
+                                          .financialDisclaimer,
+                                    ),
+                                  ),
+                                ),
+                          child: Text(
+                            'Disclaimer',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('auth-licenses'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            minimumSize: Size.zero,
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => showLicensePage(
+                                  context: context,
+                                  applicationName: 'TrackX',
+                                  applicationIcon: const TrackXLogo(size: 48),
+                                ),
+                          child: Text(
+                            'Open-source licenses',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],

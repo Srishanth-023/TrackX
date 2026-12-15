@@ -35,6 +35,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.srishanth.trackx"
         minSdk = flutter.minSdkVersion
@@ -66,6 +70,24 @@ android {
     val dartDefines = decodeDartDefines(project.findProperty("dart-defines")?.toString())
     val dartEnv = dartDefines["TRACKX_ENV"]?.trim()?.lowercase()
     val dartStream = dartDefines["TRACKX_STREAM"]?.trim()?.lowercase()
+    val dartDistribution = dartDefines["TRACKX_DISTRIBUTION"]?.trim()?.lowercase()
+    if (dartDistribution != null && dartDistribution.isNotEmpty() && dartDistribution !in setOf("play", "github")) {
+        error("Unsupported TRACKX_DISTRIBUTION '$dartDistribution'. Expected 'play' or 'github'.")
+    }
+    val playDistribution = dartDistribution == "play"
+    defaultConfig {
+        buildConfigField("boolean", "TRACKX_PLAY_DISTRIBUTION", playDistribution.toString())
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
     val testingTask = Regex("Dev(Debug|Profile|Release)?$")
     val productionTask = Regex("Production(Debug|Profile|Release)?$")
     val buildingTesting = requestedTasks.any { testingTask.containsMatchIn(it) }

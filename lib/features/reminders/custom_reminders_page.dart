@@ -339,8 +339,9 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _errorMessage(Object? error) => switch (error) {
@@ -418,7 +419,8 @@ class _CustomRemindersPageState extends State<CustomRemindersPage> {
                 ],
                 const FinanceHeading(
                   'Upcoming & recent schedule',
-                  description: 'Manual confirmation required — TrackX never debits a wallet automatically.',
+                  description:
+                      'Manual confirmation required — TrackX never debits a wallet automatically.',
                 ),
                 const SizedBox(height: TrackXSpace.s),
                 if (queue.isEmpty)

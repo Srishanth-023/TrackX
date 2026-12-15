@@ -11,6 +11,7 @@ import '../features/debts/debt_management_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
+import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/custom_reminders_page.dart';
@@ -68,6 +69,7 @@ class AppShell extends StatefulWidget {
     this.tutorialStorage,
     this.tutorialScope,
     this.defaultWalletStorage,
+    this.onClearAccountLocalData,
   });
 
   final AppDependencies dependencies;
@@ -90,6 +92,7 @@ class AppShell extends StatefulWidget {
   final TutorialStorage? tutorialStorage;
   final String? tutorialScope;
   final DefaultWalletStorage? defaultWalletStorage;
+  final Future<void> Function()? onClearAccountLocalData;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -777,6 +780,37 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               widget.defaultWalletStorage == null
                           ? null
                           : _setDefaultWallet,
+                      onDeleteAccount:
+                          widget.uid == null ||
+                              widget.sessions == null ||
+                              widget.dependencies.accountDeletion == null
+                          ? null
+                          : () {
+                              final uid = widget.uid!;
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) => AccountDeletionPage(
+                                    uid: uid,
+                                    email: widget.email,
+                                    appVersion: 'current',
+                                    sessions: widget.sessions!,
+                                    deletionRepository:
+                                        widget.dependencies.accountDeletion!,
+                                    security: widget.security,
+                                    financialExport: widget
+                                        .dependencies
+                                        .exportFor
+                                        ?.call(uid),
+                                    onSignOut: widget.signOut,
+                                    onLocalCleanup: () async {
+                                      await widget.onClearAccountLocalData
+                                          ?.call();
+                                      await AccountNotifications.clearAccount();
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
                       onSeedSampleData:
                           !kTrackXTestingStream ||
                               widget.dependencies.seedSampleData == null

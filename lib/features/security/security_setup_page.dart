@@ -48,7 +48,8 @@ class _SecuritySetupPageState extends State<SecuritySetupPage> {
           context,
           onSavePin: widget.controller.setupPinAndUnlock,
           title: 'Create fallback PIN',
-          subtitle: 'Step 1 of 2 · Create a 6-digit PIN as a fallback before enabling biometrics.',
+          subtitle:
+              'Step 1 of 2 · Create a 6-digit PIN as a fallback before enabling biometrics.',
           confirmSubtitle: 'Re-enter your fallback 6-digit PIN.',
         );
       }
@@ -62,10 +63,14 @@ class _SecuritySetupPageState extends State<SecuritySetupPage> {
       if (outcome == BiometricPromptOutcome.succeeded) return;
       setState(() {
         _message = switch (outcome) {
-          BiometricPromptOutcome.cancelled => 'Biometric setup was skipped. Your 6-digit PIN lock is active, and you can enable biometrics later in Settings.',
-          BiometricPromptOutcome.noneEnrolled => 'No fingerprint or face unlock is enrolled in Android Settings. Your 6-digit PIN lock is active.',
-          BiometricPromptOutcome.lockedOut => 'Biometrics are temporarily locked by Android. Your 6-digit PIN lock is active.',
-          _ => 'Biometrics couldn’t be enabled right now. Your 6-digit PIN lock is active.',
+          BiometricPromptOutcome.cancelled =>
+            'Biometric setup was skipped. Your 6-digit PIN lock is active, and you can enable biometrics later in Settings.',
+          BiometricPromptOutcome.noneEnrolled =>
+            'No fingerprint or face unlock is enrolled in Android Settings. Your 6-digit PIN lock is active.',
+          BiometricPromptOutcome.lockedOut =>
+            'Biometrics are temporarily locked by Android. Your 6-digit PIN lock is active.',
+          _ =>
+            'Biometrics couldn’t be enabled right now. Your 6-digit PIN lock is active.',
         };
       });
     } finally {

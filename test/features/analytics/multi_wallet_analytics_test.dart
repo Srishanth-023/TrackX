@@ -8,160 +8,167 @@ import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/wallets/wallets.dart';
 
 void main() {
-  test('summarize computes per-wallet breakdown, excludes transfers/adjustments/reversals, and supports wallet filtering', () {
-    const hdfc = 'dw_aaaa11112222';
-    const sbi = 'dw_bbbb33334444';
-    const archivedId = 'dw_cccc55556666';
-    final balance = WalletBalance(
-      cashPaise: 5000,
-      schemaVersion: 2,
-      digitalWallets: const [
-        DigitalWalletAccount(id: hdfc, name: 'HDFC Main', balancePaise: 12000),
-        DigitalWalletAccount(id: sbi, name: 'SBI Card', balancePaise: 3000),
-      ],
-      archivedWallets: const [
-        DigitalWalletAccount(
-          id: archivedId,
-          name: 'Old Bank',
-          balancePaise: 0,
-          archived: true,
+  test(
+    'summarize computes per-wallet breakdown, excludes transfers/adjustments/reversals, and supports wallet filtering',
+    () {
+      const hdfc = 'dw_aaaa11112222';
+      const sbi = 'dw_bbbb33334444';
+      const archivedId = 'dw_cccc55556666';
+      final balance = WalletBalance(
+        cashPaise: 5000,
+        schemaVersion: 2,
+        digitalWallets: const [
+          DigitalWalletAccount(
+            id: hdfc,
+            name: 'HDFC Main',
+            balancePaise: 12000,
+          ),
+          DigitalWalletAccount(id: sbi, name: 'SBI Card', balancePaise: 3000),
+        ],
+        archivedWallets: const [
+          DigitalWalletAccount(
+            id: archivedId,
+            name: 'Old Bank',
+            balancePaise: 0,
+            archived: true,
+          ),
+        ],
+      );
+
+      final window = reportWindow(
+        ReportPeriod.monthly,
+        DateTime.utc(2025, 8, 10),
+      );
+      final ts = DateTime.utc(2025, 8, 5, 10, 0);
+      final reversedId = LedgerIntent.newOperationId();
+      final reversalId = LedgerIntent.newOperationId();
+      final entries = <LedgerEntry>[
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.credit,
+          walletId: hdfc,
+          amountPaise: 10000,
+          note: 'Salary',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
         ),
-      ],
-    );
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.debit,
+          walletId: hdfc,
+          amountPaise: 2500,
+          note: 'SIP',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+        ),
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.debit,
+          walletId: sbi,
+          amountPaise: 1500,
+          note: 'Fuel',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+        ),
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.debit,
+          walletId: archivedId,
+          walletNameSnapshot: 'Old Bank',
+          amountPaise: 700,
+          note: 'Legacy fee',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+        ),
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.transfer,
+          walletId: hdfc,
+          destinationId: sbi,
+          amountPaise: 4000,
+          note: 'Transfer D2D',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+        ),
+        LedgerEntry(
+          id: LedgerIntent.newOperationId(),
+          kind: EntryKind.adjustment,
+          walletId: cashWalletId,
+          amountPaise: 5000,
+          adjustmentDirection: 1,
+          note: 'Opening cash',
+          occurredAt: ts,
+          revision: 0,
+        ),
+        LedgerEntry(
+          id: reversedId,
+          kind: EntryKind.debit,
+          walletId: cashWalletId,
+          amountPaise: 999,
+          note: 'Mistake',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+          reversedByEntryId: reversalId,
+        ),
+        LedgerEntry(
+          id: reversalId,
+          kind: EntryKind.reversal,
+          walletId: cashWalletId,
+          amountPaise: 999,
+          note: '',
+          occurredAt: ts,
+          revision: 0,
+          adjustmentDirection: 0,
+          reversesEntryId: reversedId,
+        ),
+      ];
 
-    final window = reportWindow(
-      ReportPeriod.monthly,
-      DateTime.utc(2025, 8, 10),
-    );
-    final ts = DateTime.utc(2025, 8, 5, 10, 0);
-    final reversedId = LedgerIntent.newOperationId();
-    final reversalId = LedgerIntent.newOperationId();
-    final entries = <LedgerEntry>[
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.credit,
-        walletId: hdfc,
-        amountPaise: 10000,
-        note: 'Salary',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-      ),
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.debit,
-        walletId: hdfc,
-        amountPaise: 2500,
-        note: 'SIP',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-      ),
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.debit,
+      final full = summarize(
+        ReportPeriod.monthly,
+        window,
+        entries,
+        balance: balance,
+      );
+      expect(full.creditPaise, 10000);
+      expect(full.debitPaise, 4700);
+      expect(full.cashDebitPaise, 0);
+      expect(full.digitalDebitPaise, 4700);
+      expect(full.transfers, 1);
+      expect(full.adjustments, 1);
+      expect(full.walletBreakdown.length, 4);
+
+      final hdfcStat = full.walletBreakdown.singleWhere(
+        (w) => w.walletId == hdfc,
+      );
+      expect(hdfcStat.creditPaise, 10000);
+      expect(hdfcStat.debitPaise, 2500);
+      expect(hdfcStat.netPaise, 7500);
+      expect(hdfcStat.transactionCount, 2);
+
+      final archivedStat = full.walletBreakdown.singleWhere(
+        (w) => w.walletId == archivedId,
+      );
+      expect(archivedStat.archived, isTrue);
+      expect(archivedStat.debitPaise, 700);
+
+      final sbiFiltered = summarize(
+        ReportPeriod.monthly,
+        window,
+        entries,
         walletId: sbi,
-        amountPaise: 1500,
-        note: 'Fuel',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-      ),
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.debit,
-        walletId: archivedId,
-        walletNameSnapshot: 'Old Bank',
-        amountPaise: 700,
-        note: 'Legacy fee',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-      ),
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.transfer,
-        walletId: hdfc,
-        destinationId: sbi,
-        amountPaise: 4000,
-        note: 'Transfer D2D',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-      ),
-      LedgerEntry(
-        id: LedgerIntent.newOperationId(),
-        kind: EntryKind.adjustment,
-        walletId: cashWalletId,
-        amountPaise: 5000,
-        adjustmentDirection: 1,
-        note: 'Opening cash',
-        occurredAt: ts,
-        revision: 0,
-      ),
-      LedgerEntry(
-        id: reversedId,
-        kind: EntryKind.debit,
-        walletId: cashWalletId,
-        amountPaise: 999,
-        note: 'Mistake',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-        reversedByEntryId: reversalId,
-      ),
-      LedgerEntry(
-        id: reversalId,
-        kind: EntryKind.reversal,
-        walletId: cashWalletId,
-        amountPaise: 999,
-        note: '',
-        occurredAt: ts,
-        revision: 0,
-        adjustmentDirection: 0,
-        reversesEntryId: reversedId,
-      ),
-    ];
-
-    final full = summarize(
-      ReportPeriod.monthly,
-      window,
-      entries,
-      balance: balance,
-    );
-    expect(full.creditPaise, 10000);
-    expect(full.debitPaise, 4700);
-    expect(full.cashDebitPaise, 0);
-    expect(full.digitalDebitPaise, 4700);
-    expect(full.transfers, 1);
-    expect(full.adjustments, 1);
-    expect(full.walletBreakdown.length, 4);
-
-    final hdfcStat = full.walletBreakdown.singleWhere(
-      (w) => w.walletId == hdfc,
-    );
-    expect(hdfcStat.creditPaise, 10000);
-    expect(hdfcStat.debitPaise, 2500);
-    expect(hdfcStat.netPaise, 7500);
-    expect(hdfcStat.transactionCount, 2);
-
-    final archivedStat = full.walletBreakdown.singleWhere(
-      (w) => w.walletId == archivedId,
-    );
-    expect(archivedStat.archived, isTrue);
-    expect(archivedStat.debitPaise, 700);
-
-    final sbiFiltered = summarize(
-      ReportPeriod.monthly,
-      window,
-      entries,
-      walletId: sbi,
-      balance: balance,
-    );
-    expect(sbiFiltered.creditPaise, 0);
-    expect(sbiFiltered.debitPaise, 1500);
-    expect(sbiFiltered.transfers, 1);
-  });
+        balance: balance,
+      );
+      expect(sbiFiltered.creditPaise, 0);
+      expect(sbiFiltered.debitPaise, 1500);
+      expect(sbiFiltered.transfers, 1);
+    },
+  );
 
   testWidgets(
     'MultiWalletDistributionCard & WalletComparisonCard render multi-wallet and empty zero states without overflow',

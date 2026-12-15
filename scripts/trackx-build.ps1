@@ -3,6 +3,8 @@ param(
     [Parameter(ParameterSetName = 'Production')][string]$Version,
     [Parameter(ParameterSetName = 'Production')][switch]$Yes,
     [Parameter(ParameterSetName = 'Production')][switch]$UnsignedVerification,
+    [Parameter(ParameterSetName = 'Production')]
+    [ValidateSet('both', 'github', 'play')][string]$Distribution = 'both',
     [Parameter(ParameterSetName = 'Testing')]
     [ValidateSet('mock', 'emulator', 'staging')][string]$Environment,
     [Parameter(ParameterSetName = 'Testing')][switch]$Usb,
@@ -255,6 +257,8 @@ function Resolve-TrackXFlutter([string]$Flutter, [string]$RepoRoot) {
         if ($cmd) { return $cmd.Source }
         throw "Flutter executable '$Flutter' was not found."
     }
+    $globalCmd = Get-Command 'flutter' -ErrorAction SilentlyContinue
+    if ($globalCmd) { return $globalCmd.Source }
     $localBat = Join-Path $RepoRoot '.trackx-tooling/flutter/bin/flutter.bat'
     if ($env:OS -eq 'Windows_NT' -and (Test-Path -LiteralPath $localBat -PathType Leaf)) {
         return $localBat
@@ -263,9 +267,61 @@ function Resolve-TrackXFlutter([string]$Flutter, [string]$RepoRoot) {
     if ($env:OS -ne 'Windows_NT' -and (Test-Path -LiteralPath $localSh -PathType Leaf)) {
         return $localSh
     }
-    $globalCmd = Get-Command 'flutter' -ErrorAction SilentlyContinue
-    if ($globalCmd) { return $globalCmd.Source }
     throw 'Flutter SDK executable was not found on PATH or in .trackx-tooling/flutter.'
+}
+
+function Test-TrackXZip16KbElfAlignment([string]$ArchivePath, [string]$EntryPattern) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    $checked = 0
+    try {
+        $entries = @($zip.Entries | Where-Object { $_.FullName -match $EntryPattern })
+        if ($entries.Count -eq 0) {
+            throw "No shared libraries matched '$EntryPattern' in '$ArchivePath'."
+        }
+        foreach ($entry in $entries) {
+            $stream = $entry.Open()
+            $ms = New-Object IO.MemoryStream
+            try {
+                $stream.CopyTo($ms)
+                $bytes = $ms.ToArray()
+            } finally {
+                $stream.Dispose()
+                $ms.Dispose()
+            }
+            if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x7f -or $bytes[1] -ne 0x45 -or $bytes[2] -ne 0x4c -or $bytes[3] -ne 0x46) {
+                throw "Native library '$($entry.FullName)' in '$ArchivePath' is not a valid ELF binary."
+            }
+            if ($bytes[4] -ne 2 -or $bytes[5] -ne 1) {
+                throw "Native library '$($entry.FullName)' in '$ArchivePath' must be little-endian ELF64."
+            }
+            $phoff = [BitConverter]::ToUInt64($bytes, 32)
+            $phentsize = [BitConverter]::ToUInt16($bytes, 54)
+            $phnum = [BitConverter]::ToUInt16($bytes, 56)
+            if ($phentsize -lt 56 -or $phnum -eq 0 -or ($phoff + [uint64]$phentsize * [uint64]$phnum) -gt [uint64]$bytes.Length) {
+                throw "Native library '$($entry.FullName)' has corrupt ELF program headers."
+            }
+            $loadCount = 0
+            for ($i = 0; $i -lt $phnum; $i++) {
+                $offset = [int]($phoff + [uint64]$i * [uint64]$phentsize)
+                $pType = [BitConverter]::ToUInt32($bytes, $offset)
+                if ($pType -eq 1) {
+                    $loadCount++
+                    $pAlign = [BitConverter]::ToUInt64($bytes, $offset + 48)
+                    if ($pAlign -lt 16384 -or ($pAlign % 16384) -ne 0) {
+                        throw "Native library '$($entry.FullName)' PT_LOAD alignment ($pAlign) is incompatible with Android 16 KB page size."
+                    }
+                }
+            }
+            if ($loadCount -eq 0) {
+                throw "Native library '$($entry.FullName)' has no PT_LOAD segments."
+            }
+            $checked++
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    return $checked
 }
 
 function Validate-TrackXClientOptions([string]$ClientOptionsPath, [string]$Environment) {
@@ -477,9 +533,20 @@ function Verify-TrackXProductionBuildFolder([string]$BuildFolder, [string]$Versi
         (Get-FileHash -LiteralPath $apkFull).Hash.ToLowerInvariant() -cne [string]$meta.sha256) {
         throw "Production APK integrity check failed for $apkFull."
     }
-    $expectedSumLine = "$($meta.sha256)  $apkName"
-    $actualSums = ((Get-Content -LiteralPath $sumsPath) -join "`n").Trim()
-    if ($expectedSumLine -cne $actualSums) {
+    if ($meta.PSObject.Properties['bundleFile'] -and $meta.bundleFile) {
+        $aabName = [string]$meta.bundleFile
+        $aabFull = Join-Path $BuildFolder $aabName
+        if (!(Test-Path -LiteralPath $aabFull -PathType Leaf) -or
+            (Get-Item -LiteralPath $aabFull).Length -ne [long]$meta.bundleSizeBytes -or
+            (Get-FileHash -LiteralPath $aabFull).Hash.ToLowerInvariant() -cne [string]$meta.bundleSha256) {
+            throw "Production AAB integrity check failed for $aabFull."
+        }
+        $expectedSums = (@("$($meta.bundleSha256)  $aabName", "$($meta.sha256)  $apkName") | Sort-Object) -join "`n"
+    } else {
+        $expectedSums = "$($meta.sha256)  $apkName"
+    }
+    $actualSums = (((Get-Content -LiteralPath $sumsPath) -join "`n") -replace "`r`n", "`n").Trim()
+    if ($expectedSums -cne $actualSums) {
         throw "SHA256SUMS.txt disagrees with metadata.json in $BuildFolder."
     }
     if ($meta.verification -cne 'artifact-checks-passed' -or $meta.signing -cne 'signed' -or $meta.productionReady -ne $true) {
@@ -1261,14 +1328,30 @@ try {
     New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
     $buildLock = [IO.File]::Open((Join-Path $buildDir '.trackx-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 
-    $arguments = @(
-        'build', 'apk', '--flavor', 'production', '--release',
+    $debugInfoRoot = Join-Path $buildDir "debug-info/v$Version-b$buildNumber"
+    New-Item -ItemType Directory -Force -Path $debugInfoRoot | Out-Null
+    $apkDebugInfoDir = Join-Path $debugInfoRoot 'apk'
+    $aabDebugInfoDir = Join-Path $debugInfoRoot 'aab'
+    New-Item -ItemType Directory -Force -Path $apkDebugInfoDir, $aabDebugInfoDir | Out-Null
+
+    $baseProductionArgs = @(
+        '--flavor', 'production', '--release',
         '--target-platform', 'android-arm64',
+        '--obfuscate',
         '--build-name', $Version,
         '--build-number', $buildNumber.ToString(),
         '--dart-define=TRACKX_STREAM=production',
         '--dart-define=TRACKX_ENV=production'
     ) + $clientDefines
+    $apkArguments = @('build', 'apk') + $baseProductionArgs + @(
+        '--dart-define=TRACKX_DISTRIBUTION=github',
+        "--split-debug-info=$apkDebugInfoDir"
+    )
+    $buildPlayBundle = ($Distribution -in @('both', 'play'))
+    $aabArguments = @('build', 'appbundle') + $baseProductionArgs + @(
+        '--dart-define=TRACKX_DISTRIBUTION=play',
+        "--split-debug-info=$aabDebugInfoDir"
+    )
 
     $buildEnvironment = @{}
     $previousEnvironment = @{}
@@ -1278,6 +1361,13 @@ try {
     }
     if ($UnsignedVerification) { $buildEnvironment.TRACKX_SIGN_RELEASE = 'false' }
     if ($tools.WindowsHost) { $buildEnvironment.DEBUG = $null }
+
+    $preApkPath = Join-Path $root 'build/app/outputs/flutter-apk/app-production-release.apk'
+    $preAabPath = Join-Path $root 'build/app/outputs/bundle/productionRelease/app-production-release.aab'
+    Remove-Item -LiteralPath $preApkPath -Force -ErrorAction SilentlyContinue
+    if ($buildPlayBundle) {
+        Remove-Item -LiteralPath $preAabPath -Force -ErrorAction SilentlyContinue
+    }
 
     $started = [DateTime]::UtcNow
     $exitCode = 4
@@ -1293,8 +1383,13 @@ try {
             $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $buildEnvironment[$name], 'Process')
         }
-        & $resolvedFlutter @arguments
-        if ($LASTEXITCODE -ne 0) { throw "Flutter Production build failed with exit code $LASTEXITCODE." }
+        & $resolvedFlutter @apkArguments
+        if ($LASTEXITCODE -ne 0) { throw "Flutter Production APK build failed with exit code $LASTEXITCODE." }
+        if ($buildPlayBundle) {
+            Write-Host '[3/5] Building Play Store production App Bundle (AAB)...'
+            & $resolvedFlutter @aabArguments
+            if ($LASTEXITCODE -ne 0) { throw "Flutter Production AAB build failed with exit code $LASTEXITCODE." }
+        }
     } finally {
         foreach ($name in $previousEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], 'Process')
@@ -1338,6 +1433,49 @@ try {
     }
     if ($info.emulatorNetworkConfig -or $info.emulatorMarkersInAot -or $info.mockImplementationPresent) {
         throw 'Production APK isolation check failed: mock, testing, or emulator markers detected.'
+    }
+    $apkAlignedCount = Test-TrackXZip16KbElfAlignment $builtApk.FullName '^lib/arm64-v8a/[^/]+\.so$'
+
+    $builtAab = $null
+    $aabHash = $null
+    $aabAlignedCount = 0
+    if ($buildPlayBundle) {
+        $builtAabPath = Join-Path $root 'build/app/outputs/bundle/productionRelease/app-production-release.aab'
+        if (!(Test-Path -LiteralPath $builtAabPath -PathType Leaf)) {
+            throw "Expected production AAB not found at $builtAabPath."
+        }
+        $builtAab = Get-Item -LiteralPath $builtAabPath
+        if ($builtAab.LastWriteTimeUtc -lt $started.AddSeconds(-2)) {
+            throw "Flutter did not produce a fresh AAB at $builtAabPath."
+        }
+        $aabZip = [IO.Compression.ZipFile]::OpenRead($builtAab.FullName)
+        try {
+            $aabAbis = @($aabZip.Entries | Where-Object FullName -Match '^base/lib/[^/]+/[^/]+\.so$' | ForEach-Object { $_.FullName.Split('/')[2] } | Sort-Object -Unique)
+            if (($aabAbis -join ',') -cne 'arm64-v8a') {
+                throw "Production AAB must package arm64-v8a only (found '$($aabAbis -join ',')')."
+            }
+            $aabAot = @($aabZip.Entries | Where-Object FullName -Match '^base/lib/arm64-v8a/libapp\.so$')
+            if ($aabAot.Count -ne 1) { throw "Production AAB is missing base/lib/arm64-v8a/libapp.so." }
+            $aabText = Get-TrackXZipText $aabAot[0]
+            if ($aabText -match '10\.0\.2\.2|127\.0\.0\.1|TRACKX_EMULATOR_USB|demo-trackx|FIRESTORE_EMULATOR_HOST|FIREBASE_AUTH_EMULATOR_HOST') {
+                throw 'Production AAB isolation check failed: emulator markers detected in AOT.'
+            }
+            if ($aabText -match 'trackx/mock-workspace|sample@example\.test|demo@example\.test|TrackX@1234|trackx-local-mock-v1|MockFaultController|MockWorkspace') {
+                throw 'Production AAB isolation check failed: mock markers detected in AOT.'
+            }
+            if ($aabText -match 'github\.com/Srishanth-023/TrackX/releases') {
+                throw 'Play Store AAB must not include off-Play GitHub APK update URLs.'
+            }
+            foreach ($dex in $aabZip.Entries | Where-Object FullName -Match '^base/dex/classes\d*\.dex$') {
+                if ((Get-ZipTextSafe $dex) -match 'trackx/mock-workspace|trackx-local-mock-v1|MockWorkspaceStorage') {
+                    throw 'Production AAB isolation check failed: mock classes detected in DEX.'
+                }
+            }
+        } finally {
+            $aabZip.Dispose()
+        }
+        $aabAlignedCount = Test-TrackXZip16KbElfAlignment $builtAab.FullName '^base/lib/arm64-v8a/[^/]+\.so$'
+        $aabHash = (Get-FileHash -LiteralPath $builtAab.FullName).Hash.ToLowerInvariant()
     }
 
     if ($UnsignedVerification) {
@@ -1424,7 +1562,30 @@ try {
             throw "Archived APK verification failed at $stagedApkPath."
         }
 
-        Write-TrackXText (Join-Path $stagingBuildFolder 'SHA256SUMS.txt') "$sourceHash  $artifactName"
+        $bundleArtifactName = $null
+        $checksumLines = @("$sourceHash  $artifactName")
+        if ($builtAab -and $aabHash) {
+            $bundleArtifactName = "TrackX-v$Version.aab"
+            $stagedAabPath = Join-Path $stagingBuildFolder $bundleArtifactName
+            [IO.File]::Copy($builtAab.FullName, $stagedAabPath, $false)
+            if ((Get-Item -LiteralPath $stagedAabPath).Length -ne $builtAab.Length -or
+                (Get-FileHash -LiteralPath $stagedAabPath).Hash.ToLowerInvariant() -cne $aabHash) {
+                throw "Archived AAB verification failed at $stagedAabPath."
+            }
+            $checksumLines += "$aabHash  $bundleArtifactName"
+        }
+
+        $stagedSymbolsDir = Join-Path $stagingBuildFolder 'debug-symbols'
+        New-Item -ItemType Directory -Force -Path $stagedSymbolsDir | Out-Null
+        if (Test-Path -LiteralPath $debugInfoRoot -PathType Container) {
+            Copy-Item -LiteralPath (Join-Path $debugInfoRoot '*') -Destination $stagedSymbolsDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        $r8Mapping = Join-Path $root 'build/app/outputs/mapping/productionRelease/mapping.txt'
+        if (Test-Path -LiteralPath $r8Mapping -PathType Leaf) {
+            Copy-Item -LiteralPath $r8Mapping -Destination (Join-Path $stagedSymbolsDir 'mapping.txt') -Force
+        }
+
+        Write-TrackXText (Join-Path $stagingBuildFolder 'SHA256SUMS.txt') (($checksumLines | Sort-Object) -join "`n")
 
         $notesContent = New-TrackXProductionReleaseNotes `
             -RepoRoot $root `
@@ -1448,6 +1609,9 @@ try {
             buildNumber = $buildNumber
             suggestedTag = $suggestedTag
             artifactFile = $artifactName
+            bundleFile = $bundleArtifactName
+            bundleSizeBytes = $(if ($builtAab) { $builtAab.Length } else { $null })
+            bundleSha256 = $aabHash
             applicationId = $info.applicationId
             appLabel = $info.appLabel
             firebaseEnvironment = 'production'
@@ -1455,6 +1619,9 @@ try {
             minimumSdk = $info.minimumSdk
             architectures = @($info.architectures)
             debuggable = $false
+            obfuscated = $true
+            elf16KbAligned = $true
+            elfLibrariesAligned = @($apkAlignedCount, $aabAlignedCount)
             signing = $info.signing
             certificateSha256 = $info.certificateSha256
             sizeBytes = $builtApk.Length

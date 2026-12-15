@@ -2,6 +2,7 @@ import '../data/fake_repositories.dart';
 import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
+import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/reminders.dart';
@@ -19,6 +20,7 @@ class AppDependencies {
     this.remindersFor,
     this.debtsFor,
     this.exportFor,
+    this.accountDeletion,
     this.environment,
     this.resetMockPassword,
     this.mockFaults,
@@ -35,6 +37,7 @@ class AppDependencies {
     ReminderRepository Function(String uid)? remindersFor,
     DebtRepository Function(String uid)? debtsFor,
     FinancialExport Function(String uid)? exportFor,
+    AccountDeletionRepository? accountDeletion,
     Future<void> Function(String, String)? resetMockPassword,
     Object? mockFaults,
     Future<int> Function()? seedSampleData,
@@ -52,6 +55,7 @@ class AppDependencies {
       remindersFor: remindersFor,
       debtsFor: debtsFor,
       exportFor: exportFor,
+      accountDeletion: accountDeletion,
       environment: environment,
       resetMockPassword: resetMockPassword,
       mockFaults: mockFaults,
@@ -69,6 +73,7 @@ class AppDependencies {
   final ReminderRepository Function(String uid)? remindersFor;
   final DebtRepository Function(String uid)? debtsFor;
   final FinancialExport Function(String uid)? exportFor;
+  final AccountDeletionRepository? accountDeletion;
   final AppEnvironment? environment;
   final Future<void> Function(String, String)? resetMockPassword;
   final Object? mockFaults;
