@@ -323,77 +323,81 @@ void main() {
     },
   );
 
-  testWidgets('appears only in Settings, never as intrusive Home prompts', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: trackxTheme(Brightness.light),
-        home: AppShell(
-          dependencies: const AppDependencies(
-            home: HomeViewModel(
-              wallet: FakeWalletRepository(
-                WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+  testWidgets(
+    'appears only in Settings, never as intrusive Home prompts',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: AppShell(
+            dependencies: const AppDependencies(
+              home: HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+                ),
+                profile: FakeProfileRepository('Sam'),
               ),
-              profile: FakeProfileRepository('Sam'),
+              hasSampleData: false,
+              environment: AppEnvironment.production,
             ),
-            hasSampleData: false,
-            environment: AppEnvironment.production,
+            readProfile: () async => ProfileDraft('owner', 'Sam'),
           ),
-          readProfile: () async => ProfileDraft('owner', 'Sam'),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Buy me a coffee'), findsNothing);
-    expect(find.text('Enjoying TrackX?'), findsNothing);
+      expect(find.text('Buy me a coffee'), findsNothing);
+      expect(find.text('Enjoying TrackX?'), findsNothing);
 
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Buy me a coffee'),
-      250,
-      scrollable: find.descendant(
-        of: find.byKey(const PageStorageKey<String>('settings')),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Support development'), findsOneWidget);
-    expect(find.text('Buy me a coffee'), findsOneWidget);
-  }, skip: kTrackXPlayDistribution);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Buy me a coffee'),
+        250,
+        scrollable: find.descendant(
+          of: find.byKey(const PageStorageKey<String>('settings')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Support development'), findsOneWidget);
+      expect(find.text('Buy me a coffee'), findsOneWidget);
+    },
+    skip: kTrackXPlayDistribution,
+  );
 
-  testWidgets('Play builds omit the support section from Settings', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: trackxTheme(Brightness.light),
-        home: AppShell(
-          dependencies: const AppDependencies(
-            home: HomeViewModel(
-              wallet: FakeWalletRepository(
-                WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+  testWidgets(
+    'Play builds omit the support section from Settings',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: AppShell(
+            dependencies: const AppDependencies(
+              home: HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+                ),
+                profile: FakeProfileRepository('Sam'),
               ),
-              profile: FakeProfileRepository('Sam'),
+              hasSampleData: false,
+              environment: AppEnvironment.production,
             ),
-            hasSampleData: false,
-            environment: AppEnvironment.production,
+            readProfile: () async => ProfileDraft('owner', 'Sam'),
           ),
-          readProfile: () async => ProfileDraft('owner', 'Sam'),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
-    await tester.pumpAndSettle();
-    await tester.drag(
-      find.byKey(const PageStorageKey<String>('settings')),
-      const Offset(0, -3000),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Support development'), findsNothing);
-    expect(find.text('Buy me a coffee'), findsNothing);
-  }, skip: !kTrackXPlayDistribution);
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const PageStorageKey<String>('settings')),
+        const Offset(0, -3000),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Support development'), findsNothing);
+      expect(find.text('Buy me a coffee'), findsNothing);
+    },
+    skip: !kTrackXPlayDistribution,
+  );
 }
