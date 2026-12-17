@@ -241,6 +241,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls.length, 2);
     },
+    skip: kTrackXPlayDistribution,
   );
 
   testWidgets(
@@ -361,5 +362,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Support development'), findsOneWidget);
     expect(find.text('Buy me a coffee'), findsOneWidget);
-  });
+  }, skip: kTrackXPlayDistribution);
+
+  testWidgets('Play builds omit the support section from Settings', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: trackxTheme(Brightness.light),
+        home: AppShell(
+          dependencies: const AppDependencies(
+            home: HomeViewModel(
+              wallet: FakeWalletRepository(
+                WalletBalance(cashPaise: 1000, digitalPaise: 2000),
+              ),
+              profile: FakeProfileRepository('Sam'),
+            ),
+            hasSampleData: false,
+            environment: AppEnvironment.production,
+          ),
+          readProfile: () async => ProfileDraft('owner', 'Sam'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const PageStorageKey<String>('settings')),
+      const Offset(0, -3000),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Support development'), findsNothing);
+    expect(find.text('Buy me a coffee'), findsNothing);
+  }, skip: !kTrackXPlayDistribution);
 }

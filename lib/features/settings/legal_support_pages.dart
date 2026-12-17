@@ -374,7 +374,7 @@ const List<(String, String)> _termsSections = [
   ),
   (
     'Developer contact & governing terms',
-    'TrackX is published by Srishanth. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
+    'TrackX is developed by Srishanth and published by mecxn utilities. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
   ),
 ];
 

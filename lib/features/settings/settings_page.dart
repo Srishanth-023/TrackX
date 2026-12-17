@@ -1003,10 +1003,12 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),
         ],
-        SupportDevelopmentSection(
-          config: widget.supportConfig,
-          launch: widget.openSupportUpi,
-        ),
+        // Play builds omit the external UPI tip link until the listing is approved.
+        if (!kTrackXPlayDistribution)
+          SupportDevelopmentSection(
+            config: widget.supportConfig,
+            launch: widget.openSupportUpi,
+          ),
         if (kTrackXTestingStream)
           _SettingsSection(
             title: 'Testing diagnostics',

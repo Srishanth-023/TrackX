@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
+import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/app_shell.dart';
 import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/data/fake_repositories.dart';
@@ -180,17 +181,20 @@ void main() {
           await select('Settings');
           expect(find.text(username), findsOneWidget);
           expect(find.text(nickname), findsOneWidget);
-          await tester.scrollUntilVisible(
-            find.text('Buy me a coffee'),
-            200,
-            maxScrolls: 80,
-            scrollable: find.descendant(
-              of: find.byKey(const PageStorageKey<String>('settings')),
-              matching: find.byType(Scrollable),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(find.text('Support development'), findsOneWidget);
+          // The UPI tip is hidden in the Play distribution by design.
+          if (!kTrackXPlayDistribution) {
+            await tester.scrollUntilVisible(
+              find.text('Buy me a coffee'),
+              200,
+              maxScrolls: 80,
+              scrollable: find.descendant(
+                of: find.byKey(const PageStorageKey<String>('settings')),
+                matching: find.byType(Scrollable),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('Support development'), findsOneWidget);
+          }
           expect(tester.takeException(), isNull);
         },
       );

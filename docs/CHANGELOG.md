@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Google Play submission pack (`docs/play/`), hid the voluntary UPI support section in Play builds (`TRACKX_DISTRIBUTION=play`), and updated publisher, 18+ and support-link wording in the policy pages and in-app Terms.
 - Hardened Android release & Play Store readiness: disabled Android Auto Backup/device transfer (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml`), enabled R8 minification & resource shrinking (`proguard-rules.pro`), enabled Dart `--obfuscate --split-debug-info`, added 16 KB ELF page-alignment verification on APK & Play AAB (`scripts/trackx-build.ps1`), and gated off-Play GitHub APK update checks/notifications behind `TRACKX_DISTRIBUTION=play`.
 - Implemented Spark-compatible multi-step In-App Account Deletion (`AccountDeletionPage`, `FirebaseAccountDeletionRepository`, `SessionGate` interrupted-deletion recovery, and Firestore Rules write freeze via `users/{uid}/accountMeta/deletion` before bounded batch cleanup, local keystore/notification cleanup, and Firebase Auth deletion).
 - Added In-App Legal, Privacy & Support UI (`Privacy Policy`, `Terms & Conditions`, `Financial Disclaimer`, `Help & support` with FAQ and sanitized diagnostic copy, `About TrackX`, and Auth sign-in footer links; clearly marked owner review placeholders).
