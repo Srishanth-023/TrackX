@@ -7,7 +7,7 @@ import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
 
-const String kTrackXSupportEmail = 'srishanth232007@gmail.com';
+const String kTrackXSupportEmail = 'mecxn.support@gmail.com';
 
 enum TrackXLegalDocument {
   privacyPolicy('Privacy Policy'),

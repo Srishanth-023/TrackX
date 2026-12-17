@@ -65,8 +65,8 @@ TrackX is free. A voluntary support option in Settings lets you tip the develope
 
 **Category:** Finance. **Tags:** Expense tracker, Budgeting, Personal finance, Wallet.
 **Contact email (public):** **OWNER** (privacy policy currently lists the developer's Gmail).
-**Website:** **OWNER** (hosted `docs/index.html`).
-**Privacy policy URL:** **OWNER** (hosted `docs/privacy-policy.html`).
+**Website:** `https://www.mecxn.in/trackx` (MECXN site; pages live in the `mecxn` site repo, `src/app/trackx/`, not in this repo).
+**Privacy policy URL:** `https://www.mecxn.in/trackx/privacy` (also: terms `/trackx/terms`, disclaimer `/trackx/disclaimer`, support `/trackx/support`). Live only after the site is deployed.
 
 ### Graphics
 
@@ -94,7 +94,7 @@ First release of TrackX.
 | Content rating (IARC) | Utility/finance. No user-generated content, violence, gambling, or sharing of location. Expected: Everyone. |
 | Financial features | Personal finance management/record-keeping only. No loans, credit, banking, trading, crypto or payments. State that "Lend money" is a personal note-keeping feature, not loan origination. |
 | Government app / News / Health / COVID | No. |
-| Data deletion | In-app path plus the web URL for `docs/delete-account.html`. |
+| Data deletion | In-app path plus the web URL `https://www.mecxn.in/trackx/delete-account`. |
 | Advertising ID | Not used. Declare "No". |
 | Permissions declarations | `POST_NOTIFICATIONS` (opt-in reminders), `RECEIVE_BOOT_COMPLETED` (re-arm reminders after reboot/time change), `USE_BIOMETRIC` (optional app lock), `INTERNET` / `ACCESS_NETWORK_STATE` (Firebase). No exact-alarm, SMS, contacts, location, media or overlay permissions; reminders use inexact `setAndAllowWhileIdle`. No Play form needed for these. |
 | Foreground service, `REQUEST_INSTALL_PACKAGES` | Not used. |
@@ -132,7 +132,7 @@ Implemented: option 3. The section is hidden in Play builds (`settings_page.dart
 
 Done: publisher line, 18+ statement, tip note. Remaining:
 
-- Replace the contact email (`kTrackXSupportEmail` and the three HTML pages) if a non-personal support address is wanted.
+- Contact email is now the MECXN support address (`kTrackXSupportEmail` and the site pages). Confirm it is the address to show publicly on Play.
 - Remove "owner review placeholders" in the in-app Legal pages (`lib/features/settings/legal_support_pages.dart`) once final.
 
 ## 7. Build and upload steps
