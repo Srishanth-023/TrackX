@@ -7,7 +7,7 @@ import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
 
-const String kTrackXSupportEmail = 'srishanth232007@gmail.com';
+const String kTrackXSupportEmail = 'mecxn.support@gmail.com';
 
 enum TrackXLegalDocument {
   privacyPolicy('Privacy Policy'),
@@ -374,7 +374,7 @@ const List<(String, String)> _termsSections = [
   ),
   (
     'Developer contact & governing terms',
-    'TrackX is published by Srishanth. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
+    'TrackX is developed by Srishanth and published by mecxn utilities. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
   ),
 ];
 
