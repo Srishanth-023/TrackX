@@ -467,16 +467,17 @@ void main() {
       await press(find.widgetWithText(FilledButton, 'Save reminder'));
       expect(find.text('Nifty 50 SIP'), findsWidgets);
 
-      // Return to Settings and verify Support Development UPI card renders intact.
+      // Return to Settings and verify Support & legal renders intact.
+      // (SupportDevelopmentSection / Buy me a coffee is temporarily commented out.)
       await press(find.byTooltip('Back'));
       await tester.scrollUntilVisible(
-        find.text('Buy me a coffee'),
+        find.text('About & legal'),
         150,
         maxScrolls: 80,
         scrollable: settingsScroll(),
       );
-      expect(find.text('Enjoying TrackX?'), findsOneWidget);
-      expect(find.text('Buy me a coffee'), findsOneWidget);
+      expect(find.text('Support & legal'), findsOneWidget);
+      expect(find.text('About & legal'), findsOneWidget);
     },
   );
 }

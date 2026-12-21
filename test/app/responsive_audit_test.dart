@@ -181,7 +181,7 @@ void main() {
           expect(find.text(username), findsOneWidget);
           expect(find.text(nickname), findsOneWidget);
           await tester.scrollUntilVisible(
-            find.text('Buy me a coffee'),
+            find.text('About & legal'),
             200,
             maxScrolls: 80,
             scrollable: find.descendant(
@@ -190,7 +190,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.text('Support development'), findsOneWidget);
+          expect(find.text('Support & legal'), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
       );

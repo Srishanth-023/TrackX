@@ -1003,10 +1003,11 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),
         ],
-        SupportDevelopmentSection(
-          config: widget.supportConfig,
-          launch: widget.openSupportUpi,
-        ),
+        // Temporarily hidden per owner request.
+        // SupportDevelopmentSection(
+        //   config: widget.supportConfig,
+        //   launch: widget.openSupportUpi,
+        // ),
         if (kTrackXTestingStream)
           _SettingsSection(
             title: 'Testing diagnostics',
