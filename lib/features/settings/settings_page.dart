@@ -55,6 +55,7 @@ class SettingsPage extends StatefulWidget {
     this.notifications,
     this.supportConfig = trackxUpiSupportConfig,
     this.openSupportUpi,
+    this.openSupportPage,
     this.readBalance,
     this.ledger,
     this.walletManager,
@@ -92,6 +93,7 @@ class SettingsPage extends StatefulWidget {
   final AccountNotifications? notifications;
   final UpiSupportConfig? supportConfig;
   final SupportUpiLaunch? openSupportUpi;
+  final Future<bool> Function()? openSupportPage;
   final Future<WalletBalance?> Function()? readBalance;
   final LedgerRepository? ledger;
   final WalletManagementRepository? walletManager;
@@ -956,9 +958,12 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: const Icon(Icons.help_outline_rounded),
               title: const Text('Help, FAQ & support'),
-              subtitle: const Text('FAQ, bug reports & support links'),
+              subtitle: const Text('Opens the TrackX support page'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {
+                if (await (widget.openSupportPage ?? openTrackXSupportPage)()) {
+                  return;
+                }
                 final info = await _buildInfo;
                 if (!context.mounted) return;
                 await Navigator.of(context).push<void>(
@@ -1043,6 +1048,39 @@ class _SettingsPageState extends State<SettingsPage> {
           _MockFaultSection(
             controller: widget.mockFaults as MockFaultController,
           ),
+        const SizedBox(height: TrackXSpace.xl),
+        FutureBuilder<({String? version, String? build})>(
+          future: _buildInfo,
+          initialData: _cachedBuildInfo,
+          builder: (context, snapshot) {
+            final info = snapshot.data;
+            final theme = Theme.of(context);
+            final version = info?.version;
+            final build = info?.build;
+            return Column(
+              children: [
+                Text(
+                  'MECXN UTILITIES',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    letterSpacing: 3,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  version == null
+                      ? 'TrackX'
+                      : 'TrackX v$version${build == null ? '' : ' ($build)'}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: TrackXSpace.l),
       ],
     );
   }

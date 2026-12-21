@@ -201,6 +201,14 @@ class MainActivity : FlutterFragmentActivity() {
                     "Unknown release download.",
                     result,
                 )
+            } else if (call.method == "openSupportPage") {
+                openExternalBrowser(
+                    call.arguments as? String,
+                    Regex("""(?:http://localhost:3000/utilities|https://www\.mecxn\.in)/trackx/support/?"""),
+                    "invalid_support_url",
+                    "Unknown support page.",
+                    result,
+                )
             } else if (call.method == "openUpiPayment") {
                 val raw = call.arguments as? String
                 val uri = raw?.let { Uri.parse(it) }
