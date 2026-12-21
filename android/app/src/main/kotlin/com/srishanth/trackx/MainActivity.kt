@@ -204,7 +204,7 @@ class MainActivity : FlutterFragmentActivity() {
             } else if (call.method == "openSupportPage") {
                 openExternalBrowser(
                     call.arguments as? String,
-                    Regex("""(?:http://localhost:3000/utilities|https://www\.mecxn\.in)/trackx/support/?"""),
+                    Regex("""https://www\.mecxn\.in/utilities/trackx/support/?"""),
                     "invalid_support_url",
                     "Unknown support page.",
                     result,

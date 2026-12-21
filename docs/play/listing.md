@@ -65,8 +65,8 @@ TrackX is free. A voluntary support option in Settings lets you tip the develope
 
 **Category:** Finance. **Tags:** Expense tracker, Budgeting, Personal finance, Wallet.
 **Contact email (public):** **OWNER** (privacy policy currently lists the developer's Gmail).
-**Website:** `https://www.mecxn.in/trackx` (MECXN site; pages live in the `mecxn` site repo, `src/app/trackx/`, not in this repo).
-**Privacy policy URL:** `https://www.mecxn.in/trackx/privacy` (also: terms `/trackx/terms`, disclaimer `/trackx/disclaimer`, support `/trackx/support`). Live only after the site is deployed.
+**Website:** `https://www.mecxn.in/utilities/trackx` (MECXN site; pages live in the `mecxn` site repo, `src/app/trackx/`, not in this repo).
+**Privacy policy URL:** `https://www.mecxn.in/utilities/trackx/privacy` (also: terms `/trackx/terms`, disclaimer `/trackx/disclaimer`, support `/trackx/support`). Live only after the site is deployed.
 
 ### Graphics
 
@@ -94,7 +94,7 @@ First release of TrackX.
 | Content rating (IARC) | Utility/finance. No user-generated content, violence, gambling, or sharing of location. Expected: Everyone. |
 | Financial features | Personal finance management/record-keeping only. No loans, credit, banking, trading, crypto or payments. State that "Lend money" is a personal note-keeping feature, not loan origination. |
 | Government app / News / Health / COVID | No. |
-| Data deletion | In-app path plus the web URL `https://www.mecxn.in/trackx/delete-account`. |
+| Data deletion | In-app path plus the web URL `https://www.mecxn.in/utilities/trackx/delete-account`. |
 | Advertising ID | Not used. Declare "No". |
 | Permissions declarations | `POST_NOTIFICATIONS` (opt-in reminders), `RECEIVE_BOOT_COMPLETED` (re-arm reminders after reboot/time change), `USE_BIOMETRIC` (optional app lock), `INTERNET` / `ACCESS_NETWORK_STATE` (Firebase). No exact-alarm, SMS, contacts, location, media or overlay permissions; reminders use inexact `setAndAllowWhileIdle`. No Play form needed for these. |
 | Foreground service, `REQUEST_INSTALL_PACKAGES` | Not used. |
