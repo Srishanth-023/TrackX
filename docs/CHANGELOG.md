@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.1.1+6
+
+- Added the MECXN UTILITIES brand: a shimmering label on the startup loader, a publisher line and copyright on About, and updated Terms and licenses screen.
 - Added Google Play submission pack (`docs/play/`), hid the voluntary UPI support section in Play builds (`TRACKX_DISTRIBUTION=play`), and updated publisher, 18+ and support-link wording in the policy pages and in-app Terms. Policy and support pages moved to the MECXN site (`/trackx/*`); `docs/*.html` removed and the support email changed to the MECXN address.
 - Hardened Android release & Play Store readiness: disabled Android Auto Backup/device transfer (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml`), enabled R8 minification & resource shrinking (`proguard-rules.pro`), enabled Dart `--obfuscate --split-debug-info`, added 16 KB ELF page-alignment verification on APK & Play AAB (`scripts/trackx-build.ps1`), and gated off-Play GitHub APK update checks/notifications behind `TRACKX_DISTRIBUTION=play`.
 - Implemented Spark-compatible multi-step In-App Account Deletion (`AccountDeletionPage`, `FirebaseAccountDeletionRepository`, `SessionGate` interrupted-deletion recovery, and Firestore Rules write freeze via `users/{uid}/accountMeta/deletion` before bounded batch cleanup, local keystore/notification cleanup, and Firebase Auth deletion).

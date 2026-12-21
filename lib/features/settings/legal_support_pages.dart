@@ -273,6 +273,14 @@ class AboutTrackXPage extends StatelessWidget {
                         Text(versionLabel, style: theme.textTheme.bodyMedium),
                         const SizedBox(height: 2),
                         Text(
+                          'by MECXN UTILITIES',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            letterSpacing: 1.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
                           environment == AppEnvironment.production
                               ? kTrackXPlayDistribution
                                     ? 'Production · Google Play channel'
@@ -320,9 +328,20 @@ class AboutTrackXPage extends StatelessWidget {
                       applicationName: 'TrackX',
                       applicationVersion: appVersion,
                       applicationIcon: const TrackXLogo(size: 48),
+                      applicationLegalese: '© 2026 MECXN UTILITIES',
                     ),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: TrackXSpace.xl),
+            Center(
+              child: Text(
+                '© 2026 MECXN UTILITIES',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  letterSpacing: 2,
+                ),
               ),
             ),
           ],
@@ -374,7 +393,7 @@ const List<(String, String)> _termsSections = [
   ),
   (
     'Developer contact & governing terms',
-    'TrackX is developed by Srishanth and published by mecxn utilities. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
+    'TrackX is developed and published by MECXN UTILITIES. For support or legal inquiries, contact $kTrackXSupportEmail. You agree to use TrackX solely for lawful personal record-keeping.',
   ),
 ];
 
