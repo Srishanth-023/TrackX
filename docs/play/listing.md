@@ -74,7 +74,7 @@ TrackX is free. A voluntary support option in Settings lets you tip the develope
 |---|---|---|---|
 | App icon | `docs/play/graphics/icon-512.png` | 512 x 512 PNG, 32-bit, max 1 MB | Done (168 KB) |
 | Feature graphic | `docs/play/graphics/feature-graphic-1024x500.png` | 1024 x 500 PNG/JPG | Done |
-| Phone screenshots | none | 2 to 8, 16:9 or 9:16, 320 to 3840 px | **To capture** from the signed build, mock data only, no real emails or balances |
+| Phone screenshots | `docs/play/screenshots/` | 2 to 8, long side at most 2x the short side, 320 to 3840 px | Done: 6 PNGs at 1080x2160 (sign-in, home, analytics, logs, settings, transfer). Sign-in is from the production build; the rest are from the Testing build with mock demo data and the "Mock workspace" strip hidden locally. No real emails or balances. |
 
 ### Release notes (first release, max 500)
 ```
