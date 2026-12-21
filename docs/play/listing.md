@@ -66,7 +66,7 @@ TrackX is free. A voluntary support option in Settings lets you tip the develope
 **Category:** Finance. **Tags:** Expense tracker, Budgeting, Personal finance, Wallet.
 **Contact email (public):** **OWNER** (privacy policy currently lists the developer's Gmail).
 **Website:** `https://www.mecxn.in/utilities/trackx` (MECXN site; pages live in the `mecxn` site repo, `src/app/trackx/`, not in this repo).
-**Privacy policy URL:** `https://www.mecxn.in/utilities/trackx/privacy` (also: terms `/trackx/terms`, disclaimer `/trackx/disclaimer`, support `/trackx/support`). Live only after the site is deployed.
+**Privacy policy URL:** `https://www.mecxn.in/utilities/trackx/privacy` (also: terms `/utilities/trackx/terms`, disclaimer `/utilities/trackx/disclaimer`, support `/utilities/trackx/support`). All verified live (HTTP 200) on 2026-12-21.
 
 ### Graphics
 

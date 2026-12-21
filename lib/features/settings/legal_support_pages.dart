@@ -9,10 +9,9 @@ import '../../core/app_reliability.dart';
 
 const String kTrackXSupportEmail = 'mecxn.support@gmail.com';
 
-/// Web support page. Temporary local address until the MECXN site is live
-/// (then use https://www.mecxn.in/trackx/support; both are allowed natively).
+/// Live web support page on the MECXN site (also allowlisted in MainActivity).
 const String kTrackXSupportUrl =
-    'http://localhost:3000/utilities/trackx/support';
+    'https://www.mecxn.in/utilities/trackx/support';
 
 /// Opens the support page in the device browser. Returns false if it cannot open.
 Future<bool> openTrackXSupportPage() async {
