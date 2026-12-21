@@ -452,6 +452,7 @@ class _AuthLandingState extends State<AuthLanding> {
                                   context: context,
                                   applicationName: 'TrackX',
                                   applicationIcon: const TrackXLogo(size: 48),
+                                  applicationLegalese: '© 2026 MECXN UTILITIES',
                                 ),
                           child: Text(
                             'Open-source licenses',
@@ -510,9 +511,23 @@ class OnboardingScaffold extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Align(
+                        Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: TrackXWordmark(),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const TrackXWordmark(),
+                              const SizedBox(height: 2),
+                              Text(
+                                'by MECXN UTILITIES',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  letterSpacing: 2,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: TrackXSpace.xl),
                         AnimatedSwitcher(

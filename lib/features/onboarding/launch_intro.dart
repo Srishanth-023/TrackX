@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_theme.dart';
+import 'startup_progress.dart';
 
 /// Plays once while the app initializes and restores its session.
 class TrackXLaunch extends StatefulWidget {
@@ -147,55 +148,66 @@ class _TrackXReveal extends StatelessWidget {
     return ColoredBox(
       color: theme.scaffoldBackgroundColor,
       child: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(TrackXSpace.gutter),
-            child: Semantics(
-              label: 'Launching TrackX',
-              excludeSemantics: true,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 226,
-                    height: 136,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Center(
-                          child: Opacity(
-                            opacity: mark,
-                            child: const TrackXLogo(size: 100),
-                          ),
-                        ),
-                        if (mark < 1)
-                          RepaintBoundary(
-                            child: CustomPaint(
-                              painter: _MoneyTrails(
-                                progress: progress,
-                                opacity: 1 - mark,
-                                indigo: colors.primary,
-                                lilac: colors.primaryContainer,
+        child: Stack(
+          children: [
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(TrackXSpace.gutter),
+                child: Semantics(
+                  label: 'Launching TrackX',
+                  excludeSemantics: true,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 226,
+                        height: 136,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Center(
+                              child: Opacity(
+                                opacity: mark,
+                                child: const TrackXLogo(size: 100),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Opacity(
-                    opacity: name,
-                    child: Text(
-                      'TrackX',
-                      style: theme.textTheme.headlineLarge?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w800,
+                            if (mark < 1)
+                              RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: _MoneyTrails(
+                                    progress: progress,
+                                    opacity: 1 - mark,
+                                    indigo: colors.primary,
+                                    lilac: colors.primaryContainer,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                      Opacity(
+                        opacity: name,
+                        child: Text(
+                          'TrackX',
+                          style: theme.textTheme.headlineLarge?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: TrackXSpace.l),
+                child: Opacity(opacity: name, child: const ShimmerBrandLabel()),
+              ),
+            ),
+          ],
         ),
       ),
     );
