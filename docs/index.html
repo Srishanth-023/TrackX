@@ -3,122 +3,117 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>TrackX — Legal, Privacy &amp; Account Center</title>
+  <title>TrackX — Privacy &amp; Data</title>
+  <meta name="description" content="What TrackX stores, what it never collects, and how to delete your account and data." />
   <link rel="icon" type="image/png" href="./trackx-mark.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
-  <script src="./theme.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="./index.html">
-        <img class="brand-mark" src="./trackx-mark.png" alt="" />
-        <span>TrackX</span>
-      </a>
-      <nav class="nav-group" aria-label="Primary">
-        <a class="nav-link" href="./index.html" aria-current="page">Overview</a>
-        <a class="nav-link" href="./privacy-policy.html">Privacy Policy</a>
-        <a class="nav-link" href="./delete-account.html">Account Deletion</a>
-        <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
-          </svg>
-        </button>
+  <header class="hero">
+    <div class="wrap topbar">
+      <a class="brand" href="./index.html"><img src="./trackx-mark.png" alt="" />TrackX</a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#glance">At a glance</a>
+        <a href="#policy">Policy</a>
+        <a href="#control">Your control</a>
+        <a href="mailto:srishanth232007@gmail.com">Contact</a>
       </nav>
+    </div>
+    <div class="wrap hero-body">
+      <span class="eyebrow">Privacy &amp; data</span>
+      <h1 class="serif">Know exactly what we hold, and how to remove it.</h1>
+      <p class="lead">TrackX keeps only the entries you make yourself. This page lists what that includes, what it never will, and how to delete all of it.</p>
+      <span class="meta">Effective December 15, 2026 · TrackX for Android</span>
     </div>
   </header>
 
   <main>
-    <section class="hero-editorial">
-      <div class="wrap">
-        <img class="hero-mark" src="./trackx-mark.png" alt="TrackX logo" />
-        <span class="hero-kicker">TrackX Trust Center · Android</span>
-        <h1>Your money. Your clarity.</h1>
-        <p class="hero-sub">
-          TrackX is a manual INR expense, multi-wallet, debt, and SIP reminder ledger built by Srishanth. Review our privacy commitments or manage your account data below.
-        </p>
-
-        <nav class="pill-nav-stack" aria-label="Legal and account pages">
-          <a class="pill-row" href="./privacy-policy.html">
-            <div>
-              <div class="pill-row-title">Privacy Policy</div>
-              <div class="pill-row-desc">What your account stores, hardware security protections, and zero-ad guarantees.</div>
-            </div>
-            <span class="pill-arrow" aria-hidden="true">&rarr;</span>
-          </a>
-
-          <a class="pill-row" href="./delete-account.html">
-            <div>
-              <div class="pill-row-title">Account &amp; Data Deletion</div>
-              <div class="pill-row-desc">Delete your account instantly in-app or submit an off-app deletion request.</div>
-            </div>
-            <span class="pill-arrow" aria-hidden="true">&rarr;</span>
-          </a>
-        </nav>
+    <section id="glance" class="wrap glance" aria-label="At a glance">
+      <div class="hold">
+        <div class="eyebrow">What we hold</div>
+        <h2 class="serif sub">Only what you enter</h2>
+        <ul>
+          <li>Account email and Firebase ID</li>
+          <li>Wallets and balances you create</li>
+          <li>Transactions, debts and reminders you add</li>
+          <li>An encrypted app-lock PIN, kept on your device only</li>
+        </ul>
+      </div>
+      <div class="never">
+        <div class="eyebrow">What we never touch</div>
+        <h2 class="serif sub">Everything else on your phone</h2>
+        <ul>
+          <li>SMS, call logs, contacts and location</li>
+          <li>Camera and microphone</li>
+          <li>Bank, UPI and card details</li>
+          <li>Advertising and analytics trackers</li>
+        </ul>
       </div>
     </section>
 
-    <section class="section-block" aria-label="TrackX at a glance">
-      <div class="wrap">
-        <div class="block-label">TrackX At-a-Glance</div>
-        <div class="glance-grid">
-          <div class="glance-item">
-            <h2>100% Manual Entries</h2>
-            <p>TrackX never reads SMS messages, call logs, contacts, or bank/UPI credentials.</p>
+    <div class="band">
+      <section id="policy" class="wrap chapter">
+        <div class="eyebrow">The policy</div>
+        <h2 class="serif display">How your information is handled</h2>
+        <article class="cl">
+          <span class="no serif">01</span>
+          <h3 class="serif">Where your records live</h3>
+          <div class="body">
+            <p>Your entries are stored in Google Cloud Firestore under your account. Firebase Authentication signs you in, and App Check confirms requests come from the genuine app.</p>
+            <p>Everything travels over HTTPS. Access rules limit each account to its own data. Your records are never sold or shared with advertisers.</p>
           </div>
-          <div class="glance-item">
-            <h2>Zero Ad Trackers</h2>
-            <p>No third-party advertising SDKs or behavioral analytics profiling.</p>
+        </article>
+        <article class="cl">
+          <span class="no serif">02</span>
+          <h3 class="serif">What stays on your device</h3>
+          <div class="body">
+            <p>The optional app-lock PIN, biometric keys and pending retries are encrypted with Android Keystore in app-private storage.</p>
+            <p>Android cloud backup is turned off for TrackX, so these never leave the phone.</p>
           </div>
-          <div class="glance-item">
-            <h2>Hardware Keystore Lock</h2>
-            <p>PIN &amp; retry records stay sealed on-device with OS cloud backup disabled.</p>
-          </div>
-          <div class="glance-item">
-            <h2>Instant Account Deletion</h2>
-            <p>Export encrypted <code>.txbk</code> backups or delete all cloud &amp; local data anytime.</p>
-          </div>
-        </div>
-      </div>
-    </section>
+        </article>
+        <article class="cl">
+          <span class="no serif">03</span>
+          <h3 class="serif">Children</h3>
+          <div class="body"><p>TrackX is not intended for children under 13 and does not knowingly collect their data.</p></div>
+        </article>
+      </section>
+    </div>
 
-    <section class="section-block" aria-label="Developer support">
-      <div class="wrap">
-        <div class="support-strip">
-          <div>
-            <h2>Developer &amp; Privacy Support</h2>
-            <p>Questions about TrackX (<code>com.srishanth.trackx</code>) or manual deletion requests? Email <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>.</p>
-            <div id="home-copy-status" class="copy-toast" aria-live="polite"></div>
-          </div>
-          <div class="btn-row" style="margin-top: 0;">
-            <a class="btn btn-primary" href="mailto:srishanth232007@gmail.com?subject=TrackX%20Support">Email Support</a>
-            <button
-              class="btn btn-secondary"
-              type="button"
-              data-copy-text="srishanth232007@gmail.com"
-              data-copy-status="home-copy-status"
-              data-copy-msg="Copied: srishanth232007@gmail.com"
-            >
-              Copy Email
-            </button>
-          </div>
+    <section id="control" class="wrap chapter control">
+      <div class="eyebrow">Your control</div>
+      <h2 class="serif display">Keep it, export it, or delete it</h2>
+      <p class="intro">Your data is kept only while your account is active. Deletion removes your profile, wallets, transactions, debts, reminders and on-device security records, and cannot be undone. Your real bank accounts are never affected.</p>
+      <article class="cl">
+        <span class="no serif">A</span>
+        <h3 class="serif">Export a copy</h3>
+        <div class="body"><p>Save CSV, JSON or a passphrase-encrypted <code>.txbk</code> backup from the app. Exports go only where you choose, and deleting your account does not remove them.</p></div>
+      </article>
+      <article id="delete-in-app" class="cl">
+        <span class="no serif">B</span>
+        <h3 class="serif">Delete in the app<span class="tag ok">Instant</span></h3>
+        <div class="body"><p>Open <strong>Settings → Security and privacy → Delete account</strong>. Confirm with your PIN or password, then type <strong>DELETE</strong>.</p></div>
+      </article>
+      <article id="delete-by-email" class="cl">
+        <span class="no serif">C</span>
+        <h3 class="serif">Delete without the app<span class="tag wait">Within 7 business days</span></h3>
+        <div class="body">
+          <p>If TrackX is already uninstalled, email us from your registered address with the subject “TrackX Account Deletion Request”. We confirm it’s you, then remove everything.</p>
+          <a class="btn" href="mailto:srishanth232007@gmail.com?subject=TrackX%20Account%20Deletion%20Request">Email deletion request</a>
         </div>
-      </div>
+      </article>
     </section>
   </main>
 
-  <footer>
-    <div class="wrap footer-inner">
-      <span>TrackX (<code>com.srishanth.trackx</code>) &middot; Published by Srishanth</span>
-      <div class="footer-links">
-        <a href="./privacy-policy.html">Privacy Policy</a>
-        <a href="./delete-account.html">Account Deletion</a>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div>
+        <h2 class="serif">Questions about your data?</h2>
         <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a>
       </div>
+      <small>TrackX · com.srishanth.trackx</small>
     </div>
   </footer>
 </body>
