@@ -7,17 +7,16 @@
   <link rel="icon" type="image/png" href="./trackx-mark.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="./theme.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="container topbar-inner">
+    <div class="wrap topbar-inner">
       <a class="brand" href="./index.html">
         <img class="brand-mark" src="./trackx-mark.png" alt="" />
-        <span class="brand-name">TrackX</span>
-        <span class="brand-tag">ACCOUNT DELETION</span>
+        <span>TrackX</span>
       </a>
       <nav class="nav-group" aria-label="Primary">
         <a class="nav-link" href="./index.html">Overview</a>
@@ -34,142 +33,143 @@
   </header>
 
   <main>
-    <section class="band band-tight">
-      <div class="container">
-        <div class="eyebrow">
-          <span class="eyebrow-dot" aria-hidden="true"></span>
-          <span>Account Lifecycle</span>
-        </div>
-        <h1 class="page-title">Delete Your TrackX Account &amp; Data</h1>
-        <p class="page-lead">
-          You can permanently remove your TrackX account immediately from inside the Android app, or request deletion from the web below without reinstalling TrackX.
+    <header class="doc-header">
+      <div class="prose-wrap">
+        <h1>Delete Your TrackX Account</h1>
+        <p class="doc-lead">
+          Remove your TrackX account immediately from inside the Android app, or request deletion below without reinstalling TrackX.
         </p>
-        <div class="meta-bar">
-          <span><strong>Application:</strong> TrackX (<code>com.srishanth.trackx</code>)</span>
+        <div class="doc-meta">
+          <span><strong>App:</strong> TrackX (<code>com.srishanth.trackx</code>)</span>
           <span><strong>Developer:</strong> Srishanth</span>
-          <span><strong>Support Email:</strong> <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a></span>
+          <span><strong>Support:</strong> <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a></span>
         </div>
       </div>
-    </section>
+    </header>
 
-    <section class="band band-tight">
-      <div class="container">
-        <div class="notice-bar">
-          <div>
-            <strong>Permanent &amp; Irreversible Action:</strong>
-            Account deletion permanently removes your TrackX cloud profile, wallets, transactions, debts, and reminders. Because TrackX does not connect to banks or UPI apps, external bank accounts are never affected.
+    <div class="prose-wrap doc-body">
+      <div class="callout">
+        <strong>Permanent &amp; irreversible:</strong> Account deletion permanently removes your TrackX cloud profile, wallets, transactions, debts, and reminders. TrackX does not connect to banks or UPI apps, so your external bank accounts are never affected.
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Deletion method">
+        <button
+          id="tab-app"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-app"
+        >
+          Inside the App
+        </button>
+        <button
+          id="tab-web"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-web"
+        >
+          Already Uninstalled
+        </button>
+      </div>
+
+      <section id="panel-app" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-app">
+        <h2>Instant In-App Account Deletion</h2>
+        <p>Fastest method when TrackX is still installed on your Android device.</p>
+        <ol class="step-list">
+          <li>
+            <span class="step-num">1</span>
+            <span>Open <strong>TrackX</strong> and sign in to the account you want to delete.</span>
+          </li>
+          <li>
+            <span class="step-num">2</span>
+            <span>Go to <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>.</span>
+          </li>
+          <li>
+            <span class="step-num">3</span>
+            <span>Review what will be removed, optionally create a CSV/JSON export or encrypted <code>.txbk</code> backup, verify your App Lock PIN/biometrics (if enabled) and account password, and type <code>DELETE</code> to confirm.</span>
+          </li>
+        </ol>
+      </section>
+
+      <section id="panel-web" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-web" hidden>
+        <h2>Request Account Deletion Without the App</h2>
+        <p>If you already uninstalled TrackX or cannot access the app, submit a verified request from your <strong>registered TrackX account email</strong>.</p>
+        <ol class="step-list">
+          <li>
+            <span class="step-num">1</span>
+            <span>Send an email to <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a> from your registered TrackX email with subject <code>TrackX Account Deletion Request</code>.</span>
+          </li>
+          <li>
+            <span class="step-num">2</span>
+            <span>Reply to our ownership confirmation check so unauthorized callers cannot delete your data.</span>
+          </li>
+          <li>
+            <span class="step-num">3</span>
+            <span>Verified accounts and all associated cloud records are permanently removed within <strong>7 business days</strong>.</span>
+          </li>
+        </ol>
+
+        <div class="email-builder">
+          <label class="field-label" for="registered-email">Your registered TrackX email (optional — pre-fills message)</label>
+          <input
+            id="registered-email"
+            class="text-input"
+            type="email"
+            autocomplete="email"
+            placeholder="name@example.com"
+          />
+          <div class="btn-row">
+            <a id="deletion-mailto" class="btn btn-primary" href="mailto:srishanth232007@gmail.com">
+              Open Pre-filled Email
+            </a>
+            <button
+              id="deletion-copy-btn"
+              class="btn btn-secondary"
+              type="button"
+              data-copy-text=""
+              data-copy-status="delete-copy-status"
+              data-copy-msg="Template copied. Send from your registered email."
+            >
+              Copy Request Template
+            </button>
           </div>
+          <div id="delete-copy-status" class="copy-toast" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <div class="compare-2">
+        <div class="compare-card">
+          <span class="compare-tag danger">Permanently Deleted</span>
+          <h3>Data Removed</h3>
+          <ul>
+            <li><strong>Account &amp; profile:</strong> Firebase Auth <code>UID</code>, email, username, nickname, currency.</li>
+            <li><strong>Wallets &amp; ledger:</strong> Cash &amp; Digital wallets, archived wallets, transactions, receipts, operation logs.</li>
+            <li><strong>Debts &amp; reminders:</strong> Lent/repayment records and custom/SIP reminders.</li>
+            <li><strong>On-device secrets (in-app):</strong> Keystore PIN seal, pending retry records, alarms, and preferences.</li>
+          </ul>
         </div>
 
-        <div class="tracks-2">
-          <article class="panel">
-            <span class="badge-pill badge-safe">Option 1 · Instant Self-Service</span>
-            <h2>Delete Inside TrackX App</h2>
-            <p>Recommended if TrackX is still installed on your Android device.</p>
-            <ul class="timeline">
-              <li>
-                <span class="timeline-num">1</span>
-                <span>Open <strong>TrackX</strong> and sign in to the account you want to remove.</span>
-              </li>
-              <li>
-                <span class="timeline-num">2</span>
-                <span>Navigate to <strong>Settings &rarr; Security and privacy &rarr; Delete account</strong>.</span>
-              </li>
-              <li>
-                <span class="timeline-num">3</span>
-                <span>Review what will be erased, optionally save a CSV/JSON export or encrypted <code>.txbk</code> backup, complete App Lock PIN/biometric &amp; password reauthentication, and type <code>DELETE</code> to confirm.</span>
-              </li>
-            </ul>
-          </article>
-
-          <article class="panel">
-            <span class="badge-pill badge-danger">Option 2 · Without the App</span>
-            <h2>Request Deletion via Web / Email</h2>
-            <p>Already uninstalled TrackX? Send a verified deletion request from your <strong>registered TrackX account email</strong>.</p>
-            <ul class="timeline">
-              <li>
-                <span class="timeline-num">1</span>
-                <span>Email <a href="mailto:srishanth232007@gmail.com">srishanth232007@gmail.com</a> from the registered address with subject <code>TrackX Account Deletion Request</code>.</span>
-              </li>
-              <li>
-                <span class="timeline-num">2</span>
-                <span>Confirm your ownership reply so unauthorized callers cannot delete your records.</span>
-              </li>
-              <li>
-                <span class="timeline-num">3</span>
-                <span>All cloud account records and authentication credentials are permanently deleted within <strong>7 business days</strong>.</span>
-              </li>
-            </ul>
-            <div class="btn-row">
-              <a
-                class="btn btn-primary"
-                href="mailto:srishanth232007@gmail.com?subject=TrackX%20Account%20Deletion%20Request&amp;body=Please%20permanently%20delete%20my%20TrackX%20account%20and%20all%20associated%20cloud%20data.%0A%0ARegistered%20Account%20Email%3A%20%0AConfirmation%3A%20I%20understand%20this%20action%20is%20permanent%20and%20cannot%20be%20undone."
-              >
-                Open Pre-filled Email
-              </a>
-              <button
-                class="btn btn-secondary"
-                type="button"
-                data-copy-text="To: srishanth232007@gmail.com&#10;Subject: TrackX Account Deletion Request&#10;&#10;Please permanently delete my TrackX account and all associated cloud data.&#10;Registered Account Email: <your-email>&#10;Confirmation: I understand this action is permanent and cannot be undone."
-                data-copy-status="delete-copy-status"
-                data-copy-msg="Template copied. Send from your registered email address."
-              >
-                Copy Request Template
-              </button>
-            </div>
-            <div id="delete-copy-status" class="copy-toast" aria-live="polite"></div>
-          </article>
+        <div class="compare-card">
+          <span class="compare-tag safe">Untouched</span>
+          <h3>Not Deleted Automatically</h3>
+          <ul>
+            <li><strong>Exported backups:</strong> Any CSV, JSON, or encrypted <code>.txbk</code> files you saved externally stay under your control.</li>
+            <li><strong>Real-world finances:</strong> TrackX does not connect to banks, UPI handles, or brokers, so external accounts remain untouched.</li>
+          </ul>
         </div>
       </div>
-    </section>
 
-    <section class="band band-tight" style="border-bottom: 0;">
-      <div class="container">
-        <div class="section-label">Data Deletion Scope</div>
-        <div class="scope-table-wrap">
-          <table class="scope-table">
-            <thead>
-              <tr>
-                <th>Data Category</th>
-                <th>Disposition</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Firebase Auth &amp; Profile</strong></td>
-                <td class="status-deleted">Deleted Permanently</td>
-                <td>Authentication account (<code>UID</code>, email), username, nickname, and currency preference.</td>
-              </tr>
-              <tr>
-                <td><strong>Wallets &amp; Financial Ledger</strong></td>
-                <td class="status-deleted">Deleted Permanently</td>
-                <td>Cash &amp; Digital wallets, archived wallets, transactions, receipts, operation logs, debts, and repayments.</td>
-              </tr>
-              <tr>
-                <td><strong>Reminders &amp; Cloud Settings</strong></td>
-                <td class="status-deleted">Deleted Permanently</td>
-                <td>Custom &amp; SIP reminder definitions, occurrence logs, and deletion metadata.</td>
-              </tr>
-              <tr>
-                <td><strong>Device Lock &amp; Local Cache</strong></td>
-                <td class="status-deleted">Cleared On-Device</td>
-                <td>In-app deletion wipes Keystore App Lock seals, pending retries, notification alarms, and local prefs.</td>
-              </tr>
-              <tr>
-                <td><strong>External Backups &amp; Bank Accounts</strong></td>
-                <td class="status-kept">Unaffected</td>
-                <td>User-exported CSV, JSON, and <code>.txbk</code> files remain under your control; bank/UPI accounts are never connected.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+      <p style="font-size: 0.92rem; color: var(--text-secondary);">
+        Need more detail? Read our <a href="./privacy-policy.html">Privacy Policy</a> or return to the <a href="./index.html">TrackX Overview</a>.
+      </p>
+    </div>
   </main>
 
   <footer>
-    <div class="container footer-inner">
+    <div class="wrap footer-inner">
       <span>TrackX (<code>com.srishanth.trackx</code>) &middot; Published by Srishanth</span>
       <div class="footer-links">
         <a href="./index.html">Overview</a>
