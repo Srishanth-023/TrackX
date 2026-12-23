@@ -1,0 +1,164 @@
+name: TrackX iOS Personal Distribution Build
+
+on:
+  push:
+    branches: [feature/ios-platform-support]
+    paths:
+      - 'ios_app/**'
+      - '.github/workflows/ios-personal-build.yml'
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic application version (X.Y.Z)'
+        required: true
+        default: '1.0.8'
+      build_number:
+        description: 'Optional positive integer build number (defaults to github.run_number)'
+        required: false
+        default: ''
+      run_simulator_tests:
+        description: 'Run iOS simulator verification suite before packaging IPA'
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-personal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-personal-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26.3
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.44.5'
+          cache: true
+
+      - name: Setup Flutter and iOS toolchain
+        run: bash ios_app/scripts/setup-ios.sh
+
+      - name: Verify formatting, analysis, unit and simulator tests
+        run: |
+          if [ "${{ github.event_name != 'workflow_dispatch' || inputs.run_simulator_tests }}" = "true" ]; then
+            bash ios_app/scripts/verify-ios.sh --simulator
+          else
+            bash ios_app/scripts/verify-ios.sh
+          fi
+
+      - name: Materialize production Firebase client configuration
+        env:
+          CLIENT_OPTIONS_JSON: ${{ secrets.TRACKX_IOS_PRODUCTION_CLIENT_OPTIONS_JSON }}
+          PROD_APP_ID: ${{ secrets.TRACKX_PRODUCTION_APP_ID }}
+          PROD_API_KEY: ${{ secrets.TRACKX_PRODUCTION_API_KEY }}
+          PROD_SENDER_ID: ${{ secrets.TRACKX_PRODUCTION_SENDER_ID }}
+        run: |
+          set -euo pipefail
+          out_path="$RUNNER_TEMP/trackx-personal-client-options.json"
+          python3 - "$out_path" <<'PY'
+          import json, os, sys
+
+          out_path = sys.argv[1]
+          raw_json = os.environ.get("CLIENT_OPTIONS_JSON", "").strip()
+          if raw_json:
+              data = json.loads(raw_json)
+          else:
+              app_id = os.environ.get("PROD_APP_ID", "").strip()
+              api_key = os.environ.get("PROD_API_KEY", "").strip()
+              sender_id = os.environ.get("PROD_SENDER_ID", "").strip()
+              if not (app_id and api_key and sender_id):
+                  print(
+                      "::error::Missing GitHub Actions Firebase secret. Configure "
+                      "TRACKX_IOS_PRODUCTION_CLIENT_OPTIONS_JSON (contents of "
+                      "ios_app/config/production/client-options.json) or set "
+                      "TRACKX_PRODUCTION_APP_ID, TRACKX_PRODUCTION_API_KEY, and "
+                      "TRACKX_PRODUCTION_SENDER_ID in repository Actions secrets.",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              data = {
+                  "TRACKX_ENV": "production",
+                  "TRACKX_STREAM": "production",
+                  "TRACKX_PRODUCTION_PROJECT_ID": "trackx-23",
+                  "TRACKX_PRODUCTION_APP_ID": app_id,
+                  "TRACKX_PRODUCTION_API_KEY": api_key,
+                  "TRACKX_PRODUCTION_SENDER_ID": sender_id,
+                  "TRACKX_PRODUCTION_IOS_BUNDLE_ID": "com.srishanth.trackx",
+              }
+
+          for secret_key in (
+              "TRACKX_PRODUCTION_APP_ID",
+              "TRACKX_PRODUCTION_API_KEY",
+              "TRACKX_PRODUCTION_SENDER_ID",
+          ):
+              val = str(data.get(secret_key, "")).strip()
+              if val:
+                  print(f"::add-mask::{val}")
+
+          with open(out_path, "w", encoding="utf-8") as handle:
+              json.dump(data, handle)
+          os.chmod(out_path, 0o600)
+          PY
+
+      - name: Build and verify unsigned physical-device personal IPA
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-1.0.8}"
+          build="${INPUT_BUILD_NUMBER:-${{ github.run_number }}}"
+          export TRACKX_IOS_CLIENT_OPTIONS="$RUNNER_TEMP/trackx-personal-client-options.json"
+          export TRACKX_IOS_NON_INTERACTIVE=1
+          export TRACKX_IOS_SKIP_VERIFY=1
+          export TRACKX_IOS_PERSONAL_VERSION="$version"
+          export TRACKX_IOS_PERSONAL_BUILD_NUMBER="$build"
+          bash ios_app/scripts/trackx-build-ios-personal.sh
+          {
+            echo "BUILT_VERSION=$version"
+            echo "BUILT_BUILD=$build"
+          } >> "$GITHUB_ENV"
+
+      - name: Write workflow summary
+        run: |
+          {
+            echo "### TrackX iOS Personal Unsigned IPA Ready"
+            echo ""
+            echo "- **Version:** \`${{ env.BUILT_VERSION }}\` (Build \`${{ env.BUILT_BUILD }}\`)"
+            echo "- **Target Firebase Project:** \`trackx-23\` (App Check Monitoring preserved)"
+            echo "- **Bundle ID:** \`com.srishanth.trackx\`"
+            echo "- **Distribution:** Unsigned physical-device ARM64 release IPA for Sideloadly / AltStore Classic"
+            echo ""
+            echo "#### SHA-256 Checksums"
+            echo '```'
+            cat "ios_app/releases/personal/v${{ env.BUILT_VERSION }}/build-${{ env.BUILT_BUILD }}/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload downloadable unsigned IPA artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trackx-ios-personal-ipa-v${{ env.BUILT_VERSION }}-build-${{ env.BUILT_BUILD }}
+          path: ios_app/releases/personal/v${{ env.BUILT_VERSION }}/build-${{ env.BUILT_BUILD }}/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Cleanup temporary Firebase config
+        if: always()
+        run: rm -f "$RUNNER_TEMP/trackx-personal-client-options.json"
