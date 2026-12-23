@@ -11,6 +11,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - ios_app/**
     - rules-tests/node_modules/**
 include: package:flutter_lints/flutter.yaml
 
