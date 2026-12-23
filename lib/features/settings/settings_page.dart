@@ -52,6 +52,7 @@ class SettingsPage extends StatefulWidget {
     this.onResetMockWorkspace,
     this.financialExport,
     this.updates,
+    this.storeUpdates,
     this.notifications,
     this.supportConfig = trackxUpiSupportConfig,
     this.openSupportUpi,
@@ -89,6 +90,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? onResetMockWorkspace;
   final FinancialExport? financialExport;
   final AppUpdates? updates;
+  final Widget? storeUpdates;
   final AccountNotifications? notifications;
   final UpiSupportConfig? supportConfig;
   final SupportUpiLaunch? openSupportUpi;
@@ -1002,6 +1004,10 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.updates case final updates?) ...[
           const SizedBox(height: TrackXSpace.l),
           AppUpdatesSection(updates: updates),
+        ],
+        if (widget.storeUpdates case final updates?) ...[
+          const SizedBox(height: TrackXSpace.l),
+          updates,
         ],
         // Temporarily hidden per owner request.
         // SupportDevelopmentSection(

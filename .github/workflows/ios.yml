@@ -1,0 +1,25 @@
+name: TrackX iOS verification
+on:
+  push:
+    branches: [feature/ios-platform-support]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.44.5'
+          cache: true
+      - run: bash ios_app/scripts/setup-ios.sh
+      - run: bash ios_app/scripts/verify-ios.sh --simulator

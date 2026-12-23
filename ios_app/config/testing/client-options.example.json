@@ -1,0 +1,9 @@
+{
+  "TRACKX_STREAM": "testing",
+  "TRACKX_ENV": "staging",
+  "TRACKX_STAGING_PROJECT_ID": "",
+  "TRACKX_STAGING_APP_ID": "",
+  "TRACKX_STAGING_API_KEY": "",
+  "TRACKX_STAGING_SENDER_ID": "",
+  "TRACKX_STAGING_IOS_BUNDLE_ID": "com.srishanth.trackx.testing"
+}

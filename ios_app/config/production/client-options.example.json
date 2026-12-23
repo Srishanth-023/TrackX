@@ -1,0 +1,10 @@
+{
+  "TRACKX_STREAM": "production",
+  "TRACKX_ENV": "production",
+  "TRACKX_PRODUCTION_PROJECT_ID": "trackx-23",
+  "TRACKX_PRODUCTION_APP_ID": "",
+  "TRACKX_PRODUCTION_API_KEY": "",
+  "TRACKX_PRODUCTION_SENDER_ID": "",
+  "TRACKX_PRODUCTION_IOS_BUNDLE_ID": "com.srishanth.trackx",
+  "TRACKX_IOS_APP_STORE_ID": ""
+}

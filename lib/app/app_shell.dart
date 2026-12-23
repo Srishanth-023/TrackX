@@ -64,6 +64,7 @@ class AppShell extends StatefulWidget {
     this.initialTabIndex,
     this.initialReportPeriod,
     this.updates,
+    this.storeUpdates,
     this.security,
     this.sessions,
     this.tutorialStorage,
@@ -87,6 +88,7 @@ class AppShell extends StatefulWidget {
   final int? initialTabIndex;
   final String? initialReportPeriod;
   final AppUpdates? updates;
+  final Widget? storeUpdates;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
   final TutorialStorage? tutorialStorage;
@@ -100,7 +102,11 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final AccountNotifications? _notices =
-      widget.uid == null || defaultTargetPlatform != TargetPlatform.android
+      widget.uid == null ||
+          ![
+            TargetPlatform.android,
+            TargetPlatform.iOS,
+          ].contains(defaultTargetPlatform)
       ? null
       : AccountNotifications(
           widget.uid!,
@@ -717,6 +723,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     ),
                     SettingsPage(
                       updates: widget.updates,
+                      storeUpdates: widget.storeUpdates,
                       notifications: inTutorial ? null : _notices,
                       financialExport: widget.uid == null
                           ? null

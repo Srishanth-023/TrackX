@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'trackx_theme.dart';
+import 'trackx_assets.dart';
 
 class TrackXLogo extends StatelessWidget {
   const TrackXLogo({super.key, required this.size});
@@ -18,7 +19,7 @@ class TrackXLogo extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * .2),
       ),
       child: Image.asset(
-        asset,
+        TrackXAssets.key(asset),
         width: size,
         height: size,
         excludeFromSemantics: true,

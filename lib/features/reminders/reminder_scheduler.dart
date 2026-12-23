@@ -145,7 +145,10 @@ Future<void> syncCustomRemindersToPlatform({
   WalletBalance? balance,
 }) async {
   if (notifications == null ||
-      defaultTargetPlatform != TargetPlatform.android) {
+      ![
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      ].contains(defaultTargetPlatform)) {
     return;
   }
   try {
@@ -161,10 +164,7 @@ Future<void> syncCustomRemindersToPlatform({
       debts: loadedDebts,
       balance: loadedBalance,
     );
-    await AccountNotifications.channel.invokeMethod<void>(
-      'syncCustomReminders',
-      <String, Object?>{'items': items},
-    );
+    await notifications.call<void>('syncCustomReminders', {'items': items});
   } on MissingPluginException {
     // Host-side widget tests run without Android platform bindings.
   } on PlatformException {
@@ -179,7 +179,10 @@ Future<int> consumeOfflineReminderActions({
   AccountNotifications? notifications,
 }) async {
   if (notifications == null ||
-      defaultTargetPlatform != TargetPlatform.android) {
+      ![
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      ].contains(defaultTargetPlatform)) {
     return 0;
   }
   try {

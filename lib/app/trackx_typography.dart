@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'trackx_assets.dart';
 
 abstract final class TrackXTypography {
-  static const family = 'Inter';
+  static String get family => TrackXAssets.key('Inter');
 
   // Keep the Indic scripts used in profile names and notes in the app bundle.
   // Flutter resolves other scripts and emoji through the platform fallback.
-  static const fallbackFamilies = ['Noto Sans Devanagari', 'Noto Sans Tamil'];
+  static List<String> get fallbackFamilies => [
+    TrackXAssets.key('Noto Sans Devanagari'),
+    TrackXAssets.key('Noto Sans Tamil'),
+  ];
 
   static TextTheme material(Color foreground, Color supporting) {
     TextStyle style(

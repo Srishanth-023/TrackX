@@ -9,6 +9,9 @@ import '../../core/format_rupees.dart';
 import '../ledger/ledger.dart';
 import '../reminders/reminders.dart';
 
+String get _notificationPlatform =>
+    defaultTargetPlatform == TargetPlatform.iOS ? 'iOS' : 'Android';
+
 class AccountNotifications {
   const AccountNotifications(this.owner, this.scope);
   final String owner;
@@ -76,7 +79,7 @@ class _NotificationPreferencesTileState
             ? 'Off · Manage reminders and alerts'
             : snapshot.data?['allowed'] == true
             ? 'On · Manage reminders and alerts'
-            : 'Blocked by Android',
+            : 'Blocked by $_notificationPlatform',
       ),
       trailing: const Icon(Icons.chevron_right),
       onTap: () async {
@@ -177,7 +180,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
       });
       if (!mounted) return;
       if (state == null) {
-        _feedback('Android could not save the notification preference.');
+        _feedback(
+          '$_notificationPlatform could not save the notification preference.',
+        );
         return;
       }
       setState(() => _prefs = state);
@@ -286,7 +291,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
   Future<void> _preview([String kind = 'daily']) async {
     final posted = await widget.service.call<bool>('preview', {'kind': kind});
     if (mounted && posted != true) {
-      _feedback('Enable Android notifications and the preview channel.');
+      _feedback(
+        'Enable $_notificationPlatform notifications and the preview channel.',
+      );
     }
   }
 
@@ -315,8 +322,8 @@ class _NotificationSettingsState extends State<NotificationSettings>
                     leading: const Icon(Icons.notifications_outlined),
                     title: Text(
                       _on('allowed')
-                          ? 'Android permission allowed'
-                          : 'Android notifications blocked',
+                          ? '$_notificationPlatform permission allowed'
+                          : '$_notificationPlatform notifications blocked',
                     ),
                     subtitle: (_prefs?['blocked'] as List?)?.isNotEmpty == true
                         ? Text(
@@ -415,7 +422,7 @@ class _NotificationSettingsState extends State<NotificationSettings>
                     ),
                   ),
                   ListTile(
-                    title: const Text('Send Android preview'),
+                    title: Text('Send $_notificationPlatform preview'),
                     trailing: const Icon(Icons.notifications_active_outlined),
                     enabled: _on('enabled'),
                     onTap: _preview,

@@ -37,6 +37,7 @@ class TrackXApp extends StatefulWidget {
     this.securityClock,
     this.tutorialStorage,
     this.defaultWalletStorage,
+    this.storeUpdates,
   });
 
   final Future<AppDependencies> Function() initialize;
@@ -46,6 +47,7 @@ class TrackXApp extends StatefulWidget {
   final DateTime Function()? securityClock;
   final TutorialStorage? tutorialStorage;
   final DefaultWalletStorage? defaultWalletStorage;
+  final Widget? storeUpdates;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
@@ -243,6 +245,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
               builder: (context, mode, child) => SettingsPage(
                 active: true,
                 updates: _updates,
+                storeUpdates: widget.storeUpdates,
                 hasUnconfirmedOperation: false,
                 environment: environment,
                 appearance: mode,
@@ -489,6 +492,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                               ledger: ledger,
                               initialPending: pending,
                               updates: _updates,
+                              storeUpdates: widget.storeUpdates,
                               appearance: appearance,
                               onAppearance: _setAppearance,
                               security: _security,
@@ -533,6 +537,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                     return AppShell(
                       dependencies: dependencies,
                       updates: _updates,
+                      storeUpdates: widget.storeUpdates,
                       appearance: appearance,
                       onAppearance: _setAppearance,
                     );

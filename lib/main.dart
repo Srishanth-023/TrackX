@@ -8,6 +8,9 @@ import 'app/app_dependencies.dart';
 import 'app/app_environment.dart';
 import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
+import 'app/trackx_assets.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'core/app_reliability.dart';
 import 'data/app_recovery_store.dart';
 import 'data/firebase_account_deletion_repository.dart';
@@ -53,7 +56,17 @@ Future<void> trackxNotificationUpdate() async {
   }
 }
 
-void main() {
+void main() => startTrackX();
+
+void startTrackX({
+  bool packageHost = false,
+  Widget? storeUpdates,
+  Future<({FirebaseAuth auth, FirebaseFirestore firestore})> Function(
+    AppEnvironment environment,
+  )?
+  initializeCloud,
+}) {
+  TrackXAssets.packageHost = packageHost;
   runTrackXGuarded(() {
     TrackXDiagnostics.instance.breadcrumb('app.main');
     LicenseRegistry.addLicense(() async* {
@@ -62,14 +75,18 @@ void main() {
         'Noto Sans Devanagari': 'NotoSansDevanagari',
         'Noto Sans Tamil': 'NotoSansTamil',
       }.entries) {
-        yield LicenseEntryWithLineBreaks([
-          font.key,
-        ], await rootBundle.loadString('assets/fonts/${font.value}-OFL.txt'));
+        yield LicenseEntryWithLineBreaks(
+          [font.key],
+          await rootBundle.loadString(
+            TrackXAssets.key('assets/fonts/${font.value}-OFL.txt'),
+          ),
+        );
       }
     });
     runApp(
       TrackXApp(
-        initialize: _initialize,
+        storeUpdates: storeUpdates,
+        initialize: () => _initialize(initializeCloud),
         waitForLaunchHandoff: _waitForLaunchHandoff,
         recoveryStore: const AndroidRecoveryStore(),
         securityRepository: const AndroidAppSecurityRepository(),
@@ -96,7 +113,12 @@ Future<void> _waitForLaunchHandoff() async {
   }
 }
 
-Future<AppDependencies> _initialize() async {
+Future<AppDependencies> _initialize(
+  Future<({FirebaseAuth auth, FirebaseFirestore firestore})> Function(
+    AppEnvironment environment,
+  )?
+  initializeCloud,
+) async {
   TrackXDiagnostics.instance.breadcrumb('app.initialize');
   final environment = AppEnvironment.fromBuild(
     value: const String.fromEnvironment(
@@ -147,7 +169,9 @@ Future<AppDependencies> _initialize() async {
       resetMockWorkspace: workspace.resetWorkspace,
     );
   }
-  final firebase = kDebugMode && environment == AppEnvironment.emulator
+  final firebase = initializeCloud != null
+      ? await initializeCloud(environment)
+      : kDebugMode && environment == AppEnvironment.emulator
       ? await configureFirebaseEmulator()
       : await configureFirebaseCloud(FirebaseBuildOptions.cloud(environment));
   return AppDependencies.forEnvironment(
