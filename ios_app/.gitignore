@@ -58,4 +58,5 @@ app.*.map.json
 *.xcarchive/
 /release.local.env
 /releases/production/
+/releases/personal/
 /reports/local/
