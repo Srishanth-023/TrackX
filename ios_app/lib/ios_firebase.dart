@@ -65,7 +65,10 @@ initializeIosFirebase(AppEnvironment environment) async {
   }
   if (environment == AppEnvironment.emulator && kDebugMode) {
     final app = Firebase.apps.isEmpty
-        ? await Firebase.initializeApp(demoProjectId: 'demo-trackx')
+        ? await Firebase.initializeApp(
+            name: defaultFirebaseAppName,
+            demoProjectId: 'demo-trackx',
+          )
         : Firebase.app();
     if (app.options.projectId != 'demo-trackx') {
       throw const BuildConfigurationFailure(
