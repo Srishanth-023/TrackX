@@ -39,7 +39,7 @@ func deriveKey(_ password: String, salt: Data, rounds: UInt32, algorithm: CCPseu
     let result = key.withUnsafeMutableBytes { output in
         salt.withUnsafeBytes { saltBytes in
             passwordBytes.withUnsafeBytes { passwordBuffer in
-                CCKeyDerivationPBKDF(CCPBKDF(kCCPBKDF2),
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
                     passwordBuffer.baseAddress?.assumingMemoryBound(to: Int8.self), passwordBytes.count,
                     saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
                     algorithm, rounds, output.baseAddress?.assumingMemoryBound(to: UInt8.self), 32)
