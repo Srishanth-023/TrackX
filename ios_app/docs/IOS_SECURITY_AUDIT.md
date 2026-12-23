@@ -1,0 +1,3 @@
+# Security review
+
+The production build requires the approved bundle, project and environment. Debug mock storage is restricted to Testing debug builds. Sensitive pending data and PIN verifiers use device-only Keychain protection. Native biometrics bind to enrollment state. App switcher privacy uses a cover on inactive scenes. Encrypted backups use AES-GCM and PBKDF2 matching the Android TXBK format; document exports use the system picker. Firestore rules and billing are shared and unchanged. Check the privacy manifest, Firebase plugin manifests, App Attest, device backup behavior, and account deletion on an actual signed device before release. No credentials are committed.

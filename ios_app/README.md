@@ -1,17 +1,5 @@
-# trackx_ios
+# TrackX for iPhone
 
-A new Flutter project.
+Isolated iOS Flutter host for the shared TrackX application.
 
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Start with [setup](docs/IOS_SETUP.md), [Firebase](docs/IOS_FIREBASE_SETUP.md), [testing](docs/IOS_TESTING_GUIDE.md), and [release](docs/IOS_RELEASE_GUIDE.md). See [progress](docs/IOS_IMPLEMENTATION_PROGRESS.md) for verification status.

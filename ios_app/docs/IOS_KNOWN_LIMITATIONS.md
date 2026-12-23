@@ -1,0 +1,3 @@
+# Known limitations
+
+Windows cannot compile or sign iOS. The owner has no Apple Developer membership yet. Firebase iOS registration and App Store listing are pending. iOS background execution and notification delivery are managed by the OS; reminders use scheduled local notifications, and balance-based alerts require a verified foreground data refresh. Continuous background polling is not implemented. Notification presentation depends on iOS permission and Focus settings. App Store update checks require a published listing. Actual hardware biometric, App Check, file-provider, accessibility and production acceptance checks remain required.

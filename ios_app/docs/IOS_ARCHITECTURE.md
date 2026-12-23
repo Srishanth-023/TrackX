@@ -1,0 +1,3 @@
+# iOS architecture
+
+The iPhone host lives in ios_app and depends on the root TrackX package. Authentication, Firestore repositories, transaction validation, analytics, UI and financial calculations use the shared implementation. Native Swift services implement the existing platform channels for Keychain, local notifications, file selection, encryption, appearance, mock storage and package metadata. The iOS store update widget is injected through the shared Settings screen. Production uses com.srishanth.trackx; Testing uses com.srishanth.trackx.testing. iOS 15 is the minimum supported version. The Xcode build validator enforces stream separation.

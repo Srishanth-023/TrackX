@@ -1,0 +1,3 @@
+# Testing
+
+Run bash ios_app/scripts/setup-ios.sh and bash ios_app/scripts/verify-ios.sh --simulator on macOS. This checks formatting, shared and host analysis/tests, builds the Testing simulator app and runs the integration smoke test. CI is configured in .github/workflows/ios.yml. For real-device QA exercise authentication, profile, wallets, transactions, transfers, reversals, debt, categories, analytics, account deletion, recovery after process interruption, PIN/biometrics, export and backup compatibility with Android, permission denial, reminder actions, accessibility, offline and quota errors, and update states. Verify Firestore App Check metrics and ensure no production writes are made from Testing.

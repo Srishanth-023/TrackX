@@ -78,8 +78,9 @@ class _IosStoreUpdatesState extends State<IosStoreUpdates> {
         await for (final chunk in response.timeout(
           const Duration(seconds: 10),
         )) {
-          if (body.length + chunk.length > 262144)
+          if (body.length + chunk.length > 262144) {
             throw const FormatException();
+          }
           body.addAll(chunk);
         }
         final decoded = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
@@ -120,10 +121,11 @@ class _IosStoreUpdatesState extends State<IosStoreUpdates> {
         'https://apps.apple.com/app/id$id',
       );
     } on PlatformException {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Couldn’t open the App Store.')),
         );
+      }
     }
   }
 

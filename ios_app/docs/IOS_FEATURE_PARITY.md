@@ -1,0 +1,3 @@
+# Feature parity
+
+Shared Dart features include account onboarding, login, password reset, profile, wallets, categories, debts, transactions and transfers, reversals, analytics, logs, export filters, account deletion and financial safeguards. Native implementations cover local PIN, biometrics, pending operation recovery, reminders, notification actions, document picker, encrypted backup creation and inspection, and package information. iOS uses an App Store lookup for updates; Android uses its existing distribution flow. Native parity requires simulator and physical iPhone verification. The existing backup inspection flow does not mutate the cloud ledger.
