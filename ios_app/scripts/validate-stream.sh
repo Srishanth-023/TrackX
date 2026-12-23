@@ -10,26 +10,41 @@ try:
     configuration = os.environ["CONFIGURATION"]
     bundle = os.environ["PRODUCT_BUNDLE_IDENTIFIER"]
     environment = values.get("TRACKX_ENV", "mock")
-    if values.get("TRACKX_STREAM", "testing") != stream or not configuration.endswith("-" + stream):
+    distribution = values.get("TRACKX_IOS_DISTRIBUTION", "official")
+    if distribution not in ("official", "personal"):
         fail()
-    if stream == "production":
-        if configuration != "Release-production" or environment != "production" or bundle != "com.srishanth.trackx":
+    if values.get("TRACKX_STREAM", "testing") != stream:
+        fail()
+    if distribution == "personal":
+        if stream != "production" or configuration != "Release-personal" or environment != "production" or bundle != "com.srishanth.trackx":
+            fail()
+        entitlements = os.environ.get("CODE_SIGN_ENTITLEMENTS", "")
+        if entitlements and entitlements.replace("\\", "/") != "Runner/Personal.entitlements":
             fail()
         prefix = "TRACKX_PRODUCTION_"
         if values.get(prefix + "PROJECT_ID") != "trackx-23":
             fail()
-    elif stream == "testing":
-        if bundle != "com.srishanth.trackx.testing":
-            fail()
-        if configuration == "Debug-testing" and environment in ("mock", "emulator"):
-            sys.exit(0)
-        if environment != "staging":
-            fail()
-        prefix = "TRACKX_STAGING_"
-        if values.get(prefix + "PROJECT_ID") in ("trackx-23", None):
-            fail()
     else:
-        fail()
+        if not configuration.endswith("-" + stream):
+            fail()
+        if stream == "production":
+            if configuration != "Release-production" or environment != "production" or bundle != "com.srishanth.trackx":
+                fail()
+            prefix = "TRACKX_PRODUCTION_"
+            if values.get(prefix + "PROJECT_ID") != "trackx-23":
+                fail()
+        elif stream == "testing":
+            if bundle != "com.srishanth.trackx.testing":
+                fail()
+            if configuration == "Debug-testing" and environment in ("mock", "emulator"):
+                sys.exit(0)
+            if environment != "staging":
+                fail()
+            prefix = "TRACKX_STAGING_"
+            if values.get(prefix + "PROJECT_ID") in ("trackx-23", None):
+                fail()
+        else:
+            fail()
     sender = values.get(prefix + "SENDER_ID", "")
     if not sender.isdigit() or not re.fullmatch("1:" + sender + ":ios:[0-9a-f]+", values.get(prefix + "APP_ID", "")) or not values.get(prefix + "API_KEY") or values.get(prefix + "IOS_BUNDLE_ID") != bundle:
         fail()
