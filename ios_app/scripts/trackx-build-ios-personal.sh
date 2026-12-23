@@ -1,23 +1,92 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+
+caller_dir="$(pwd -P)"
+script_dir="$(cd "$(dirname "$0")" && pwd -P)"
+ios_app_dir="$(cd "$script_dir/.." && pwd -P)"
+repo_root="$(cd "$ios_app_dir/.." && pwd -P)"
 
 [[ "$(uname -s)" == Darwin ]] || {
   echo "Personal iOS IPA builds require macOS and Xcode."
   exit 1
 }
 
-export TRACKX_IOS_CLIENT_OPTIONS="${TRACKX_IOS_CLIENT_OPTIONS:-config/production/client-options.json}"
-[[ -f "$TRACKX_IOS_CLIENT_OPTIONS" ]] || {
-  echo "Missing production client options JSON at $TRACKX_IOS_CLIENT_OPTIONS"
-  exit 1
-}
-
-if [[ "${TRACKX_IOS_ALLOW_DIRTY:-0}" != "1" ]]; then
-  [[ -z "$(git status --porcelain)" ]] || {
-    echo "Commit reviewed source before building (or set TRACKX_IOS_ALLOW_DIRTY=1)."
+if [[ -n "${TRACKX_IOS_CLIENT_OPTIONS:-}" ]]; then
+  if [[ -f "$TRACKX_IOS_CLIENT_OPTIONS" ]]; then
+    options_input="$TRACKX_IOS_CLIENT_OPTIONS"
+  elif [[ -f "$ios_app_dir/$TRACKX_IOS_CLIENT_OPTIONS" ]]; then
+    options_input="$ios_app_dir/$TRACKX_IOS_CLIENT_OPTIONS"
+  else
+    echo "Missing production client options JSON at $TRACKX_IOS_CLIENT_OPTIONS"
+    exit 1
+  fi
+else
+  options_input="$ios_app_dir/config/production/client-options.json"
+  [[ -f "$options_input" ]] || {
+    echo "Missing production client options JSON at $options_input"
     exit 1
   }
+fi
+
+export TRACKX_IOS_CLIENT_OPTIONS="$(
+  python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$options_input"
+)"
+
+cd "$ios_app_dir"
+
+if [[ "${TRACKX_IOS_ALLOW_DIRTY:-0}" != "1" ]]; then
+  python3 - "$repo_root" <<'PY'
+import pathlib, re, subprocess, sys
+
+repo = pathlib.Path(sys.argv[1])
+raw = subprocess.check_output(
+    ["git", "-C", str(repo), "status", "--porcelain=v1"],
+    text=True,
+)
+lines = [line for line in raw.splitlines() if line.strip()]
+if not lines:
+    sys.exit(0)
+
+# Strictly allow only known ephemeral build/dependency artifacts created by
+# Flutter tooling or Xcode SwiftPM resolution during setup and simulator tests.
+allowed_patterns = [
+    re.compile(r"^(?:ios_app/)?\.dart_tool/"),
+    re.compile(r"^(?:ios_app/)?\.flutter-plugins(?:-dependencies)?$"),
+    re.compile(r"^(?:ios_app/)?build/"),
+    re.compile(r"^ios_app/ios/Flutter/ephemeral/"),
+    re.compile(r"^ios_app/ios/Flutter/Generated\.xcconfig$"),
+    re.compile(r"^ios_app/ios/Flutter/flutter_export_environment\.sh$"),
+    re.compile(r"^ios_app/ios/Flutter/\.last_build_id$"),
+    re.compile(r"^ios_app/ios/Runner/GeneratedPluginRegistrant\.(?:h|m|swift)$"),
+    re.compile(r"^ios_app/ios/Runner\.(?:xcodeproj/project\.xcworkspace|xcworkspace)/xcshareddata/swiftpm/Package\.resolved$"),
+    re.compile(r"^ios_app/ios/Runner\.(?:xcodeproj/project\.xcworkspace|xcworkspace)/xcuserdata/"),
+]
+
+allowed = []
+disallowed = []
+for entry in lines:
+    code = entry[:2]
+    path = entry[3:].split(" -> ")[-1].strip().strip('"').replace("\\", "/")
+    if any(pattern.match(path) for pattern in allowed_patterns):
+        allowed.append(f"{code} {path}")
+    else:
+        disallowed.append(f"{code} {path}")
+
+if allowed:
+    print("Clean-worktree check ignored expected generated iOS artifacts:")
+    for item in allowed:
+        print(f"  [generated] {item}")
+
+if disallowed:
+    print("Dirty or unauthorized source files in working tree:", file=sys.stderr)
+    for item in disallowed:
+        print(f"  [blocked] {item}", file=sys.stderr)
+    print(
+        "Commit reviewed source before building (or set TRACKX_IOS_ALLOW_DIRTY=1).",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY
 fi
 
 # Verify official Production.entitlements and Personal.entitlements separation.
@@ -56,8 +125,8 @@ CONFIGURATION=Release-personal \
   bash scripts/validate-stream.sh
 unset defines
 
-mkdir -p releases/personal
-lock=releases/personal/.build-lock
+mkdir -p "$ios_app_dir/releases/personal"
+lock="$ios_app_dir/releases/personal/.build-lock"
 mkdir "$lock" 2>/dev/null || {
   echo "Another personal iOS build is running, or its lock requires review."
   exit 1
@@ -71,9 +140,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-history=$(python3 - <<'PY'
-import json, os, pathlib
+history=$(python3 - "$ios_app_dir" <<'PY'
+import json, os, pathlib, sys
 
+base = pathlib.Path(sys.argv[1])
 floor = int(os.environ.get("TRACKX_IOS_BUILD_FLOOR", "0"))
 if floor < 0:
     raise SystemExit("The build floor must be nonnegative.")
@@ -86,7 +156,7 @@ for glob_pattern in (
     "releases/production/v*/build-*/metadata.json",
     "releases/personal/v*/build-*/metadata.json",
 ):
-    for path in pathlib.Path(".").glob(glob_pattern):
+    for path in base.glob(glob_pattern):
         data = json.loads(path.read_text(encoding="utf-8"))
         floor = max(floor, int(data["build"]))
         version = max(version, tuple(map(int, data["version"].split("."))))
@@ -120,7 +190,7 @@ if int(build) < int(default_build):
     raise SystemExit(f"Build number {build} cannot be lower than next build {default_build}.")
 PY
 
-destination="releases/personal/v$version/build-$build"
+destination="$ios_app_dir/releases/personal/v$version/build-$build"
 [[ ! -e "$destination" ]] || {
   echo "Personal archive already exists at $destination"
   exit 1
@@ -132,7 +202,9 @@ if [[ "${TRACKX_IOS_NON_INTERACTIVE:-0}" != "1" ]]; then
   [[ "$confirmation" == y || "$confirmation" == Y ]] || exit 1
 fi
 
-bash scripts/setup-ios.sh
+if [[ "${TRACKX_IOS_SKIP_SETUP:-0}" != "1" ]]; then
+  bash scripts/setup-ios.sh
+fi
 if [[ "${TRACKX_IOS_SKIP_VERIFY:-0}" != "1" ]]; then
   if [[ "${TRACKX_IOS_RUN_SIMULATOR:-0}" == "1" ]]; then
     bash scripts/verify-ios.sh --simulator
@@ -140,6 +212,10 @@ if [[ "${TRACKX_IOS_SKIP_VERIFY:-0}" != "1" ]]; then
     bash scripts/verify-ios.sh
   fi
 fi
+
+rm -rf \
+  "$ios_app_dir/build/ios/Release-personal-iphoneos/Runner.app" \
+  "$ios_app_dir/build/ios/iphoneos/Runner.app"
 
 flutter build ios \
   --release \
@@ -153,25 +229,34 @@ flutter build ios \
 
 app_dir=""
 for candidate in \
-  "build/ios/iphoneos/Runner.app" \
-  "build/ios/Release-personal-iphoneos/Runner.app"; do
+  "$ios_app_dir/build/ios/Release-personal-iphoneos/Runner.app" \
+  "$ios_app_dir/build/ios/iphoneos/Runner.app"; do
   if [[ -d "$candidate" ]]; then
     app_dir="$candidate"
     break
   fi
 done
 [[ -n "$app_dir" ]] || {
-  echo "Built Runner.app missing under build/ios/."
+  echo "Built Runner.app missing under $ios_app_dir/build/ios/."
   exit 1
 }
 
+[[ -d "$app_dir/Frameworks/App.framework" ]] || {
+  echo "Compiled App.framework missing in $app_dir."
+  exit 1
+}
+[[ -d "$app_dir/Frameworks/Flutter.framework" ]] || {
+  echo "Flutter.framework missing in $app_dir."
+  exit 1
+}
 [[ ! -e "$app_dir/embedded.mobileprovision" ]] || {
   echo "Unexpected embedded.mobileprovision in unsigned personal build."
   exit 1
 }
 
-lipo -info "$app_dir/Runner" | grep -q 'arm64' || {
-  echo "Expected arm64 device binary in $app_dir/Runner."
+archs="$(lipo -archs "$app_dir/Runner")"
+[[ "$archs" == *arm64* && "$archs" != *x86_64* ]] || {
+  echo "Expected device-only arm64 slice in $app_dir/Runner, found: $archs"
   exit 1
 }
 
@@ -192,19 +277,36 @@ assert plist["CFBundleIdentifier"] == "com.srishanth.trackx", plist.get("CFBundl
 assert plist.get("TrackXStream") == "production", plist.get("TrackXStream")
 assert plist["CFBundleShortVersionString"] == sys.argv[2], plist.get("CFBundleShortVersionString")
 assert plist["CFBundleVersion"] == sys.argv[3], plist.get("CFBundleVersion")
+assert plist.get("DTPlatformName") in (None, "iphoneos"), plist.get("DTPlatformName")
+platforms = plist.get("CFBundleSupportedPlatforms", ["iPhoneOS"])
+assert "iPhoneOS" in platforms, platforms
 PY
 
 mkdir -p "$(dirname "$destination")"
-temp=$(mktemp -d "$(dirname "$destination")/.archive.XXXXXX")
+temp_raw=$(mktemp -d "$(dirname "$destination")/.archive.XXXXXX")
+temp="$(cd "$temp_raw" && pwd -P)"
+[[ "$temp" == /* ]] || {
+  echo "Expected absolute temporary archive path, got: $temp"
+  exit 1
+}
+
 name="TrackX-v$version-build-$build-personal-unsigned"
+ipa_path="$temp/$name.ipa"
 
 mkdir -p "$temp/ipa_stage/Payload"
 ditto "$app_dir" "$temp/ipa_stage/Payload/Runner.app"
-(cd "$temp/ipa_stage" && zip -qry "$temp/$name.ipa" Payload)
+(
+  cd "$temp/ipa_stage"
+  zip -qry "$ipa_path" Payload
+)
+[[ -f "$ipa_path" ]] || {
+  echo "Expected packaged IPA missing at $ipa_path"
+  exit 1
+}
 rm -rf "$temp/ipa_stage"
 
-mkdir "$temp/check"
-ditto -x -k "$temp/$name.ipa" "$temp/check"
+mkdir -p "$temp/check"
+ditto -x -k "$ipa_path" "$temp/check"
 apps=("$temp"/check/Payload/*.app)
 [[ ${#apps[@]} == 1 ]] || {
   echo "Expected exactly one Payload/*.app inside IPA."
@@ -214,8 +316,9 @@ apps=("$temp"/check/Payload/*.app)
   echo "Unexpected provisioning profile inside packaged IPA."
   exit 1
 }
-lipo -info "${apps[0]}/Runner" | grep -q 'arm64' || {
-  echo "Packaged IPA binary lacks arm64 slice."
+ipa_archs="$(lipo -archs "${apps[0]}/Runner")"
+[[ "$ipa_archs" == *arm64* && "$ipa_archs" != *x86_64* ]] || {
+  echo "Packaged IPA binary lacks device-only arm64 slice, found: $ipa_archs"
   exit 1
 }
 python3 - "${apps[0]}/Info.plist" "$version" "$build" <<'PY'
@@ -228,6 +331,7 @@ assert plist["CFBundleIdentifier"] == "com.srishanth.trackx"
 assert plist.get("TrackXStream") == "production"
 assert plist["CFBundleShortVersionString"] == sys.argv[2]
 assert plist["CFBundleVersion"] == sys.argv[3]
+assert plist.get("DTPlatformName") in (None, "iphoneos")
 PY
 rm -rf "$temp/check"
 
@@ -300,7 +404,7 @@ metadata = {
 - [x] `validate-stream.sh` passed for `Release-personal` / `trackx-23` / `com.srishanth.trackx`
 - [x] Flutter built `ios --release --no-codesign --flavor personal` targeting physical `arm64`
 - [x] Verified `CFBundleIdentifier == com.srishanth.trackx`, `TrackXStream == production`, `CFBundleShortVersionString == {version}`, `CFBundleVersion == {build}`
-- [x] Verified `arm64` slice with `lipo -info` inside both `Runner.app` and unpacked IPA
+- [x] Verified device-only `arm64` slice and `App.framework` / `Flutter.framework` inside both `Runner.app` and unpacked IPA
 - [x] Verified absence of `embedded.mobileprovision` and App Attest entitlements
 - [x] Generated and verified `SHA256SUMS.txt` and `metadata.json`
 - [ ] Physical iPhone signing via Sideloadly / AltStore Classic (owner step)

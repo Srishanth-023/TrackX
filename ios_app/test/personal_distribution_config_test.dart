@@ -72,8 +72,32 @@ void main() {
 
       final workflow = readRepoFile('.github/workflows/ios-personal-build.yml');
       expect(workflow, contains('contents: read'));
+      expect(workflow, contains('timeout-minutes: 90'));
       expect(workflow, contains('trackx-build-ios-personal.sh'));
       expect(workflow, contains('::add-mask::'));
+      expect(workflow, contains('Git status diagnostics (post-setup)'));
+      expect(workflow, contains('Git status diagnostics (post-verification)'));
+      expect(workflow, isNot(contains('TRACKX_IOS_ALLOW_DIRTY=1')));
+      expect(
+        workflow.indexOf(
+          'Validate and materialize Firebase client configuration',
+        ),
+        lessThan(workflow.indexOf('Setup Flutter and iOS toolchain')),
+      );
+
+      final buildScript = readRepoFile(
+        'ios_app/scripts/trackx-build-ios-personal.sh',
+      );
+      expect(buildScript, contains(r'ipa_path="$temp/$name.ipa"'));
+      expect(buildScript, contains(r'zip -qry "$ipa_path" Payload'));
+      expect(buildScript, contains(r'Package\.resolved'));
+      expect(buildScript, contains('TRACKX_IOS_SKIP_SETUP'));
+
+      final iosGitignore = readRepoFile('ios_app/ios/.gitignore');
+      expect(
+        iosGitignore,
+        contains('**/xcshareddata/swiftpm/Package.resolved'),
+      );
 
       final iosFirebase = readRepoFile('ios_app/lib/ios_firebase.dart');
       expect(iosFirebase, isNot(contains('AppleDebugProvider')));
