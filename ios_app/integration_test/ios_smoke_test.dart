@@ -24,7 +24,7 @@ void main() {
           'password': password,
         }))!;
     expect(await crypt('unseal', fixture), orderedEquals(plaintext));
-    final sealed = await crypt('seal', plaintext);
+    final sealed = Uint8List.fromList(await crypt('seal', plaintext));
     expect(await crypt('unseal', sealed), orderedEquals(plaintext));
     sealed[sealed.length - 1] ^= 1;
     await expectLater(
