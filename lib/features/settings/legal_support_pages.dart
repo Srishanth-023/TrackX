@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,7 +29,8 @@ class LegalDocumentPage extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final sections = switch (document) {
-      TrackXLegalDocument.privacyPolicy => _privacySections,
+      TrackXLegalDocument.privacyPolicy =>
+        _isIos ? _iosPrivacySections : _privacySections,
       TrackXLegalDocument.termsConditions => _termsSections,
       TrackXLegalDocument.financialDisclaimer => _disclaimerSections,
     };
@@ -42,8 +44,8 @@ class LegalDocumentPage extends StatelessWidget {
             FinanceBanner(
               icon: Icons.verified_user_outlined,
               color: colors.primary,
-              child: const Text(
-                'TrackX Android · Privacy & support contact: $kTrackXSupportEmail',
+              child: Text(
+                'TrackX ${_isIos ? 'iOS' : 'Android'} · Privacy & support contact: $kTrackXSupportEmail',
               ),
             ),
             const SizedBox(height: TrackXSpace.l),
@@ -222,7 +224,17 @@ class HelpSupportPage extends StatelessWidget {
                     TrackXSpace.l,
                   ),
                   expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [Text(answer, style: theme.textTheme.bodyMedium)],
+                  children: [
+                    Text(
+                      _isIos
+                          ? answer.replaceAll(
+                              'Android Keystore',
+                              'iOS Keychain',
+                            )
+                          : answer,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -274,7 +286,9 @@ class AboutTrackXPage extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           environment == AppEnvironment.production
-                              ? kTrackXPlayDistribution
+                              ? _isIos
+                                    ? 'Production · App Store channel'
+                                    : kTrackXPlayDistribution
                                     ? 'Production · Google Play channel'
                                     : 'Production release'
                               : 'Testing · ${environment?.name ?? 'local'}',
@@ -331,6 +345,26 @@ class AboutTrackXPage extends StatelessWidget {
     );
   }
 }
+
+bool get _isIos => defaultTargetPlatform == TargetPlatform.iOS;
+
+List<(String, String)> get _iosPrivacySections => [
+  for (final (heading, body) in _privacySections)
+    (
+      heading,
+      switch (heading) {
+        'On-device security storage' =>
+          'PIN verifiers and pending transaction retry payloads use device-only Keychain protection. Local preferences are stored in the app sandbox.',
+        'Security & transport' =>
+          'Firebase connections use HTTPS/TLS. Production uses App Check with App Attest and DeviceCheck fallback and authenticated UID-scoped Firestore Security Rules.',
+        'Exports, backups & data deletion' => body.replaceAll(
+          'Android Storage Access Framework',
+          'the iOS document picker',
+        ),
+        _ => body,
+      },
+    ),
+];
 
 const List<(String, String)> _privacySections = [
   (

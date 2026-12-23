@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/finance_widgets.dart';
@@ -136,7 +137,7 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
         _showSnack(
           !state.supported
               ? 'This device does not support biometric authentication.'
-              : 'Enroll fingerprint or face unlock in Android Settings first.',
+              : 'Enroll fingerprint or face unlock in device Settings first.',
         );
         return;
       }
@@ -168,9 +169,9 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
         BiometricPromptOutcome.succeeded => 'Biometric unlock enabled.',
         BiometricPromptOutcome.cancelled => 'Biometric setup cancelled.',
         BiometricPromptOutcome.noneEnrolled =>
-          'Enroll a fingerprint or face credential in Android Settings first.',
+          'Enroll a fingerprint or face credential in device Settings first.',
         BiometricPromptOutcome.lockedOut =>
-          'Biometrics are temporarily locked by Android. Try again shortly.',
+          'Biometrics are temporarily locked by the device. Try again shortly.',
         _ => 'Couldn’t enable biometrics right now.',
       });
     } finally {
@@ -288,7 +289,7 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
               !state.supported
                   ? 'Not supported on this device'
                   : !state.enrolled
-                  ? 'No fingerprint or face enrolled in Android Settings'
+                  ? 'No fingerprint or face enrolled in device Settings'
                   : state.biometricInvalidated
                   ? 'Biometrics changed on device · Re-enable to resume'
                   : state.biometricsEnabled
@@ -313,8 +314,10 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
           SwitchListTile(
             secondary: const Icon(Icons.visibility_off_outlined),
             title: const Text('Hide app preview'),
-            subtitle: const Text(
-              'Hide balances and ledger in recent apps and block screenshots',
+            subtitle: Text(
+              defaultTargetPlatform == TargetPlatform.iOS
+                  ? 'Hide balances and ledger in the app switcher'
+                  : 'Hide balances and ledger in recent apps and block screenshots',
             ),
             value: state.hideAppPreview,
             onChanged: _busy ? null : _toggleHideAppPreview,

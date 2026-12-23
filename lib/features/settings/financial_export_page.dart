@@ -154,6 +154,9 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
       final written = await _files.invokeMethod<bool>('writeSelected', {
         'bytes': bytes,
       });
+      if (written == null && defaultTargetPlatform == TargetPlatform.iOS) {
+        return false;
+      }
       if (written != true) {
         throw const ExportFailure(
           'The file could not be verified. Try a different location.',
@@ -208,11 +211,11 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     } on PlatformException catch (failure) {
       message =
           failure.message ??
-          'Android could not complete the file operation. Try again.';
+          'The device could not complete the file operation. Try again.';
       error = true;
     } on MissingPluginException {
       message =
-          'The Android file service is unavailable. Reopen TrackX and try again.';
+          'The device file service is unavailable. Reopen TrackX and try again.';
       error = true;
     } on Exception {
       message =
@@ -626,7 +629,7 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                             primaryAction = const _ExportNotice(
                               icon: Icons.info_outline,
                               message:
-                                  'Encrypted backups require Android 8 or newer.',
+                                  'Encrypted backup support is unavailable on this device.',
                             );
                           } else {
                             primaryAction = FilledButton.icon(

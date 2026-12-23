@@ -66,9 +66,9 @@ class _SecuritySetupPageState extends State<SecuritySetupPage> {
           BiometricPromptOutcome.cancelled =>
             'Biometric setup was skipped. Your 6-digit PIN lock is active, and you can enable biometrics later in Settings.',
           BiometricPromptOutcome.noneEnrolled =>
-            'No fingerprint or face unlock is enrolled in Android Settings. Your 6-digit PIN lock is active.',
+            'No fingerprint or face unlock is enrolled in device Settings. Your 6-digit PIN lock is active.',
           BiometricPromptOutcome.lockedOut =>
-            'Biometrics are temporarily locked by Android. Your 6-digit PIN lock is active.',
+            'Biometrics are temporarily locked by the device. Your 6-digit PIN lock is active.',
           _ =>
             'Biometrics couldn’t be enabled right now. Your 6-digit PIN lock is active.',
         };
@@ -171,7 +171,7 @@ class _SecuritySetupPageState extends State<SecuritySetupPage> {
                                     subtitle: Text(
                                       state.enrolled
                                           ? 'Unlock TrackX using supported fingerprint or secure facial authentication.'
-                                          : 'Requires enrolled fingerprint or face unlock in Android Settings.',
+                                          : 'Requires enrolled fingerprint or face unlock in device Settings.',
                                     ),
                                     trailing: const Icon(Icons.chevron_right),
                                     enabled: !_busy && state.enrolled,

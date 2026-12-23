@@ -304,7 +304,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
       child: _prefs == null
           ? Center(
               child: _loaded
-                  ? const Text('Android notification settings are unavailable.')
+                  ? Text(
+                      '$_notificationPlatform notification settings are unavailable.',
+                    )
                   : const CircularProgressIndicator(),
             )
           : ListView(
@@ -398,7 +400,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
                   ),
                 ]),
                 _group('Application alerts', [
-                  if (!widget.testing && !kTrackXPlayDistribution)
+                  if (!widget.testing &&
+                      !kTrackXPlayDistribution &&
+                      defaultTargetPlatform != TargetPlatform.iOS)
                     _toggle('update', 'Application updates'),
                   _toggle('recovery', 'Transaction recovery'),
                 ]),
