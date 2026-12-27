@@ -235,6 +235,9 @@ void main() {
         ),
       );
       await press(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(find.text('₹ ••••.••'));
+      expect(find.text('₹750.00'), findsNothing);
+      await press(find.byTooltip('Show balances'));
       await waitFor(find.text('₹750.00'));
 
       await press(find.widgetWithText(NavigationDestination, 'Settings'));
