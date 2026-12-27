@@ -8,7 +8,6 @@ import '../core/app_reliability.dart';
 import '../data/app_recovery_store.dart';
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
-import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/onboarding/launch_intro.dart';
 import '../features/onboarding/session_gate.dart';
@@ -16,7 +15,9 @@ import '../features/onboarding/startup_progress.dart';
 import '../features/security/app_security.dart';
 import '../features/security/lock_screen.dart';
 import '../features/security/security_setup_page.dart';
+import '../features/settings/account_deletion.dart';
 import '../features/settings/app_updates.dart';
+import '../features/settings/delete_account_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/notification_settings.dart';
 import '../features/tutorial/tutorial_storage.dart';
@@ -37,6 +38,7 @@ class TrackXApp extends StatefulWidget {
     this.securityClock,
     this.tutorialStorage,
     this.defaultWalletStorage,
+    this.deletionCheckpoints,
   });
 
   final Future<AppDependencies> Function() initialize;
@@ -46,6 +48,7 @@ class TrackXApp extends StatefulWidget {
   final DateTime Function()? securityClock;
   final TutorialStorage? tutorialStorage;
   final DefaultWalletStorage? defaultWalletStorage;
+  final DeletionCheckpointStore? deletionCheckpoints;
 
   @override
   State<TrackXApp> createState() => _TrackXAppState();
@@ -109,27 +112,6 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
       _markedHealthy = false;
       _dependencies = _initialize();
     });
-  }
-
-  Future<void> _clearLocalAccountData({
-    required String uid,
-    required String scope,
-    LedgerRepository? ledger,
-  }) async {
-    TrackXDiagnostics.instance.clearTemporary();
-    if (ledger is RecoverableLedger) {
-      await ledger.clearAccount();
-    }
-    await widget.recoveryStore?.clearUiState();
-    final security = _security;
-    if (security != null) {
-      await security.unbindAccount();
-      await security.repository.clearScope(scope, uid);
-    }
-    await widget.tutorialStorage?.clear(scope, uid);
-    await widget.defaultWalletStorage?.clear(scope, uid);
-    await AccountNotifications(uid, scope).call<void>('clear');
-    await AccountNotifications.clearAccount();
   }
 
   void _notifyHealthyIfNeeded() {
@@ -252,6 +234,52 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
           ),
         ),
       ),
+    );
+  }
+
+  void _onAccountDeleted() {
+    _navigator.currentState?.popUntil((route) => route.isFirst);
+    _activeSessions = null;
+    _activeEmail = null;
+    _activeSignOut = null;
+    _messenger.currentState?.showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Your TrackX account and associated data have been permanently deleted.',
+        ),
+      ),
+    );
+  }
+
+  LocalAccountCleanup _localCleanupFor(
+    AppDependencies dependencies,
+    String uid,
+  ) {
+    final scope = dependencies.environment?.name ?? 'app';
+    final checkpoints =
+        widget.deletionCheckpoints ?? const AndroidDeletionCheckpointStore();
+    return LocalAccountCleanup(
+      clearSecurity: () async {
+        await _security?.clearAccountSecurity(scope, uid);
+      },
+      clearNotificationsAndReminders: () =>
+          AccountNotifications.eraseAccount(uid, scope),
+      clearPendingLedger: () async {
+        final projectId = dependencies.firebaseProjectId;
+        if (projectId != null && projectId.isNotEmpty) {
+          await AndroidPendingLedgerStore.eraseAccount(projectId, uid);
+        }
+      },
+      clearRecoveryState: () async {
+        await widget.recoveryStore?.clearUiState();
+      },
+      clearTutorialProgress: () async {
+        await widget.tutorialStorage?.clear(scope, uid);
+        await widget.defaultWalletStorage?.clear(scope, uid);
+      },
+      setLocalDeletionPending: (pending) =>
+          checkpoints.setDeletionPending(scope, uid, pending),
+      isLocalDeletionPending: () => checkpoints.isDeletionPending(scope, uid),
     );
   }
 
@@ -387,43 +415,40 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                           }
                         },
                         accounts: onboarding.accounts,
+                        hasPendingDeletion:
+                            dependencies.accountDeletionFor == null
+                            ? null
+                            : (uid) async {
+                                final cleanup = _localCleanupFor(
+                                  dependencies,
+                                  uid,
+                                );
+                                if (await cleanup.isLocalDeletionPending()) {
+                                  return true;
+                                }
+                                return dependencies.accountDeletionFor!(uid)
+                                    .hasPendingDeletion();
+                              },
+                        deletionRecoveryBuilder:
+                            dependencies.accountDeletionFor == null
+                            ? null
+                            : (session, signOut) => DeleteAccountPage(
+                                email: session.email,
+                                sessions: onboarding.sessions,
+                                deletionRepository: dependencies
+                                    .accountDeletionFor!(session.uid!),
+                                localCleanup: _localCleanupFor(
+                                  dependencies,
+                                  session.uid!,
+                                ),
+                                security: _security,
+                                onCompleted: _onAccountDeleted,
+                                onSignOut: signOut,
+                                initialRecoveryMode: true,
+                              ),
                         onDeviceSettings: () =>
                             _openDeviceSettings(dependencies.environment),
                         resetMockPassword: dependencies.resetMockPassword,
-                        isDeletionPending:
-                            dependencies.accountDeletion?.isDeletionPending,
-                        deletionRecovery: dependencies.accountDeletion == null
-                            ? null
-                            : (session) {
-                                final scope =
-                                    dependencies.environment?.name ?? 'app';
-                                final uid = session.uid!;
-                                final ledger = dependencies.ledgerFor?.call(
-                                  uid,
-                                );
-                                return AccountDeletionPage(
-                                  uid: uid,
-                                  email: session.email,
-                                  appVersion: 'current',
-                                  sessions: onboarding.sessions,
-                                  deletionRepository:
-                                      dependencies.accountDeletion!,
-                                  security: _security,
-                                  financialExport: dependencies.exportFor?.call(
-                                    uid,
-                                  ),
-                                  resumePending: true,
-                                  onSignOut: () async {
-                                    await widget.recoveryStore?.clearUiState();
-                                    await onboarding.sessions.signOut();
-                                  },
-                                  onLocalCleanup: () => _clearLocalAccountData(
-                                    uid: uid,
-                                    scope: scope,
-                                    ledger: ledger,
-                                  ),
-                                );
-                              },
                         signInHelp: switch (dependencies.environment) {
                           AppEnvironment.mock when kDebugMode =>
                             'Mock workspace · local only. Sign in with demo@example.test / TrackX@1234 or create any @example.test account.',
@@ -459,9 +484,13 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                                 environment: dependencies.environment,
                                 walletManagerFor: dependencies.walletManagerFor,
                                 remindersFor: dependencies.remindersFor,
+                                categoriesFor: dependencies.categoriesFor,
                                 debtsFor: dependencies.debtsFor,
                                 exportFor: dependencies.exportFor,
-                                accountDeletion: dependencies.accountDeletion,
+                                accountDeletionFor:
+                                    dependencies.accountDeletionFor,
+                                firebaseProjectId:
+                                    dependencies.firebaseProjectId,
                                 mockFaults: dependencies.mockFaults,
                                 seedSampleData: dependencies.seedSampleData,
                                 resetMockWorkspace:
@@ -497,13 +526,13 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                               tutorialScope:
                                   dependencies.environment?.name ?? 'app',
                               defaultWalletStorage: widget.defaultWalletStorage,
-                              onClearAccountLocalData: () =>
-                                  _clearLocalAccountData(
-                                    uid: session.uid!,
-                                    scope:
-                                        dependencies.environment?.name ?? 'app',
-                                    ledger: ledger,
-                                  ),
+                              localCleanup: session.uid == null
+                                  ? null
+                                  : _localCleanupFor(
+                                      dependencies,
+                                      session.uid!,
+                                    ),
+                              onAccountDeleted: _onAccountDeleted,
                             ),
                           );
 

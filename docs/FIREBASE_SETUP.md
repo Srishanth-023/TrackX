@@ -130,7 +130,7 @@ firebase deploy --only firestore:rules,firestore:indexes --project <DEV_PROJECT_
 firebase deploy --only firestore:rules,firestore:indexes --project <PROD_PROJECT_ID>
 ```
 
-Before release: approved D01–D11 as applicable, separate prod config verified, rules/index diff reviewed, emulator tests pass, real-device attestation verified, no dev tokens, access isolation tested, financial mutations verified, privacy and data deletion tested, billing alerts set, and rollback procedure documented. Rolling back code/rules does not roll back data; use compatible schema migrations and verified recovery procedures. No deployment has been executed by this document.
+Before release: approved D01–D11 as applicable, separate prod config verified, rules/index diff reviewed (including `categories`, optional category fields on `transactions`/`operations`/`reminders`, and `accountMeta/deletion` lock rules in [firestore.rules](../firestore.rules)), emulator tests pass, real-device attestation verified, no dev tokens, access isolation tested, financial mutations verified, privacy and data deletion tested, billing alerts set, and rollback procedure documented. Rolling back code/rules does not roll back data; use compatible schema migrations and verified recovery procedures. No deployment has been executed by this document.
 
 ## 8. Official references
 

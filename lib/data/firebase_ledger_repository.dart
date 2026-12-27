@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/firestore_requests.dart';
+import '../features/categories/categories.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
 import '../features/reminders/reminders.dart';
@@ -21,6 +22,7 @@ class FirebaseLedgerRepository
     bool Function() isCurrentAccount, {
     required String environment,
     ReminderRepository? reminders,
+    CategoryRepository? categories,
   }) => FinancialExport(
     identity: (
       realm: 'firebase:$environment:${_user.firestore.app.options.projectId}',
@@ -29,6 +31,7 @@ class FirebaseLedgerRepository
     isCurrentAccount: isCurrentAccount,
     ledger: this,
     reminders: reminders,
+    categories: categories,
     readState: _readExportState,
     readWalletBalance: () async {
       const server = GetOptions(source: Source.server);
@@ -317,6 +320,8 @@ class FirebaseLedgerRepository
     final reversedBy = data['reversedByEntryId'];
     final walletNameSnap = data['walletNameSnapshot'];
     final destNameSnap = data['destinationNameSnapshot'];
+    final categoryId = data['categoryId'];
+    final categoryNameSnap = data['categoryNameSnapshot'];
     final reminderId = data['reminderId'];
     final occKey = data['reminderOccurrenceKey'];
     final debtId = data['debtId'];
@@ -333,6 +338,16 @@ class FirebaseLedgerRepository
             : data.containsKey('destination')) ||
         (walletNameSnap != null && walletNameSnap is! String) ||
         (destNameSnap != null && destNameSnap is! String) ||
+        (categoryId != null &&
+            (categoryId is! String ||
+                !isValidCategoryId(categoryId) ||
+                (kind != EntryKind.credit &&
+                    kind != EntryKind.debit &&
+                    !reversal))) ||
+        (categoryNameSnap != null &&
+            (categoryNameSnap is! String ||
+                categoryId == null ||
+                categoryNameSnap.runes.length > maxCategoryNameLength)) ||
         (reminderId != null && reminderId is! String) ||
         (occKey != null && occKey is! String) ||
         (debtId != null && debtId is! String) ||
@@ -364,6 +379,8 @@ class FirebaseLedgerRepository
       destinationId: rawDest as String?,
       walletNameSnapshot: walletNameSnap as String?,
       destinationNameSnapshot: destNameSnap as String?,
+      categoryId: categoryId as String?,
+      categoryNameSnapshot: categoryNameSnap as String?,
       reminderId: reminderId as String?,
       reminderOccurrenceKey: occKey as String?,
       debtId: debtId as String?,
@@ -439,6 +456,12 @@ class FirebaseLedgerRepository
                 'walletNameSnapshot': walletSnapName,
               if (parsedWallet.schemaVersion >= 2 && destSnapName != null)
                 'destinationNameSnapshot': destSnapName,
+              'categoryId': ?intent.categoryId,
+              if (intent.categoryId != null &&
+                  intent.categoryNameSnapshot != null)
+                'categoryNameSnapshot': intent.categoryNameSnapshot,
+              if (intent.isEdit && intent.categoryCleared)
+                'categoryCleared': true,
               'reminderId': ?intent.reminderId,
               'reminderOccurrenceKey': ?intent.reminderOccurrenceKey,
               'debtId': ?intent.debtId,
@@ -534,6 +557,13 @@ class FirebaseLedgerRepository
                 'walletNameSnapshot': walletSnapName,
               if (parsedWallet.schemaVersion >= 2 && destSnapName != null)
                 'destinationNameSnapshot': destSnapName,
+              if (intent.isEdit && intent.categoryCleared) ...{
+                'categoryId': FieldValue.delete(),
+                'categoryNameSnapshot': FieldValue.delete(),
+              } else if (staged.categoryId != null) ...{
+                'categoryId': staged.categoryId,
+                'categoryNameSnapshot': ?staged.categoryNameSnapshot,
+              },
               'reminderId': ?staged.reminderId,
               'reminderOccurrenceKey': ?staged.reminderOccurrenceKey,
               'debtId': ?staged.debtId,

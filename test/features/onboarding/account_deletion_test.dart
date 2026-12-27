@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/trackx_app.dart';
+import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/data/mock_workspace.dart';
 import 'package:trackx/features/ledger/ledger.dart';
-import 'package:trackx/features/onboarding/account_deletion.dart';
+import 'package:trackx/features/settings/account_deletion.dart';
+import 'package:trackx/features/settings/delete_account_page.dart';
 import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/security/app_security.dart';
 import 'package:trackx/features/settings/notification_settings.dart';
@@ -33,7 +35,7 @@ void main() {
   testWidgets(
     '5-step AccountDeletionPage validates guards, erases cloud & local state, and blocks deleted sign-in',
     (tester) async {
-      tester.view.physicalSize = const Size(412, 915);
+      tester.view.physicalSize = const Size(500, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(() {
         tester.view.resetPhysicalSize();
@@ -87,17 +89,24 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: AccountDeletionPage(
-            uid: uid,
+          theme: trackxTheme(Brightness.light),
+          home: DeleteAccountPage(
             email: 'delete-me@example.test',
-            appVersion: '1.0.8+19',
             sessions: workspace,
-            deletionRepository: workspace,
+            deletionRepository: workspace.accountDeletionFor(uid),
             security: security,
-            onLocalCleanup: () async {
-              localCleanupCalled = true;
-              await securityRepo.clearScope('mock', uid);
-            },
+            localCleanup: LocalAccountCleanup(
+              clearSecurity: () async {
+                localCleanupCalled = true;
+                await securityRepo.clearScope('mock', uid);
+              },
+              clearNotificationsAndReminders: () async {},
+              clearPendingLedger: () async {},
+              clearRecoveryState: () async {},
+              clearTutorialProgress: () async {},
+              setLocalDeletionPending: (_) async {},
+              isLocalDeletionPending: () async => false,
+            ),
           ),
         ),
       );
@@ -105,31 +114,27 @@ void main() {
 
       // Step 1: Consequences
       expect(find.text('Step 1 of 5'), findsOneWidget);
-      await tester.ensureVisible(find.text('Continue'));
-      await tester.tap(find.text('Continue'));
+            await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
 
       // Step 2: Optional backup
       expect(find.text('Step 2 of 5'), findsOneWidget);
-      await tester.ensureVisible(find.text('Continue without backup'));
-      await tester.tap(find.text('Continue without backup'));
+      await tester.ensureVisible(
+        find.text('Continue without creating a backup'),
+      );
+      await tester.tap(find.text('Continue without creating a backup'));
       await tester.pumpAndSettle();
 
       // Step 3: App security PIN verification
       expect(find.text('Step 3 of 5'), findsOneWidget);
-      await tester.tap(find.text('Verify PIN or biometric'));
-      await tester.pumpAndSettle();
-
-      for (final digit in ['1', '4', '7', '2', '5', '8']) {
-        await tester.tap(find.text(digit));
-        await tester.pump();
-      }
+      await tester.enterText(find.byType(TextField).first, '147258');
+      await tester.tap(find.text('Verify PIN & continue'));
       await tester.pumpAndSettle();
       // Step 4: Firebase password reauthentication
       expect(find.text('Step 4 of 5'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).first, 'WrongPass@1');
-      await tester.tap(find.text('Verify password'));
+      await tester.tap(find.text('Verify & continue'));
       await tester.pumpAndSettle();
       expect(
         find.text('The mock password you entered is incorrect.'),
@@ -137,7 +142,7 @@ void main() {
       );
 
       await tester.enterText(find.byType(TextField).first, 'Pass@1234');
-      await tester.tap(find.text('Verify password'));
+      await tester.tap(find.text('Verify & continue'));
       await tester.pumpAndSettle();
 
       // Step 5: Final explicit confirmation requires DELETE
@@ -203,7 +208,7 @@ void main() {
         'Pass@1234',
       );
       await workspace.initialize(uid, ProfileDraft('interrupted', 'Dev'));
-      await workspace.markDeletionPending(uid);
+      await workspace.accountDeletionFor(uid).activateDeletionLock();
 
       final tutorialStorage = InMemoryTutorialStorage();
       await tutorialStorage.write(
@@ -216,6 +221,7 @@ void main() {
         TrackXApp(
           waitForLaunchHandoff: () async {},
           tutorialStorage: tutorialStorage,
+          deletionCheckpoints: InMemoryDeletionCheckpointStore(),
           initialize: () async => AppDependencies.forEnvironment(
             AppEnvironment.mock,
             onboarding: (sessions: workspace, accounts: workspace),
@@ -224,36 +230,26 @@ void main() {
             remindersFor: workspace.remindersFor,
             debtsFor: workspace.debtsFor,
             exportFor: workspace.exportFor,
-            accountDeletion: workspace,
+            accountDeletionFor: workspace.accountDeletionFor,
           ),
         ),
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('Resume account deletion'), findsOneWidget);
       expect(
-        find.textContaining('A previous account deletion is still in progress'),
+        find.text('Verify your account password to finish deletion'),
         findsOneWidget,
       );
-      expect(find.text('Confirm account password'), findsOneWidget);
       expect(find.text('Total available'), findsNothing);
 
       // Completing resume deletion transitions cleanly to AuthLanding.
       await tester.enterText(find.byType(TextField).first, 'Pass@1234');
-      await tester.tap(find.text('Verify password'));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(find.byType(TextField).first, 'DELETE');
-      await tester.pump();
-      await tester.ensureVisible(
-        find.widgetWithText(FilledButton, 'Permanently delete account'),
-      );
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Permanently delete account'),
-      );
+      await tester.tap(find.text('Verify & resume deletion'));
       await tester.pumpAndSettle();
 
       expect(find.text('Welcome back.'), findsOneWidget);
-      expect(notificationMethods, contains('clear'));
+      expect(notificationMethods, contains('eraseAccount'));
     },
   );
 }

@@ -36,10 +36,10 @@ class _SessionRepository implements AuthSessionRepository {
       throw UnimplementedError();
 
   @override
-  Future<void> deleteAuthUser() async => throw UnimplementedError();
+  Future<void> signOut() async => throw UnimplementedError();
 
   @override
-  Future<void> signOut() async => throw UnimplementedError();
+  Future<void> deleteCurrentUser() async => throw UnimplementedError();
 }
 
 class _AccountRepository implements AccountSetupRepository {

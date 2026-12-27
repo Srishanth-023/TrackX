@@ -149,6 +149,8 @@ class FinancialReminder {
     this.snoozeMinutes = 60,
     this.note = '',
     this.status = ReminderStatus.active,
+    this.defaultDebitCategoryId,
+    this.defaultDebitCategoryNameSnapshot,
     this.snoozedOccurrenceKey,
     this.snoozedUntil,
     this.createdAt,
@@ -170,6 +172,8 @@ class FinancialReminder {
   final int snoozeMinutes;
   final String note;
   final ReminderStatus status;
+  final String? defaultDebitCategoryId;
+  final String? defaultDebitCategoryNameSnapshot;
   final String? snoozedOccurrenceKey;
   final DateTime? snoozedUntil;
   final DateTime? createdAt;

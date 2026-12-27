@@ -158,10 +158,10 @@ Listen only to profile/current wallet when relevant. Logs: order by occurredAt d
 | D04 | Direct balance edit | Approved 2026-11-27. Balance edits create ledger adjustments. |
 | D05 | Offline and multi-device support | Approved 2026-11-27. Online-only writes, server-confirmed reads, and multi-device access through the same sign-in. |
 | D06 | Reporting timezone / week start | Approved 2026-11-27. Asia/Kolkata and Monday-start weeks. Reject future occurrence times on transaction edits. |
-| D07 | Clear Data / Delete Account | Approved 2026-11-27. Clear Cache resets temporary in-app data. Clear Data clears device-only TrackX state and signs out. The cloud account and ledger are preserved. |
+| D07 | Clear Data / Delete Account | Approved 2026-11-27; extended 2026-12-09. Clear Cache resets temporary in-app data. Clear Data clears device-only TrackX state and signs out while keeping cloud data intact. Self-service Delete Account uses a 5-step verified flow + irreversible Spark `accountMeta/deletion` lock to delete all cloud data and Firebase Auth before wiping local state. |
 | D08 | Transaction deletion / audit history | Approved 2026-11-27. Editing uses immutable operation receipts. Transfer amount, direction, note, and date can be edited. The transaction Undo brief approved credit and debit reversals. The owner approved excluding both sides from cash-flow reports in all periods. Transfers and adjustments keep their existing correction workflows. Deletion remains disabled. |
 | D09 | Note required / length | Approved 2026-11-27. Optional, up to 200 characters. |
-| D10 | Categories | Approved 2026-11-27. Omit expense categories in v1. |
+| D10 | Categories | Approved 2026-11-27; updated 2026-12-09 on `feature/categories-analytics-account-deletion`. Optional Credit & Debit categories (suggested defaults + immutable-ID custom categories), historical Uncategorized preservation, archive without deleting history, and optional default Debit category on recurring reminders. |
 | D11 | Firebase location and billing | Approved 2026-11-27. Mumbai (`asia-south1`) and Spark only. Owner designated `trackx-23` for Production on 2026-11-30. Local Testing uses mock or `demo-trackx`, and cloud staging requires a separate project. |
 | A1 | Multi-wallet Home layout | Approved on `feature/multi-wallet-reminders`. Keep Cash + Combined Digital cards on top; when 2–5 active Digital wallets exist, add a compact 2-column grid of individual Digital wallets + `Manage` shortcut below. |
 | A2 | Multi-wallet schema v2 migration | Approved on `feature/multi-wallet-reminders`. Lazy `v1 -> v2` upgrade on the first multi-wallet action (`add`, `rename`, `customize`, `reorder`, or `archive`). Untouched accounts stay `v1`; upgraded `v2` accounts block stale `v1` writes in Firestore Rules. |
@@ -175,7 +175,7 @@ The owner approved profile edits for username and nickname in Prompt 3. Only the
 
 ## 8. Verification and references
 
-See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, [STANDARDS.md](STANDARDS.md) for implementation gates, [MULTI_WALLET_ARCHITECTURE.md](MULTI_WALLET_ARCHITECTURE.md) for v2 multi-wallet schema/operations, [WALLET_MIGRATION.md](WALLET_MIGRATION.md) for v1-to-v2 compatibility, and [RECURRING_REMINDERS.md](RECURRING_REMINDERS.md) for SIP and recurring financial reminders. [README.md](../README.md) lists the available foundation checks.
+See [AGENTS.md](AGENTS.md) for phases, [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Firebase configuration, [STANDARDS.md](STANDARDS.md) for implementation gates, [MULTI_WALLET_ARCHITECTURE.md](MULTI_WALLET_ARCHITECTURE.md) for v2 multi-wallet schema/operations, [WALLET_MIGRATION.md](WALLET_MIGRATION.md) for v1-to-v2 compatibility, [RECURRING_REMINDERS.md](RECURRING_REMINDERS.md) for SIP and recurring financial reminders, and [CATEGORIES_ANALYTICS_AND_ACCOUNT_DELETION.md](CATEGORIES_ANALYTICS_AND_ACCOUNT_DELETION.md) for custom categories, 4-view Analytics, and self-service account deletion. [README.md](../README.md) lists the available foundation checks.
 
 - [Flutter app architecture](https://docs.flutter.dev/app-architecture/guide)
 - [Material Design for Flutter](https://docs.flutter.dev/ui/design/material)

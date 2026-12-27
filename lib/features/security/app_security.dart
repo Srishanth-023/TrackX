@@ -859,6 +859,13 @@ class AppSecurityController extends ChangeNotifier {
     await repository.applyWindowPrivacy(secured: false);
   }
 
+  Future<void> clearAccountSecurity(String scope, String uid) async {
+    if (_scope == scope && _uid == uid) {
+      await unbindAccount();
+    }
+    await repository.clearScope(scope, uid);
+  }
+
   void onLifecycleState(AppLifecycleState lifecycleState) {
     if (_uid == null || !_initialized || !_state.appLockEnabled) return;
     if (_biometricInFlight) {

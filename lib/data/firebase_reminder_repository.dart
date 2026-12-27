@@ -83,6 +83,16 @@ class FirebaseReminderRepository implements ReminderRepository {
           'snoozeMinutes': reminder.snoozeMinutes,
           'note': reminder.note.trim(),
           'status': reminder.status.name,
+          if (reminder.defaultDebitCategoryId != null)
+            'defaultDebitCategoryId': reminder.defaultDebitCategoryId
+          else if (existing.exists)
+            'defaultDebitCategoryId': FieldValue.delete(),
+          if (reminder.defaultDebitCategoryId != null &&
+              reminder.defaultDebitCategoryNameSnapshot != null)
+            'defaultDebitCategoryNameSnapshot':
+                reminder.defaultDebitCategoryNameSnapshot
+          else if (existing.exists)
+            'defaultDebitCategoryNameSnapshot': FieldValue.delete(),
           'snoozedOccurrenceKey': reminder.snoozedOccurrenceKey,
           'snoozedUntil': reminder.snoozedUntil == null
               ? null
@@ -198,6 +208,9 @@ class FirebaseReminderRepository implements ReminderRepository {
       snoozeMinutes: (d['snoozeMinutes'] as int?) ?? 60,
       note: (d['note'] as String?) ?? '',
       status: ReminderStatus.fromStorage(d['status']),
+      defaultDebitCategoryId: d['defaultDebitCategoryId'] as String?,
+      defaultDebitCategoryNameSnapshot:
+          d['defaultDebitCategoryNameSnapshot'] as String?,
       snoozedOccurrenceKey: d['snoozedOccurrenceKey'] as String?,
       snoozedUntil: (d['snoozedUntil'] as Timestamp?)?.toDate().toUtc(),
       createdAt: (d['createdAt'] as Timestamp?)?.toDate().toUtc(),

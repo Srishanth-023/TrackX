@@ -11,6 +11,8 @@ import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
 import '../../core/firestore_requests.dart';
 import '../../data/mock_faults.dart';
+import '../categories/categories.dart';
+import '../categories/manage_categories_page.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../onboarding/account_setup.dart';
@@ -23,9 +25,11 @@ import '../tutorial/tutorial_feature_sheet.dart';
 import '../tutorial/tutorial_models.dart';
 import '../wallets/manage_wallets_page.dart';
 import '../wallets/wallets.dart';
+import 'account_deletion.dart';
 import 'app_security_section.dart';
 import 'app_updates.dart';
 import 'app_updates_section.dart';
+import 'delete_account_page.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 import 'legal_support_pages.dart';
@@ -59,7 +63,9 @@ class SettingsPage extends StatefulWidget {
     this.ledger,
     this.walletManager,
     this.reminders,
+    this.categories,
     this.onWalletsChanged,
+    this.onCategoriesChanged,
     this.onCustomReminders,
     this.security,
     this.sessions,
@@ -69,7 +75,9 @@ class SettingsPage extends StatefulWidget {
     this.onFeatureTutorial,
     this.defaultWalletId,
     this.onDefaultWalletChanged,
-    this.onDeleteAccount,
+    this.accountDeletion,
+    this.localCleanup,
+    this.onAccountDeleted,
   });
 
   final bool active;
@@ -96,7 +104,9 @@ class SettingsPage extends StatefulWidget {
   final LedgerRepository? ledger;
   final WalletManagementRepository? walletManager;
   final ReminderRepository? reminders;
+  final CategoryRepository? categories;
   final VoidCallback? onWalletsChanged;
+  final VoidCallback? onCategoriesChanged;
   final Future<void> Function()? onCustomReminders;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
@@ -107,7 +117,9 @@ class SettingsPage extends StatefulWidget {
   onFeatureTutorial;
   final String? defaultWalletId;
   final Future<void> Function(String?)? onDefaultWalletChanged;
-  final VoidCallback? onDeleteAccount;
+  final AccountDeletionRepository? accountDeletion;
+  final LocalAccountCleanup? localCleanup;
+  final VoidCallback? onAccountDeleted;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -507,6 +519,18 @@ class _SettingsPageState extends State<SettingsPage> {
       ..showSnackBar(SnackBar(content: Text(label)));
   }
 
+  Future<void> _openManageCategories(CategoryRepository repository) async {
+    if (widget.hasUnconfirmedOperation) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ManageCategoriesPage(
+          repository: repository,
+          onChanged: widget.onCategoriesChanged,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openExport(FinancialExport source) async {
     if (_openingExport || widget.hasUnconfirmedOperation) return;
     setState(() => _openingExport = true);
@@ -534,6 +558,34 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _openingExport = false);
     }
+  }
+
+  Future<void> _openDeleteAccount() async {
+    final deletion = widget.accountDeletion;
+    final sessions = widget.sessions;
+    final cleanup = widget.localCleanup;
+    if (deletion == null ||
+        sessions == null ||
+        cleanup == null ||
+        widget.hasUnconfirmedOperation) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DeleteAccountPage(
+          email: widget.email,
+          sessions: sessions,
+          deletionRepository: deletion,
+          localCleanup: cleanup,
+          security: widget.security,
+          onOpenBackup: widget.financialExport == null
+              ? null
+              : () => _openExport(widget.financialExport!),
+          onCompleted: widget.onAccountDeleted,
+          onSignOut: widget.signOut,
+        ),
+      ),
+    );
   }
 
   Future<void> _showDiagnostics() async {
@@ -792,6 +844,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
             ],
           ),
+        if (widget.categories case final categoriesRepo?)
+          _SettingsSection(
+            title: 'Categories',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Manage categories'),
+                subtitle: const Text(
+                  'Create, customize, reorder, or archive Credit and Debit categories',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                enabled: !widget.hasUnconfirmedOperation,
+                onTap: widget.hasUnconfirmedOperation
+                    ? null
+                    : () => _openManageCategories(categoriesRepo),
+              ),
+            ],
+          ),
         if (widget.clearCache != null ||
             widget.signOut != null ||
             widget.financialExport != null)
@@ -853,47 +923,57 @@ class _SettingsPageState extends State<SettingsPage> {
                 'Your email signs you in. Saved transactions are associated with your account. Hide balances on Home when sharing that screen.',
               ),
             ),
-            if (widget.environment != AppEnvironment.mock)
-              ListTile(
-                leading: const Icon(Icons.lock_reset),
-                title: const Text('Reset password'),
-                subtitle: widget.resetPassword == null
-                    ? const Text(
-                        'Available after signing in with an email address.',
-                      )
-                    : null,
-                trailing: const Icon(Icons.chevron_right),
-                onTap: widget.resetPassword == null || _sendingReset
-                    ? null
-                    : _resetPassword,
-              ),
-            if (widget.signOut != null)
-              ListTile(
-                leading: const Icon(Icons.logout_rounded),
-                title: Text(_signingOut ? 'Signing out…' : 'Sign out'),
-                trailing: const Icon(Icons.chevron_right),
-                iconColor: colors.error,
-                textColor: colors.error,
-                enabled: _canSignOut,
-                onTap: _canSignOut ? _signOut : null,
-              ),
-            if (widget.onDeleteAccount case final deleteAccount?)
-              ListTile(
-                leading: const Icon(Icons.delete_forever_outlined),
-                title: const Text('Delete account'),
-                subtitle: const Text(
-                  'Permanently delete your TrackX account and data.',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                iconColor: colors.error,
-                textColor: colors.error,
-                enabled: !widget.hasUnconfirmedOperation && !_clearing,
-                onTap: widget.hasUnconfirmedOperation || _clearing
-                    ? null
-                    : deleteAccount,
-              ),
           ],
         ),
+        if (widget.environment != AppEnvironment.mock ||
+            widget.signOut != null ||
+            (widget.accountDeletion != null &&
+                widget.sessions != null &&
+                widget.localCleanup != null))
+          _SettingsSection(
+            title: 'Account management',
+            children: [
+              if (widget.environment != AppEnvironment.mock)
+                ListTile(
+                  leading: const Icon(Icons.lock_reset),
+                  title: const Text('Reset password'),
+                  subtitle: widget.resetPassword == null
+                      ? const Text(
+                          'Available after signing in with an email address.',
+                        )
+                      : null,
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.resetPassword == null || _sendingReset
+                      ? null
+                      : _resetPassword,
+                ),
+              if (widget.signOut != null)
+                ListTile(
+                  leading: const Icon(Icons.logout_rounded),
+                  title: Text(_signingOut ? 'Signing out…' : 'Sign out'),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: _canSignOut,
+                  onTap: _canSignOut ? _signOut : null,
+                ),
+              if (widget.accountDeletion != null &&
+                  widget.sessions != null &&
+                  widget.localCleanup != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined),
+                  title: const Text('Delete account'),
+                  subtitle: const Text(
+                    'Permanently delete your TrackX account and associated financial data.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  iconColor: colors.error,
+                  textColor: colors.error,
+                  enabled: !widget.hasUnconfirmedOperation,
+                  onTap: widget.hasUnconfirmedOperation
+                      ? null
+                      : _openDeleteAccount,
+                ),
+            ],
+          ),
         if (widget.notifications != null || widget.onCustomReminders != null)
           _SettingsSection(
             title: 'Notifications',
@@ -967,7 +1047,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       environment: widget.environment,
                       appVersion: info.version,
                       buildNumber: info.build,
-                      onOpenAccountDeletion: widget.onDeleteAccount,
+                      onOpenAccountDeletion: widget.accountDeletion == null
+                          ? null
+                          : _openDeleteAccount,
                       onOpenExport:
                           widget.financialExport == null ||
                               widget.hasUnconfirmedOperation

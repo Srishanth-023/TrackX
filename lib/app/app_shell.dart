@@ -11,12 +11,12 @@ import '../features/debts/debt_management_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
 import '../features/logs/logs_page.dart';
-import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/custom_reminders_page.dart';
 import '../features/reminders/reminder_scheduler.dart';
 import '../features/security/app_security.dart';
+import '../features/settings/account_deletion.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/app_updates_section.dart';
 import '../features/settings/notification_settings.dart';
@@ -69,7 +69,8 @@ class AppShell extends StatefulWidget {
     this.tutorialStorage,
     this.tutorialScope,
     this.defaultWalletStorage,
-    this.onClearAccountLocalData,
+    this.localCleanup,
+    this.onAccountDeleted,
   });
 
   final AppDependencies dependencies;
@@ -92,7 +93,8 @@ class AppShell extends StatefulWidget {
   final TutorialStorage? tutorialStorage;
   final String? tutorialScope;
   final DefaultWalletStorage? defaultWalletStorage;
-  final Future<void> Function()? onClearAccountLocalData;
+  final LocalAccountCleanup? localCleanup;
+  final VoidCallback? onAccountDeleted;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -109,6 +111,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _debitRequest = 0;
   DebitPrefill? _debitPrefill;
   int _prefillSeq = 1;
+  LogsFilterRequest? _logsFilter;
+  int _logsFilterSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
   String? _defaultWalletId;
   late bool _wasLocked = widget.security?.isLocked ?? false;
@@ -466,7 +470,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final repo = uid == null
         ? null
         : widget.dependencies.remindersFor?.call(uid);
-    if (repo == null || _unconfirmedHome || _unconfirmedLog) return;
+    if (uid == null || repo == null || _unconfirmedHome || _unconfirmedLog) {
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => FeatureTutorialHost(
@@ -479,6 +485,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           child: CustomRemindersPage(
             reminders: repo,
             readBalance: widget.dependencies.home.wallet.readBalance,
+            categories: widget.dependencies.categoriesFor?.call(uid),
             notifications: _notices,
             pendingIntent: _pending,
             onChanged: _invalidate,
@@ -493,6 +500,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           amountPaise: prefill.amountPaise,
                           walletId: prefill.walletId,
                           note: prefill.note,
+                          categoryId: prefill.categoryId,
+                          categoryNameSnapshot: prefill.categoryNameSnapshot,
                           reminderId: prefill.reminderId,
                           reminderOccurrenceKey: prefill.reminderOccurrenceKey,
                           reminderTitle: prefill.reminderTitle,
@@ -585,6 +594,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : (widget.uid == null
                   ? null
                   : widget.dependencies.debtsFor?.call(widget.uid!));
+        final activeCategories = inTutorial
+            ? sandbox!
+            : (widget.uid == null
+                  ? null
+                  : widget.dependencies.categoriesFor?.call(widget.uid!));
         final availableFeatures = <FeatureTutorialId>{
           FeatureTutorialId.walletsAndBalances,
           FeatureTutorialId.creditsAndDebits,
@@ -642,6 +656,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           ? null
                           : _openManageWallets,
                       debts: activeDebts,
+                      categories: activeCategories,
                       onOpenDebts: activeDebts == null ? null : _openDebts,
                       onViewLogs: () => _select(_Destination.logs),
                       onLedgerChanged: () => _invalidate(home: false),
@@ -657,6 +672,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     AnalyticsPage(
                       ledger: activeLedger,
                       home: activeHome,
+                      categories: activeCategories,
                       active: _selected == _Destination.analytics,
                       cacheRevision: _analyticsRevision,
                       preview: !inTutorial && widget.ledger == null,
@@ -672,6 +688,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onRecordTransaction: widget.ledger == null
                           ? null
                           : () => _select(_Destination.home),
+                      onOpenLogs: ({kind, walletId, categoryId, range}) {
+                        setState(() {
+                          _logsFilter = LogsFilterRequest(
+                            token: _logsFilterSeq++,
+                            kind: kind,
+                            walletId: walletId,
+                            categoryId: categoryId,
+                            range: range,
+                          );
+                        });
+                        _select(_Destination.logs);
+                      },
                       onMonthlySnapshot: inTutorial || widget.ledger == null
                           ? null
                           : (report) => _monthly.value = report,
@@ -690,6 +718,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onPendingOperation: _notifyRecovery,
                       ledger: activeLedger,
                       readBalance: activeHome.wallet.readBalance,
+                      categories: activeCategories,
+                      externalFilter: _logsFilter,
                       active: _selected == _Destination.logs,
                       onLedgerChanged: () => _invalidate(logs: false),
                       cacheRevision: _logsRevision,
@@ -731,7 +761,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       reminders: widget.uid == null
                           ? null
                           : widget.dependencies.remindersFor?.call(widget.uid!),
+                      categories: widget.uid == null
+                          ? null
+                          : widget.dependencies.categoriesFor?.call(
+                              widget.uid!,
+                            ),
                       onWalletsChanged: _invalidate,
+                      onCategoriesChanged: _invalidate,
                       onCustomReminders:
                           widget.uid == null ||
                               widget.dependencies.remindersFor == null
@@ -780,37 +816,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               widget.defaultWalletStorage == null
                           ? null
                           : _setDefaultWallet,
-                      onDeleteAccount:
-                          widget.uid == null ||
-                              widget.sessions == null ||
-                              widget.dependencies.accountDeletion == null
+                      accountDeletion: widget.uid == null
                           ? null
-                          : () {
-                              final uid = widget.uid!;
-                              Navigator.of(context).push<void>(
-                                MaterialPageRoute(
-                                  builder: (_) => AccountDeletionPage(
-                                    uid: uid,
-                                    email: widget.email,
-                                    appVersion: 'current',
-                                    sessions: widget.sessions!,
-                                    deletionRepository:
-                                        widget.dependencies.accountDeletion!,
-                                    security: widget.security,
-                                    financialExport: widget
-                                        .dependencies
-                                        .exportFor
-                                        ?.call(uid),
-                                    onSignOut: widget.signOut,
-                                    onLocalCleanup: () async {
-                                      await widget.onClearAccountLocalData
-                                          ?.call();
-                                      await AccountNotifications.clearAccount();
-                                    },
-                                  ),
-                                ),
-                              );
-                            },
+                          : widget.dependencies.accountDeletionFor?.call(
+                              widget.uid!,
+                            ),
+                      localCleanup: widget.localCleanup,
+                      onAccountDeleted: widget.onAccountDeleted,
                       onSeedSampleData:
                           !kTrackXTestingStream ||
                               widget.dependencies.seedSampleData == null

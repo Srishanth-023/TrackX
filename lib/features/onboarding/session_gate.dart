@@ -20,8 +20,8 @@ class SessionGate extends StatefulWidget {
     this.onDeviceSettings,
     this.resetMockPassword,
     this.onSessionChanged,
-    this.isDeletionPending,
-    this.deletionRecovery,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
   });
 
   final AuthSessionRepository repository;
@@ -31,8 +31,9 @@ class SessionGate extends StatefulWidget {
   final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
   final ValueChanged<String?>? onSessionChanged;
-  final Future<bool> Function(String uid)? isDeletionPending;
-  final Widget Function(AuthSession session)? deletionRecovery;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function(AuthSession session, Future<void> Function() signOut)?
+  deletionRecoveryBuilder;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -119,12 +120,15 @@ class _SessionGateState extends State<SessionGate> {
         accounts: widget.accounts,
         signOut: widget.repository.signOut,
         home: (home) => widget.home(session, home),
+        hasPendingDeletion: widget.hasPendingDeletion,
+        deletionRecoveryBuilder: widget.deletionRecoveryBuilder == null
+            ? null
+            : () => widget.deletionRecoveryBuilder!(
+                session,
+                widget.repository.signOut,
+              ),
         onDeviceSettings: widget.onDeviceSettings,
         initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
-        isDeletionPending: widget.isDeletionPending,
-        deletionRecovery: widget.deletionRecovery == null
-            ? null
-            : () => widget.deletionRecovery!(session),
       );
     },
   );
@@ -137,36 +141,32 @@ class _AccountGate extends StatefulWidget {
     required this.accounts,
     required this.signOut,
     required this.home,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
     this.initialDraft,
     this.onDeviceSettings,
-    this.isDeletionPending,
-    this.deletionRecovery,
   });
 
   final String uid;
   final AccountSetupRepository accounts;
   final Future<void> Function() signOut;
   final Widget Function(HomeViewModel home) home;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function()? deletionRecoveryBuilder;
   final ProfileDraft? initialDraft;
   final VoidCallback? onDeviceSettings;
-  final Future<bool> Function(String uid)? isDeletionPending;
-  final Widget Function()? deletionRecovery;
 
   @override
   State<_AccountGate> createState() => _AccountGateState();
 }
 
 class _AccountGateState extends State<_AccountGate> {
-  late Future<({bool initialized, bool deleting})> _ready = _check();
+  late Future<({bool initialized, bool deleting})> _ready = _loadGate();
   late final HomeViewModel _home = widget.accounts.homeFor(widget.uid);
 
-  Future<({bool initialized, bool deleting})> _check() async {
-    final deleting =
-        await (widget.isDeletionPending?.call(widget.uid) ??
-            Future.value(false));
-    if (deleting) {
-      return (initialized: false, deleting: true);
-    }
+  Future<({bool initialized, bool deleting})> _loadGate() async {
+    final pending = await widget.hasPendingDeletion?.call(widget.uid) ?? false;
+    if (pending) return (initialized: false, deleting: true);
     final initialized = await widget.accounts.isInitialized(widget.uid);
     return (initialized: initialized, deleting: false);
   }
@@ -199,7 +199,7 @@ class _AccountGateState extends State<_AccountGate> {
               'TrackX couldn’t load your profile. Check your connection and try again.',
           },
           onRetry: () {
-            final ready = _check();
+            final ready = _loadGate();
             setState(() {
               _ready = ready;
             });
@@ -208,17 +208,11 @@ class _AccountGateState extends State<_AccountGate> {
           onDeviceSettings: widget.onDeviceSettings,
         );
       }
-      if (snapshot.data?.deleting == true) {
-        final recovery = widget.deletionRecovery;
-        if (recovery != null) return recovery();
-        return _SessionScreen(
-          message:
-              'Account deletion is currently in progress for this account.',
-          signOut: widget.signOut,
-          onDeviceSettings: widget.onDeviceSettings,
-        );
+      final status = snapshot.data;
+      if (status?.deleting == true && widget.deletionRecoveryBuilder != null) {
+        return widget.deletionRecoveryBuilder!();
       }
-      if (snapshot.data?.initialized == true) return widget.home(_home);
+      if (status?.initialized == true) return widget.home(_home);
       return _ProfileSetup(
         initialDraft: widget.initialDraft,
         finish: _finish,

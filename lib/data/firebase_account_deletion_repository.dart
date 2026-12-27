@@ -1,120 +1,169 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/firestore_requests.dart';
-import '../features/onboarding/account_deletion.dart';
+import '../features/settings/account_deletion.dart';
 
 class FirebaseAccountDeletionRepository implements AccountDeletionRepository {
-  FirebaseAccountDeletionRepository(this._firestore);
+  FirebaseAccountDeletionRepository(FirebaseFirestore firestore, String uid)
+    : _firestore = firestore,
+      _user = firestore.collection('users').doc(uid),
+      _requests = FirestoreRequests.forDatabase(firestore);
 
   final FirebaseFirestore _firestore;
-  FirestoreRequests get _requests => FirestoreRequests.forDatabase(_firestore);
+  final DocumentReference<Map<String, dynamic>> _user;
+  final FirestoreRequests _requests;
+
   static const GetOptions _server = GetOptions(source: Source.server);
-  static const int _batchLimit = 50;
 
-  DocumentReference<Map<String, dynamic>> _profile(String uid) =>
-      _firestore.collection('users').doc(uid);
+  DocumentReference<Map<String, dynamic>> get _wallet =>
+      _user.collection('wallets').doc('current');
 
-  DocumentReference<Map<String, dynamic>> _deletionMarker(String uid) =>
-      _profile(uid).collection('accountMeta').doc('deletion');
-
-  @override
-  Future<bool> isDeletionPending(String uid) => _requests.read(() async {
-    final snapshot = await _deletionMarker(uid).get(_server);
-    return snapshot.exists;
-  });
+  DocumentReference<Map<String, dynamic>> get _deletionLock =>
+      _user.collection('accountMeta').doc('deletion');
 
   @override
-  Future<void> markDeletionPending(String uid) => _requests.run(() async {
-    final marker = _deletionMarker(uid);
-    final existing = await marker.get(_server);
-    if (existing.exists) return;
-    await marker.set({
-      'schemaVersion': 1,
-      'status': 'pending',
-      'requestedAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-  });
+  Future<bool> hasPendingDeletion() async {
+    final snap = await _requests.read(() => _deletionLock.get(_server));
+    return snap.exists;
+  }
 
   @override
-  Future<void> deleteAllCloudData(
-    String uid, {
-    void Function(String stage, int deletedCount)? onProgress,
+  Future<bool> hasCloudAccountData() async {
+    final profileSnap = await _requests.read(() => _user.get(_server));
+    if (profileSnap.exists) return true;
+    final walletSnap = await _requests.read(() => _wallet.get(_server));
+    if (walletSnap.exists) return true;
+    final lockSnap = await _requests.read(() => _deletionLock.get(_server));
+    if (lockSnap.exists) return true;
+    return !await verifySubcollectionsEmpty();
+  }
+
+  @override
+  Future<void> activateDeletionLock() async {
+    try {
+      final existing = await _requests.read(() => _deletionLock.get(_server));
+      if (existing.exists) {
+        if (existing.data()?['status'] == 'deleting' ||
+            existing.data()?['status'] == 'pending')
+          return;
+        throw const AccountDeletionFailure(
+          'Unable to verify the account deletion lock.',
+          retryable: true,
+        );
+      }
+      await _requests.run(
+        () => _deletionLock.set({
+          'schemaVersion': 1,
+          'status': 'deleting',
+          'requestedAt': FieldValue.serverTimestamp(),
+        }),
+      );
+    } on FirestoreFailure catch (error) {
+      throw _translateFailure(
+        error,
+        lockActive: false,
+        permissionIsReauth: true,
+      );
+    }
+  }
+
+  @override
+  Future<int> deleteNextBatch({
+    required String collection,
+    int limit = accountDeletionBatchLimit,
   }) async {
-    final user = _profile(uid);
-    var deletedTotal = 0;
-
-    final collections = <(String label, String path)>[
-      ('Removing repayment records…', 'debtRepayments'),
-      ('Removing debt records…', 'debts'),
-      ('Removing reminder history…', 'reminderOccurrences'),
-      ('Removing custom reminders…', 'reminders'),
-      ('Removing transactions…', 'transactions'),
-      ('Removing audit operations…', 'operations'),
-      ('Removing wallet operations…', 'walletOps'),
-      ('Removing archived wallets…', 'archivedWallets'),
-    ];
-
-    for (final (label, collectionName) in collections) {
-      onProgress?.call(label, deletedTotal);
-      final ref = user.collection(collectionName);
-      while (true) {
-        final page = await _requests.read(
-          () => ref.limit(_batchLimit).get(_server),
-        );
-        if (page.docs.isEmpty) break;
-        final batch = _firestore.batch();
-        for (final doc in page.docs) {
-          batch.delete(doc.reference);
-        }
-        await _requests.run(batch.commit);
-        deletedTotal += page.docs.length;
-        onProgress?.call(label, deletedTotal);
-      }
-    }
-
-    onProgress?.call('Removing wallets…', deletedTotal);
-    final walletRef = user.collection('wallets').doc('current');
-    final walletSnap = await _requests.read(() => walletRef.get(_server));
-    if (walletSnap.exists) {
-      await _requests.run(() => walletRef.delete());
-      deletedTotal += 1;
-      onProgress?.call('Removing wallets…', deletedTotal);
-    }
-
-    onProgress?.call('Removing profile…', deletedTotal);
-    final profileSnap = await _requests.read(() => user.get(_server));
-    if (profileSnap.exists) {
-      await _requests.run(() => user.delete());
-      deletedTotal += 1;
-      onProgress?.call('Removing profile…', deletedTotal);
-    }
-
-    // Verify all collections and root docs are completely empty before
-    // removing the authoritative deletion freeze marker.
-    onProgress?.call('Verifying cloud cleanup…', deletedTotal);
-    for (final (_, collectionName) in collections) {
-      final remaining = await _requests.read(
-        () => user.collection(collectionName).limit(1).get(_server),
+    final clamped = limit.clamp(1, accountDeletionBatchLimit);
+    try {
+      final snap = await _requests.read(
+        () => _user.collection(collection).limit(clamped).get(_server),
       );
-      if (remaining.docs.isNotEmpty) {
-        throw AccountDeletionFailure(
-          'Remaining cloud records could not yet be verified as deleted ($collectionName). Retry deletion to finish.',
-        );
+      if (snap.docs.isEmpty) return 0;
+      final batch = _firestore.batch();
+      for (final doc in snap.docs) {
+        batch.delete(doc.reference);
       }
+      await _requests.run(() => batch.commit());
+      return snap.docs.length;
+    } on FirestoreFailure catch (error) {
+      throw _translateFailure(error, lockActive: true);
     }
-    final remainingWallet = await _requests.read(() => walletRef.get(_server));
-    final remainingProfile = await _requests.read(() => user.get(_server));
-    if (remainingWallet.exists || remainingProfile.exists) {
-      throw const AccountDeletionFailure(
-        'Cloud profile or wallet document still exists. Retry deletion to finish.',
+  }
+
+  @override
+  Future<bool> verifySubcollectionsEmpty() async {
+    try {
+      for (final collection in kAccountDeletionOwnedCollections) {
+        final snap = await _requests.read(
+          () => _user.collection(collection).limit(1).get(_server),
+        );
+        if (snap.docs.isNotEmpty) return false;
+      }
+      return true;
+    } on FirestoreFailure catch (error) {
+      throw _translateFailure(error, lockActive: true);
+    }
+  }
+
+  @override
+  Future<void> deleteRootDocuments() async {
+    try {
+      final batch = _firestore.batch();
+      batch.delete(_wallet);
+      batch.delete(_user);
+      await _requests.run(() => batch.commit());
+    } on FirestoreFailure catch (error) {
+      throw _translateFailure(error, lockActive: true);
+    }
+  }
+
+  @override
+  Future<void> clearDeletionLock() async {
+    try {
+      final snap = await _requests.read(() => _deletionLock.get(_server));
+      if (!snap.exists) return;
+      await _requests.run(() => _deletionLock.delete());
+    } on FirestoreFailure catch (error) {
+      throw _translateFailure(
+        error,
+        lockActive: true,
+        permissionIsReauth: true,
       );
     }
+  }
 
-    final marker = _deletionMarker(uid);
-    final markerSnap = await _requests.read(() => marker.get(_server));
-    if (markerSnap.exists) {
-      await _requests.run(() => marker.delete());
+  AccountDeletionFailure _translateFailure(
+    FirestoreFailure error, {
+    required bool lockActive,
+    bool permissionIsReauth = false,
+  }) {
+    if (error.issue == FirestoreIssue.permission && permissionIsReauth) {
+      return AccountDeletionFailure(
+        'Your recent password verification expired or was denied. Re-enter your password to continue account deletion.',
+        needsReauth: true,
+        retryable: false,
+        lockActive: lockActive,
+      );
     }
+    if (error.issue == FirestoreIssue.limited ||
+        error.issue == FirestoreIssue.throttled) {
+      return AccountDeletionFailure(
+        'Cloud usage limits paused deletion safely. Wait a moment and retry to finish removing your account.',
+        retryable: true,
+        lockActive: lockActive,
+      );
+    }
+    if (error.issue == FirestoreIssue.session) {
+      return AccountDeletionFailure(
+        'Your sign-in session could not be verified. Sign in again and resume deletion.',
+        needsReauth: true,
+        retryable: false,
+        lockActive: lockActive,
+      );
+    }
+    return AccountDeletionFailure(
+      error.message,
+      retryable: true,
+      lockActive: lockActive,
+    );
   }
 }
