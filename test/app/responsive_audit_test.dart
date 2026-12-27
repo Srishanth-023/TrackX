@@ -75,6 +75,19 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          final reveal = find.byTooltip('Show balances');
+          final homeScroll = find.descendant(
+            of: find.byKey(const PageStorageKey<String>('home')),
+            matching: find.byType(Scrollable),
+          );
+          await tester.scrollUntilVisible(reveal, 100, scrollable: homeScroll);
+          await tester.pumpAndSettle();
+          if (reveal.hitTestable().evaluate().isEmpty) {
+            await tester.drag(homeScroll, const Offset(0, -120));
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(reveal.hitTestable());
+          await tester.pumpAndSettle();
           final total = find.text('₹20,00,000.00');
           await tester.scrollUntilVisible(
             total,

@@ -421,8 +421,17 @@ class MainActivity : FlutterFragmentActivity() {
                         else -> result.error("preferences", "Invalid default wallet ID.", null)
                     }
                 }
+                "readBalanceVisibility" -> result.success(transactionPrefs.getBoolean("balance_visible_$key", false))
+                "writeBalanceVisibility" -> {
+                    val visible = call.argument<Boolean>("visible")
+                    if (visible == null) result.error("preferences", "Missing visibility preference.", null)
+                    else {
+                        transactionPrefs.edit().putBoolean("balance_visible_$key", visible).apply()
+                        result.success(null)
+                    }
+                }
                 "clear" -> {
-                    transactionPrefs.edit().remove(key).apply()
+                    transactionPrefs.edit().remove(key).remove("balance_visible_$key").apply()
                     result.success(null)
                 }
                 else -> result.notImplemented()

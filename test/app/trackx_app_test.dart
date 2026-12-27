@@ -98,6 +98,8 @@ void main() {
         await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
         expect(find.text('Sample balances'), findsOneWidget);
+        await tester.tap(find.byTooltip('Show balances'));
+        await tester.pumpAndSettle();
         expect(attempts, 2);
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -152,6 +154,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Sample balances'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show balances'));
+    await tester.pumpAndSettle();
     expect(find.text('₹3,625.50'), findsOneWidget);
     final credit = find.widgetWithText(FilledButton, 'Credit');
     final debit = find.widgetWithText(FilledButton, 'Debit');
@@ -289,6 +293,9 @@ void main() {
       await tester.pumpWidget(TrackXApp(initialize: () async => visualFixture));
       await tester.pumpAndSettle();
       final amount = find.text('₹3,625.50');
+      expect(amount, findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       expect(amount, findsOneWidget);
       final hide = find.byTooltip('Hide balances');
       expect(

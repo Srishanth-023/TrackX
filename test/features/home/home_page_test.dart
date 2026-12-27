@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/core/firestore_requests.dart';
 import 'package:trackx/data/fake_repositories.dart';
@@ -42,6 +43,54 @@ class _UnconfirmedLedger implements LedgerRepository {
 }
 
 void main() {
+  testWidgets('Home starts private and remembers an explicit account choice', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    final states = <String, bool>{};
+    const channel = MethodChannel('trackx/transaction-preferences');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      final uid = args['uid'] as String;
+      if (call.method == 'readBalanceVisibility') return states[uid];
+      if (call.method == 'writeBalanceVisibility') {
+        states[uid] = args['visible'] as bool;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Widget screen(String uid) => MaterialApp(
+      home: Scaffold(
+        body: HomePage(
+          key: ValueKey(uid),
+          visibilityScope: (scope: 'mock', uid: uid),
+          viewModel: const HomeViewModel(
+            wallet: FakeWalletRepository(
+              WalletBalance(cashPaise: 12550, digitalPaise: 3200),
+            ),
+            profile: FakeProfileRepository('Sam'),
+          ),
+          hasSampleData: false,
+        ),
+      ),
+    );
+    await tester.pumpWidget(screen('a'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹157.50'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Balance hidden')), findsWidgets);
+    await tester.tap(find.byTooltip('Show balances'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹157.50'), findsOneWidget);
+    await tester.pumpWidget(screen('b'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹157.50'), findsNothing);
+    await tester.pumpWidget(screen('a'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹157.50'), findsOneWidget);
+  });
+
   testWidgets('new entries start blank and consecutive actions stay tappable', (
     tester,
   ) async {
@@ -98,6 +147,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Transaction saved.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Transaction saved.'), findsNothing);
+    expect(find.text('Undo'), findsNothing);
     expect(debit.hitTestable(), findsOneWidget);
     await tester.tap(debit);
     await tester.pumpAndSettle();
@@ -164,9 +217,9 @@ void main() {
 
     await credit('1.10');
     await credit('2.01');
-    expect(find.text('Credited ₹2.01 to Cash.'), findsOneWidget);
+    expect(find.text('Credited to Cash.'), findsOneWidget);
     final notice = tester.widget<SnackBar>(find.byType(SnackBar));
-    expect(notice.duration, const Duration(seconds: 9));
+    expect(notice.duration, const Duration(seconds: 4));
     final saved = ledger.attempts.last;
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
@@ -309,6 +362,8 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(wallet.reads, 2);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       expect(find.text('₹1.50'), findsOneWidget);
     },
   );
@@ -337,6 +392,8 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Show balances'));
       await tester.pumpAndSettle();
       expect(find.text('₹465.00'), findsOneWidget);
 

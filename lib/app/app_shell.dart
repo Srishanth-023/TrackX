@@ -633,6 +633,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           !inTutorial && widget.dependencies.hasSampleData,
                       ledger: inTutorial ? sandbox! : widget.ledger,
                       defaultWalletId: inTutorial ? null : _defaultWalletId,
+                      visibilityScope: widget.uid == null
+                          ? null
+                          : (scope: _preferenceScope, uid: widget.uid!),
                       refreshRevision: _homeRevision,
                       active: _selected == _Destination.home,
                       initialPending: inTutorial

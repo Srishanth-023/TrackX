@@ -24,7 +24,7 @@ class FinanceAmount extends StatelessWidget {
 
   String get _text => visible
       ? '${signed && paise > 0 ? '+' : ''}${formatRupees(paise)}'
-      : '••••';
+      : '₹ ••••.••';
 
   TextStyle _style(BuildContext context) => TrackXTypography.financial(
     Theme.of(context).textTheme.titleMedium!.merge(style),

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../core/firestore_requests.dart';
@@ -69,6 +72,7 @@ class HomePage extends StatefulWidget {
     this.onTutorialModalChanged,
     this.onTutorialSnackBarChanged,
     this.defaultWalletId,
+    this.visibilityScope,
   });
 
   final HomeViewModel viewModel;
@@ -95,6 +99,7 @@ class HomePage extends StatefulWidget {
   final ValueChanged<bool>? onTutorialModalChanged;
   final ValueChanged<bool>? onTutorialSnackBarChanged;
   final String? defaultWalletId;
+  final ({String scope, String uid})? visibilityScope;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -109,7 +114,11 @@ class _HomePageState extends State<HomePage> {
   int _outstandingDebtPaise = 0;
   List<TransactionCategory> _categories = DefaultCategoryCatalog.allDefaults;
   late LedgerIntent? _unconfirmed = widget.initialPending;
-  bool _showBalance = true;
+  bool _showBalance = false;
+  bool _visibilityChanged = false;
+  Timer? _successTimer;
+  Timer? _undoTimer;
+  static const _preferences = MethodChannel('trackx/transaction-preferences');
   bool _digitalExpanded = false;
   bool _editing = false;
   bool _saved = false;
@@ -119,13 +128,26 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _showBalance = widget.tutorialKeyFor != null;
+    unawaited(_loadVisibility());
     if (widget.active) _load();
   }
 
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.active) _saved = false;
+    if (!widget.active && oldWidget.active) {
+      _successTimer?.cancel();
+      _saved = false;
+      _undoTimer?.cancel();
+      _dismissUndoAfterFrame();
+    }
+    if (oldWidget.visibilityScope != widget.visibilityScope ||
+        (oldWidget.tutorialKeyFor == null) != (widget.tutorialKeyFor == null)) {
+      _showBalance = widget.tutorialKeyFor != null;
+      _visibilityChanged = false;
+      unawaited(_loadVisibility());
+    }
     if (widget.refreshRevision != oldWidget.refreshRevision ||
         widget.viewModel != oldWidget.viewModel ||
         widget.ledger != oldWidget.ledger) {
@@ -142,8 +164,58 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _successTimer?.cancel();
+    _undoTimer?.cancel();
     _dismissUndoAfterFrame();
     super.dispose();
+  }
+
+  Future<void> _loadVisibility() async {
+    final scope = widget.visibilityScope;
+    if (scope == null || widget.tutorialKeyFor != null) return;
+    try {
+      final visible = await _preferences.invokeMethod<bool>(
+        'readBalanceVisibility',
+        {'scope': scope.scope, 'uid': scope.uid},
+      );
+      if (mounted &&
+          widget.visibilityScope == scope &&
+          !_visibilityChanged &&
+          widget.tutorialKeyFor == null) {
+        setState(() => _showBalance = visible ?? false);
+      }
+    } on PlatformException {
+      // Keep amounts hidden when preferences cannot be read.
+    } on MissingPluginException {
+      // Host tests have no native preference store.
+    }
+  }
+
+  Future<void> _toggleVisibility() async {
+    _visibilityChanged = true;
+    if (_showBalance && _undoNotice != null) _undoNotice?.close();
+    setState(() => _showBalance = !_showBalance);
+    final scope = widget.visibilityScope;
+    if (scope == null || widget.tutorialKeyFor != null) return;
+    try {
+      await _preferences.invokeMethod<void>('writeBalanceVisibility', {
+        'scope': scope.scope,
+        'uid': scope.uid,
+        'visible': _showBalance,
+      });
+    } on PlatformException {
+      // Session preference remains active.
+    } on MissingPluginException {
+      // Host tests have no native preference store.
+    }
+  }
+
+  void _showSuccess() {
+    _successTimer?.cancel();
+    setState(() => _saved = true);
+    _successTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _saved = false);
+    });
   }
 
   void _dismissUndoAfterFrame() {
@@ -152,9 +224,7 @@ class _HomePageState extends State<HomePage> {
     if (messenger == null || notice == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (messenger.mounted && identical(_undoNotice, notice)) {
-        messenger
-          ..clearSnackBars()
-          ..removeCurrentSnackBar();
+        notice.close();
       }
     });
   }
@@ -251,7 +321,7 @@ class _HomePageState extends State<HomePage> {
       );
       if (saved == true && mounted) {
         widget.onLedgerChanged?.call();
-        setState(() => _saved = true);
+        _showSuccess();
         await _refresh();
       }
     } finally {
@@ -340,7 +410,7 @@ class _HomePageState extends State<HomePage> {
     final intent = committed;
     if (!mounted || intent == null) return;
     widget.onLedgerChanged?.call();
-    setState(() => _saved = true);
+    _showSuccess();
     if (intent.kind.canReverse) _offerUndo(intent, balance: balance);
     await _refresh();
   }
@@ -354,12 +424,15 @@ class _HomePageState extends State<HomePage> {
         balance?.nameFor(saved.walletId) ??
         (isCashWalletId(saved.walletId) ? 'Cash' : 'Digital');
     final messenger = ScaffoldMessenger.of(context);
+    _undoTimer?.cancel();
+    _undoNotice?.close();
     messenger.clearSnackBars();
     widget.onTutorialSnackBarChanged?.call(true);
     final notice = messenger.showSnackBar(
       SnackBar(
         content: Text('$label$amount $direction $walletName.'),
-        duration: const Duration(seconds: 9),
+        duration: const Duration(seconds: 4),
+        showCloseIcon: true,
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.fromLTRB(
           TrackXSpace.gutter,
@@ -389,8 +462,12 @@ class _HomePageState extends State<HomePage> {
     );
     _undoMessenger = messenger;
     _undoNotice = notice;
+    _undoTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && identical(_undoNotice, notice)) notice.close();
+    });
     notice.closed.then((_) {
       if (identical(_undoNotice, notice)) {
+        _undoTimer?.cancel();
         _undoNotice = null;
         if (mounted) widget.onTutorialSnackBarChanged?.call(false);
       }
@@ -549,14 +626,7 @@ class _HomePageState extends State<HomePage> {
                           outstandingDebtPaise: _outstandingDebtPaise,
                           showDebtSummary: widget.debts != null,
                           onTapMoneyToReceive: widget.onOpenDebts,
-                          onVisibilityChanged: () {
-                            if (_showBalance && _undoNotice != null) {
-                              ScaffoldMessenger.of(context)
-                                ..clearSnackBars()
-                                ..removeCurrentSnackBar();
-                            }
-                            setState(() => _showBalance = !_showBalance);
-                          },
+                          onVisibilityChanged: _toggleVisibility,
                         ),
                       ),
                       const SizedBox(height: TrackXSpace.l),
@@ -939,14 +1009,20 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
-                    if (_saved)
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          'Transaction saved.',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
+                    AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      child: _saved
+                          ? Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                'Transaction saved.',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                   ],
                 ),
               ),
@@ -1073,14 +1149,13 @@ class _HeroBalance extends StatelessWidget {
                 ),
               ),
             ),
-            if (visible &&
-                total > 0 &&
+            if (total > 0 &&
                 balance.cashPaise >= 0 &&
                 balance.digitalPaise >= 0) ...[
               const SizedBox(height: TrackXSpace.l),
               ExcludeSemantics(
                 child: LinearProgressIndicator(
-                  value: balance.cashPaise / total,
+                  value: visible ? balance.cashPaise / total : 0,
                   minHeight: 5,
                   color: TrackXColors.onHero,
                   backgroundColor: const Color(0xFF8D85EE),
@@ -1140,11 +1215,13 @@ class _HeroBalance extends StatelessWidget {
                             ),
                           ),
                         ),
-                        FinanceAmount(
-                          outstandingDebtPaise,
-                          visible: visible,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            color: TrackXColors.onHero,
+                        Flexible(
+                          child: FinanceAmount(
+                            outstandingDebtPaise,
+                            visible: visible,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: TrackXColors.onHero,
+                            ),
                           ),
                         ),
                         if (onTapMoneyToReceive != null) ...[

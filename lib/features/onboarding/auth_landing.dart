@@ -592,6 +592,7 @@ class ProfileFields extends StatelessWidget {
         nextFocusNode: nicknameFocus,
         enabled: enabled,
         label: 'Username',
+        textCapitalization: TextCapitalization.words,
         prefixIcon: Icons.person_outline_rounded,
         textInputAction: TextInputAction.next,
         validator: ProfileDraft.validateName,

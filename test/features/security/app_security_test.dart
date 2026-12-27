@@ -258,6 +258,8 @@ void main() {
       secRepo.simulateBiometricEnrollmentChange('mock', uid);
       await enterDigits(tester, '112233');
       expect(find.text('Total available'), findsOneWidget);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       expect(find.text('₹2,500.00'), findsWidgets);
 
       // Open Debit sheet and enter an amount to verify unsaved form preservation across auto-lock.

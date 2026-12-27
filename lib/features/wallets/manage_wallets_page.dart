@@ -690,6 +690,7 @@ class _WalletEditorSheetState extends State<_WalletEditorSheet> {
           children: [
             TextFormField(
               controller: _name,
+              textCapitalization: TextCapitalization.words,
               autofocus: true,
               maxLength: maxWalletNameLength,
               decoration: const InputDecoration(

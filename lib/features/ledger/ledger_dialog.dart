@@ -648,6 +648,7 @@ class _LedgerDialogState extends State<LedgerDialog> {
                 const SizedBox(height: TrackXSpace.l),
                 TextFormField(
                   controller: _note,
+                  textCapitalization: TextCapitalization.sentences,
                   onChanged: (_) => setState(() {}),
                   textInputAction: TextInputAction.done,
                   enabled: editable,

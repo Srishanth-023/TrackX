@@ -262,6 +262,8 @@ void main() {
 
       // Total available is ₹300.00 (not ₹500.00); Money to receive is ₹200.00.
       expect(find.text('Total available'), findsOneWidget);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       expect(find.text('₹300.00'), findsWidgets);
       expect(find.text('Money to receive'), findsOneWidget);
       expect(find.text('₹200.00'), findsOneWidget);

@@ -912,6 +912,7 @@ class _DebtFormSheetState extends State<_DebtFormSheet> {
         children: [
           TextField(
             controller: _borrower,
+            textCapitalization: TextCapitalization.words,
             maxLength: maxBorrowerNameLength,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
@@ -1003,6 +1004,7 @@ class _DebtFormSheetState extends State<_DebtFormSheet> {
           const SizedBox(height: TrackXSpace.s),
           TextField(
             controller: _note,
+            textCapitalization: TextCapitalization.sentences,
             maxLength: maxNoteLength,
             decoration: const InputDecoration(
               labelText: 'Note (optional)',
@@ -1171,6 +1173,7 @@ class _RepaymentSheetState extends State<_RepaymentSheet> {
           const SizedBox(height: TrackXSpace.m),
           TextField(
             controller: _note,
+            textCapitalization: TextCapitalization.sentences,
             maxLength: maxNoteLength,
             decoration: const InputDecoration(
               labelText: 'Note (optional)',

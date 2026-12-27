@@ -1026,6 +1026,7 @@ class _ReminderFormSheetState extends State<_ReminderFormSheet> {
         children: [
           TextField(
             controller: _title,
+            textCapitalization: TextCapitalization.words,
             maxLength: maxReminderTitleLength,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
@@ -1216,6 +1217,7 @@ class _ReminderFormSheetState extends State<_ReminderFormSheet> {
           const SizedBox(height: TrackXSpace.m),
           TextField(
             controller: _note,
+            textCapitalization: TextCapitalization.sentences,
             maxLength: 100,
             decoration: const InputDecoration(
               labelText: 'Default debit note (optional)',
