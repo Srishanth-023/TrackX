@@ -4,7 +4,7 @@
 
 ## 1. Environments and prerequisites
 
-The local toolchain uses Flutter 3.47.8 with Dart 3.13.7, Android SDK 36, Node.js 24.18.0, and JDK 21. The rules test package pins Firebase CLI 15.36.0. Install its dependencies before starting the emulators.
+The local toolchain uses Flutter 3.44.5 with Dart 3.12.2, Android SDK 36, Node.js 24.18.0, and JDK 21. The rules test package pins Firebase CLI 15.36.0. Install its dependencies before starting the emulators.
 
 ```bash
 npm --prefix rules-tests ci --ignore-scripts

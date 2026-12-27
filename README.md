@@ -6,7 +6,7 @@ Read the [repository instructions](docs/AGENTS.md) before contributing. See the 
 
 ## Run TrackX locally
 
-Install Flutter 3.47.8 with Dart 3.13.7, Android SDK platform 36, NDK `28.2.13676358`, and JDK 21. Use `flutter doctor -v` to check the Android toolchain. For Android virtual device testing, start an AVD and the local Firebase emulators.
+Install Flutter 3.44.5 with Dart 3.12.2, Android SDK platform 36, NDK `28.2.13676358`, and JDK 21. Use `flutter doctor -v` to check the Android toolchain. For Android virtual device testing, start an AVD and the local Firebase emulators.
 
 On Windows, keep the pub cache on the same drive as the checkout to avoid Kotlin incremental compilation errors. For example, set `$env:PUB_CACHE = Join-Path (Get-Location) '.pub-cache'` from the repository root in PowerShell before fetching dependencies. If Kotlin still reports a stale incremental cache, run the build or Android integration test from a PowerShell session with these Gradle options:
 
@@ -21,6 +21,10 @@ flutter run --dart-define=TRACKX_ENV=emulator
 ```
 
 Plain `flutter run` defaults to **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, `com.srishanth.trackx.testing`) using the interactive local `mock` workspace with hot reload and DevTools preserved. Sign in with `demo@example.test` / `TrackX@1234` or register a disposable `@example.test` account with empty wallets. Pass `--dart-define=TRACKX_ENV=emulator` when targeting the local Firebase Emulators, and see the [Android testing guide](docs/development/functional-android-testing.md) for USB testing.
+
+## Financial reports and statement import
+
+On the development branch, Settings ? Export & backup supports PDF, CSV and JSON reports. Logs ? Import PDF statement offers local PDF parsing and a mandatory transaction review. See the [development integration and PDF guide](docs/DEV_INTEGRATION_REPORT.md) for supported formats, privacy and testing.
 
 ## Run the checks
 

@@ -205,7 +205,7 @@ void main() {
     expect(find.byTooltip('Edit Cash balance'), findsOneWidget);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
     await tester.pumpAndSettle();
-    for (final period in ['General', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
+    for (final period in ['Overview', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
       expect(find.widgetWithText(ChoiceChip, period), findsOneWidget);
     }
     await waitFor(find.text('Income ₹0.00 · Spend ₹0.00'));
