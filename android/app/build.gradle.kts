@@ -167,5 +167,10 @@ flutter {
 }
 
 dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("Use the Android patch release for Guava deserialization and hash-flooding advisories.")
+        }
+    }
     implementation("androidx.biometric:biometric:1.1.0")
 }
