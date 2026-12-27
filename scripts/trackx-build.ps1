@@ -1383,12 +1383,20 @@ try {
             $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $buildEnvironment[$name], 'Process')
         }
-        & $resolvedFlutter @apkArguments
-        if ($LASTEXITCODE -ne 0) { throw "Flutter Production APK build failed with exit code $LASTEXITCODE." }
-        if ($buildPlayBundle) {
-            Write-Host '[3/5] Building Play Store production App Bundle (AAB)...'
-            & $resolvedFlutter @aabArguments
-            if ($LASTEXITCODE -ne 0) { throw "Flutter Production AAB build failed with exit code $LASTEXITCODE." }
+        # Windows PowerShell can convert native stderr warnings into terminating
+        # errors when output is captured. Flutter's exit code determines success.
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $resolvedFlutter @apkArguments
+            if ($LASTEXITCODE -ne 0) { throw "Flutter Production APK build failed with exit code $LASTEXITCODE." }
+            if ($buildPlayBundle) {
+                Write-Host '[3/5] Building Play Store production App Bundle (AAB)...'
+                & $resolvedFlutter @aabArguments
+                if ($LASTEXITCODE -ne 0) { throw "Flutter Production AAB build failed with exit code $LASTEXITCODE." }
+            }
+        } finally {
+            $ErrorActionPreference = $previousPreference
         }
     } finally {
         foreach ($name in $previousEnvironment.Keys) {
