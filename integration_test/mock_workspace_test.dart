@@ -162,6 +162,7 @@ void main() {
       await register(email, 'Asha');
       expect(find.textContaining(', Asha'), findsOneWidget);
       expect(find.text('Mock workspace'), findsOneWidget);
+      await press(find.byTooltip('Show balances'));
       expect(find.text('₹0.00'), findsWidgets);
 
       await record('Credit', '20.00');
@@ -190,8 +191,10 @@ void main() {
       expect(find.text('₹50.00'), findsWidgets);
 
       await select('Analytics');
-      expect(find.text('Credits  ₹50.00'), findsOneWidget);
-      expect(find.text('Debits  ₹3.00'), findsOneWidget);
+      expect(find.text('Total income'), findsOneWidget);
+      expect(find.text('₹50.00'), findsWidgets);
+      expect(find.text('Total expenditure'), findsOneWidget);
+      expect(find.text('₹3.00'), findsWidgets);
       expect(
         find.text('2 internal transfers excluded from cash flow.'),
         findsOneWidget,
@@ -291,6 +294,9 @@ void main() {
       await submit('Clear and sign out');
       await login(email, replacement);
       expect(find.textContaining(', Asha'), findsOneWidget);
+      if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
+        await press(find.byTooltip('Show balances'));
+      }
       expect(find.text('₹50.00'), findsWidgets);
       await select('Settings');
       await setting('Diagnostics');
@@ -396,6 +402,7 @@ void main() {
         await press(skipPrompt.first);
       }
       expect(find.textContaining(', Multi'), findsOneWidget);
+      await press(find.byTooltip('Show balances'));
 
       // Single-Digital v1 layout starts without Home Manage shortcut.
       expect(find.widgetWithText(TextButton, 'Manage'), findsNothing);
@@ -447,8 +454,9 @@ void main() {
 
       // Verify Adaptive Analytics renders multi-wallet charts.
       await select('Analytics');
+      await press(find.text('Accounts').first);
       expect(find.text('Wallet distribution'), findsOneWidget);
-      expect(find.text('Wallet comparison'), findsOneWidget);
+      expect(find.text('Period activity by wallet'), findsOneWidget);
 
       // Verify Logs displays transactions with multi-wallet labels.
       await select('Logs');

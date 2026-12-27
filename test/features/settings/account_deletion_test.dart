@@ -187,6 +187,10 @@ void main() {
       expect(sessions.deleted, isTrue);
       expect(await checkpoints.isDeletionPending('emulator', 'u1'), isFalse);
       expect(stages.last, AccountDeletionStage.completed);
+      expect(
+        stages.indexOf(AccountDeletionStage.cleaningLocalState),
+        lessThan(stages.indexOf(AccountDeletionStage.clearingDeletionLock)),
+      );
 
       // Three batches for 250 transactions (100, 100, 50) + empty check batch.
       expect(repo.log.where((e) => e == 'batch:transactions').length, 4);

@@ -68,11 +68,12 @@ class FirebaseAuthSessionRepository implements AuthSessionRepository {
     if (password.isEmpty) {
       throw const OnboardingFailure('Enter your account password.');
     }
-    await _runAuth(
-      () => user.reauthenticateWithCredential(
+    await _runAuth(() async {
+      await user.reauthenticateWithCredential(
         EmailAuthProvider.credential(email: email, password: password),
-      ),
-    );
+      );
+      await user.getIdToken(true);
+    });
   }
 
   @override

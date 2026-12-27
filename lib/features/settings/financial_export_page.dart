@@ -11,10 +11,14 @@ import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
 import '../ledger/ledger.dart';
+import '../categories/categories.dart';
+import '../analytics/cash_flow.dart';
 import 'financial_export.dart';
 
 enum _Period {
   all('Complete history'),
+  day('Today'),
+  week('Current week'),
   month('Current month'),
   year('Current year'),
   custom('Custom date range');
@@ -24,6 +28,7 @@ enum _Period {
 }
 
 enum _ReportFormat {
+  pdf('PDF'),
   csv('CSV'),
   json('JSON');
 
@@ -60,10 +65,15 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
   DateTime? _startDate;
   DateTime? _endDate;
   EntryKind? _kind;
-  _ReportFormat _format = _ReportFormat.csv;
+  _ReportFormat _format = _ReportFormat.pdf;
+  String? _walletId;
+  String? _categoryId;
+  String _walletLabel = "All wallets";
+  String _categoryLabel = "All categories";
   _ExportAction? _action;
   String? _stage;
   bool _showProgress = false;
+  bool _sharePdfAvailable = false;
   ({String message, bool error})? _status;
   bool get _busy => _stage != null;
   late final Future<bool> _encryption = _encryptionAvailable();
@@ -102,6 +112,7 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
 
   void _clearReportStatus() {
     if (_action == _ExportAction.report) _status = null;
+    _sharePdfAvailable = false;
   }
 
   (DateTime?, DateTime?) _range() {
@@ -109,6 +120,12 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     switch (_period) {
       case _Period.all:
         return (null, null);
+      case _Period.day:
+        final day = reportWindow(ReportPeriod.daily, now);
+        return (day.start, day.end);
+      case _Period.week:
+        final week = reportWindow(ReportPeriod.weekly, now);
+        return (week.start, week.end);
       case _Period.month:
         return (
           reportingDate(now.year, now.month, 1),
@@ -230,6 +247,7 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
   }
 
   Future<String> _report() async {
+    _sharePdfAvailable = false;
     final (from, to) = _range();
     _showStage('Review the report privacy warning…');
     final accepted = await showDialog<bool>(
@@ -256,14 +274,38 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
     _showStage('Generating the report…', inProgress: true);
     final bytes = await widget.source.report(
       csv: _format == _ReportFormat.csv,
+      pdf: _format == _ReportFormat.pdf,
+      walletId: _walletId,
+      categoryId: _categoryId,
       appVersion: widget.appVersion,
       start: from,
       end: to,
       kind: _kind,
     );
-    return await _save(bytes, _format.name)
-        ? 'Report saved and verified.'
-        : 'Report export cancelled.';
+    final saved = await _save(bytes, _format.name);
+    if (mounted) {
+      setState(
+        () => _sharePdfAvailable = saved && _format == _ReportFormat.pdf,
+      );
+    }
+    return saved ? 'Report saved and verified.' : 'Report export cancelled.';
+  }
+
+  Future<void> _sharePdf() async {
+    try {
+      widget.source.checkAccount();
+      await _files.invokeMethod<bool>('shareSavedPdf');
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Open your saved PDF in Files to share it.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharePdfAvailable = false);
+    }
   }
 
   Future<String> _backup() async {
@@ -350,6 +392,90 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
       _period = selected;
       _clearReportStatus();
     });
+  }
+
+  Future<void> _selectAdvancedFilter() async {
+    final selected = await _choose(
+      title: 'Wallet and category filters',
+      options: {
+        'wallet': 'Wallet: $_walletLabel',
+        'category': 'Category: $_categoryLabel',
+      },
+      current: '',
+    );
+    if (!mounted) return;
+    if (selected == 'wallet') await _selectWallet();
+    if (selected == 'category') await _selectCategory();
+  }
+
+  Future<void> _selectWallet() async {
+    try {
+      final wallet = await widget.source.reportWallets();
+      if (!mounted) return;
+      final options = {
+        (id: null as String?): 'All wallets',
+        for (final item in wallet.allKnownSummaries)
+          (id: item.id as String?): item.archived
+              ? '${item.name} (Archived)'
+              : item.name,
+      };
+      final selected = await _choose(
+        title: 'Wallet',
+        options: options,
+        current: (id: _walletId),
+      );
+      if (!mounted || selected == null) return;
+      setState(() {
+        _walletId = selected.id;
+        _walletLabel = options[selected]!;
+        _clearReportStatus();
+      });
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Wallet filters could not be loaded. Try again.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _selectCategory() async {
+    try {
+      final categories =
+          await widget.source.categories?.fetchCategories(
+            includeArchived: true,
+          ) ??
+          DefaultCategoryCatalog.allDefaults;
+      if (!mounted) return;
+      final options = {
+        (id: null as String?): 'All categories',
+        (id: uncategorizedCategoryId as String?): 'Uncategorized',
+        for (final category in categories)
+          (id: category.id as String?):
+              '${category.name} (${category.kind.name})',
+      };
+      final selected = await _choose(
+        title: 'Category',
+        options: options,
+        current: (id: _categoryId),
+      );
+      if (!mounted || selected == null) return;
+      setState(() {
+        _categoryId = selected.id;
+        _categoryLabel = options[selected]!;
+        _clearReportStatus();
+      });
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Categories could not be loaded. Try again.'),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _selectKind() async {
@@ -520,9 +646,19 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const _ExportSectionHeading(
+                          _ExportSectionHeading(
                             icon: Icons.description_outlined,
                             title: 'Transaction reports',
+                            action: IconButton(
+                              tooltip:
+                                  'Wallet and category filters: $_walletLabel, $_categoryLabel',
+                              onPressed: _busy ? null : _selectAdvancedFilter,
+                              icon: Icon(
+                                _walletId != null || _categoryId != null
+                                    ? Icons.filter_alt
+                                    : Icons.filter_alt_outlined,
+                              ),
+                            ),
                           ),
                           Padding(
                             padding: const EdgeInsets.only(top: TrackXSpace.s),
@@ -590,6 +726,12 @@ class _FinancialExportPageState extends State<FinancialExportPage> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 _feedback(report: true),
+                                if (_sharePdfAvailable)
+                                  OutlinedButton.icon(
+                                    onPressed: _busy ? null : _sharePdf,
+                                    icon: const Icon(Icons.share_outlined),
+                                    label: const Text('Share saved PDF'),
+                                  ),
                                 FilledButton.icon(
                                   onPressed: _busy
                                       ? null
@@ -893,7 +1035,13 @@ class _ExportFieldPair extends StatelessWidget {
 }
 
 class _ExportSectionHeading extends StatelessWidget {
-  const _ExportSectionHeading({required this.icon, required this.title});
+  const _ExportSectionHeading({
+    required this.icon,
+    required this.title,
+    this.action,
+  });
+
+  final Widget? action;
 
   final IconData icon;
   final String title;
@@ -905,6 +1053,7 @@ class _ExportSectionHeading extends StatelessWidget {
         FinanceIcon(icon),
         const SizedBox(width: TrackXSpace.m),
         Expanded(child: FinanceHeading(title)),
+        ?action,
       ],
     );
   }

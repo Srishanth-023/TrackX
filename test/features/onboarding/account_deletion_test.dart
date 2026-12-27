@@ -114,7 +114,7 @@ void main() {
 
       // Step 1: Consequences
       expect(find.text('Step 1 of 5'), findsOneWidget);
-            await tester.tap(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
 
       // Step 2: Optional backup

@@ -264,6 +264,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, 'Custom date range');
       await tap(tester, 'Current year');
+      await tap(tester, 'CSV');
       await tap(tester, 'Export transaction report');
       await tap(tester, 'Continue');
       expect(find.text('Report export cancelled.'), findsOneWidget);

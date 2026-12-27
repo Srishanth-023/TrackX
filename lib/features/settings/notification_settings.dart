@@ -50,8 +50,6 @@ class AccountNotifications {
       });
     } on MissingPluginException {
       // The host widget runner has no Android notification service.
-    } on PlatformException {
-      // Best-effort local notification/reminder erasure on deletion.
     }
   }
 }

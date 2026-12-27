@@ -171,6 +171,12 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Create account');
+    for (var i = 0; i < 3; i++) {
+      final skip = find.widgetWithText(TextButton, 'Skip for now');
+      if (skip.evaluate().isEmpty) break;
+      await tester.tap(skip.first);
+      await tester.pumpAndSettle();
+    }
     await waitFor(find.textContaining(', Sam'));
     await capture('home-empty');
 
@@ -199,10 +205,10 @@ void main() {
     expect(find.byTooltip('Edit Cash balance'), findsOneWidget);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
     await tester.pumpAndSettle();
-    for (final period in ['Overview', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
+    for (final period in ['General', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
       expect(find.widgetWithText(ChoiceChip, period), findsOneWidget);
     }
-    await waitFor(find.text('Credits  ₹0.00'));
+    await waitFor(find.text('Income ₹0.00 · Spend ₹0.00'));
     await capture('analytics-empty');
     await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));
     await tester.pumpAndSettle();
@@ -247,6 +253,10 @@ void main() {
     await submit('Sign in');
     await waitFor(find.textContaining(', Sam'));
     expect(auth.currentUser?.uid, uid);
+    if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
+    }
 
     await submit('Credit');
     await capture('credit');
@@ -334,13 +344,13 @@ void main() {
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
     await tester.pumpAndSettle();
-    await waitFor(find.textContaining('Credits  ₹126.50'));
-    expect(find.textContaining('Debits  ₹25.50'), findsOneWidget);
+    await waitFor(find.text('₹126.50'));
+    expect(find.text('₹25.50'), findsWidgets);
     expect(find.textContaining('balance adjustments excluded'), findsOneWidget);
     await capture('analytics-populated');
     await tester.tap(find.widgetWithText(ChoiceChip, 'Monthly'));
     await tester.pumpAndSettle();
-    await waitFor(find.textContaining('Credits  ₹126.50'));
+    await waitFor(find.text('₹126.50'));
     final amountsByInterval = find.text('Amounts by interval');
     await Scrollable.ensureVisible(
       tester.element(amountsByInterval),

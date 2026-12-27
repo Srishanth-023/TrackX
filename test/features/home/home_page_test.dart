@@ -47,7 +47,6 @@ void main() {
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     final states = <String, bool>{};
     const channel = MethodChannel('trackx/transaction-preferences');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -89,6 +88,7 @@ void main() {
     await tester.pumpWidget(screen('a'));
     await tester.pumpAndSettle();
     expect(find.text('₹157.50'), findsOneWidget);
+    semantics.dispose();
   });
 
   testWidgets('new entries start blank and consecutive actions stay tappable', (

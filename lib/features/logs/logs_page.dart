@@ -8,6 +8,7 @@ import '../../core/reporting_time.dart';
 import '../categories/categories.dart';
 import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
+import '../imports/statement_import_page.dart';
 import '../ledger/ledger.dart';
 import '../ledger/ledger_dialog.dart';
 import '../ledger/reversal_sheet.dart';
@@ -510,7 +511,9 @@ class _LogsPageState extends State<LogsPage> {
     final kind = retry?.kind ?? entry?.kind;
     if (kind == null) return;
     await _mutate(
-      'Transaction updated.',
+      retry != null && !retry.isEdit
+          ? 'Transaction saved.'
+          : 'Transaction updated.',
       (_) => LedgerDialog(
         kind: kind,
         repository: widget.ledger,
@@ -522,6 +525,59 @@ class _LogsPageState extends State<LogsPage> {
         onUnconfirmed: _setUnconfirmed,
       ),
     );
+  }
+
+  Future<void> _importStatement() async {
+    if (_mutationOpen ||
+        _unconfirmed != null ||
+        widget.blockedByOtherOperation) {
+      return;
+    }
+    final readBalance = widget.readBalance;
+    if (readBalance == null) return;
+    _mutationOpen = true;
+    try {
+      final balance = await readBalance();
+      if (!mounted) return;
+      if (balance == null || !balance.confirmed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Connect to verify your wallet balances before importing.',
+            ),
+          ),
+        );
+        return;
+      }
+      final changed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => StatementImportPage(
+            ledger: widget.ledger,
+            wallets: balance,
+            categories: _categories,
+            isCurrent: () =>
+                mounted && widget.active && !widget.blockedByOtherOperation,
+            onPending: _setUnconfirmed,
+          ),
+        ),
+      );
+      if (changed == true && mounted) {
+        widget.onLedgerChanged();
+        await _load(refresh: true);
+      }
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Unable to verify your wallets. Try again when connected.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _mutationOpen = false;
+    }
   }
 
   Future<void> _mutate(String success, WidgetBuilder builder) async {
@@ -579,6 +635,18 @@ class _LogsPageState extends State<LogsPage> {
                     subtitle: 'Every transaction, in one place.',
                     icon: Icons.receipt_long_outlined,
                     actions: [
+                      if (!widget.preview &&
+                          widget.tutorialHistoryKey == null &&
+                          widget.readBalance != null)
+                        TrackXHeaderAction(
+                          tooltip: 'Import PDF statement',
+                          onPressed:
+                              _unconfirmed != null ||
+                                  widget.blockedByOtherOperation
+                              ? null
+                              : _importStatement,
+                          icon: Icons.upload_file_outlined,
+                        ),
                       TrackXHeaderAction(
                         tooltip: 'Refresh transactions',
                         onPressed: () => _load(refresh: true),

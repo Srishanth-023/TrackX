@@ -47,8 +47,6 @@ class AndroidPendingLedgerStore implements PendingLedgerStore {
         'projectId': projectId,
         'uid': uid,
       });
-    } on PlatformException {
-      // Best-effort pending ledger cleanup during account deletion.
     } on MissingPluginException {
       // Host widget tests do not provide the Android channel.
     }

@@ -44,8 +44,9 @@ class FirebaseAccountDeletionRepository implements AccountDeletionRepository {
       final existing = await _requests.read(() => _deletionLock.get(_server));
       if (existing.exists) {
         if (existing.data()?['status'] == 'deleting' ||
-            existing.data()?['status'] == 'pending')
+            existing.data()?['status'] == 'pending') {
           return;
+        }
         throw const AccountDeletionFailure(
           'Unable to verify the account deletion lock.',
           retryable: true,

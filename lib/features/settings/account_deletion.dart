@@ -21,7 +21,9 @@ class AndroidDeletionCheckpointStore implements DeletionCheckpointStore {
       });
       return result == true;
     } on PlatformException {
-      return false;
+      throw const OnboardingFailure(
+        'TrackX could not verify local account-deletion recovery. Retry.',
+      );
     } on MissingPluginException {
       return false;
     }
@@ -40,7 +42,9 @@ class AndroidDeletionCheckpointStore implements DeletionCheckpointStore {
         'pending': pending,
       });
     } on PlatformException {
-      // Best-effort local deletion sentinel.
+      throw const AccountDeletionFailure(
+        'TrackX could not persist the deletion checkpoint. Retry.',
+      );
     } on MissingPluginException {
       // Host widget tests do not provide the Android channel.
     }
@@ -193,9 +197,9 @@ class LocalAccountCleanup {
 /// 2. Delete every owned Firestore subcollection in bounded `<= 100` batches.
 /// 3. Verify all subcollections are empty on the server.
 /// 4. Atomically batch-delete `wallets/current` and `users/{uid}`.
-/// 5. Clear the server deletion lock once root records are gone.
-/// 6. Erase local PIN, biometrics, notifications, reminders, pending-ledger,
-///    UI state, and tutorial state for this account.
+/// 5. Erase local PIN, biometrics, notifications, reminders, pending-ledger,
+///    UI state, and tutorial state while the server lock remains active.
+/// 6. Clear the server deletion lock once root and local cleanup are complete.
 /// 7. Delete the Firebase Authentication user only after all cloud & local
 ///    cleanup is confirmed.
 class AccountDeletionOrchestrator {
@@ -298,24 +302,25 @@ class AccountDeletionOrchestrator {
         ),
       );
       await repository.deleteRootDocuments();
-
-      onProgress(
-        AccountDeletionProgress(
-          stage: AccountDeletionStage.clearingDeletionLock,
-          detail: 'Finalizing cloud cleanup…',
-          deletedCount: totalDeleted,
-        ),
-      );
-      await repository.clearDeletionLock();
     }
 
     onProgress(
       const AccountDeletionProgress(
         stage: AccountDeletionStage.cleaningLocalState,
-        detail: 'Clearing local security lock, notifications, and cache…',
+        detail: 'Clearing local security lock, notifications, and cache?',
       ),
     );
     await cleanup.eraseAll();
+
+    if (pendingAlready || hasCloudData) {
+      onProgress(
+        const AccountDeletionProgress(
+          stage: AccountDeletionStage.clearingDeletionLock,
+          detail: 'Finalizing cloud cleanup?',
+        ),
+      );
+      await repository.clearDeletionLock();
+    }
 
     onProgress(
       const AccountDeletionProgress(

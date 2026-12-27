@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show rootBundle;
+import '../../core/reporting_time.dart';
+import 'transaction_pdf.dart';
+
 import '../categories/categories.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
@@ -81,8 +86,16 @@ class FinancialExport {
     return entries;
   }
 
+  Future<WalletBalance> reportWallets() async {
+    checkAccount();
+    final wallets = await _resolveBalance(await readState());
+    checkAccount();
+    return wallets;
+  }
+
   Future<Uint8List> report({
     required bool csv,
+    bool pdf = false,
     required String appVersion,
     DateTime? start,
     DateTime? end,
@@ -112,6 +125,56 @@ class FinancialExport {
                         entry.categoryId == null)
                   : entry.categoryId == categoryId)),
     );
+    if (pdf) {
+      final dates = start == null && end == null
+          ? 'Complete history'
+          : '${start == null ? "Beginning" : reportingDateLabel(start)} - ${end == null ? "Present" : reportingDateLabel(end.subtract(const Duration(milliseconds: 1)))} (IST)';
+      final data = PdfReportData(
+        rows: [
+          for (final entry in selected)
+            (
+              date: entry.occurredAt,
+              kind: entry.kind,
+              category:
+                  entry.kind == EntryKind.credit ||
+                      entry.kind == EntryKind.debit ||
+                      entry.kind == EntryKind.reversal
+                  ? categoryRegistry.resolveForEntry(entry).name
+                  : '',
+              wallet: entry.walletLabelFor(walletState),
+              note: entry.note,
+              amount: entry.kind == EntryKind.transfer
+                  ? entry.amountPaise
+                  : entry.signedPaise,
+              reversed: entry.reversedByEntryId != null,
+            ),
+        ],
+        period: dates,
+        filters:
+            '${kind?.label ?? "All transaction types"} | ${walletId == null ? "All wallets" : walletState.nameFor(walletId)} | ${categoryId == null
+                ? "All categories"
+                : categoryId == uncategorizedCategoryId
+                ? uncategorizedCategoryName
+                : categoryRegistry.byId(categoryId)?.name ?? categoryId}',
+        generatedAt: DateTime.now(),
+        logo: (await rootBundle.load(
+          'assets/branding/trackx-mark.png',
+        )).buffer.asUint8List(),
+        font: await rootBundle.load('assets/fonts/Inter-Variable.ttf'),
+        fallbackFonts: [
+          await rootBundle.load('assets/fonts/NotoSansDevanagari-Variable.ttf'),
+          await rootBundle.load('assets/fonts/NotoSansTamil-Variable.ttf'),
+        ],
+      );
+      final result = await compute(generateTransactionPdf, data);
+      checkAccount();
+      if (result.length > maxExportBytes) {
+        throw const ExportFailure(
+          'This export exceeds the 16 MiB file limit. Choose a shorter period.',
+        );
+      }
+      return result;
+    }
     return _encode(
       csv
           ? transactionCsv(

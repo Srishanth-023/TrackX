@@ -1380,3 +1380,29 @@ test('account deletion lock enforces recent auth, blocks writes, keeps owner iso
   await assertFails(deleteDoc(doc(staleDb, `users/${uid}/accountMeta/deletion`)));
   await assertSucceeds(deleteDoc(lockRef));
 });
+
+
+test('legacy production deletion marker remains resumable with recent authentication', async () => {
+  const uid = 'legacy-delete-owner';
+  const fresh = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+  const stale = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000) - 600,
+  }).firestore();
+  await assertSucceeds(bootstrap(fresh, uid));
+  const marker = doc(fresh, 'users/' + uid + '/accountMeta/deletion');
+  const oldPayload = {
+    schemaVersion: 1, status: 'pending',
+    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(doc(stale, 'users/' + uid + '/accountMeta/deletion'), oldPayload));
+  await assertSucceeds(setDoc(marker, oldPayload));
+  await assertFails(updateDoc(doc(fresh, 'users/' + uid), {
+    nickname: 'Attempted update', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(doc(fresh, 'users/' + uid)));
+  await assertSucceeds(deleteDoc(doc(fresh, 'users/' + uid + '/wallets/current')));
+  await assertSucceeds(deleteDoc(doc(fresh, 'users/' + uid)));
+  await assertSucceeds(deleteDoc(marker));
+});

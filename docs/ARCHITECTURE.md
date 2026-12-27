@@ -56,7 +56,7 @@ Username and nickname are profile fields. Trim them and require one line of up t
 
 ### Page 1 — Home
 
-Home shows the nickname, total available, and separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) stay above bottom navigation. A compact outlined Transfer action sits below the wallet cards. Its sheet selects two distinct wallets, previews both balances and the unchanged total, and accepts a decimal INR amount and optional note. Wallet balance changes through the wallet edit action are signed adjustments. Show success after confirmation and retry an uncertain submission with the original operation ID. Credits and debits offer Undo for nine seconds. Undo targets the saved entry ID and revision.
+Home shows the nickname, total available, and separate Cash and Digital cards with edit actions. Credit (left) and Debit (right) stay above bottom navigation. A compact outlined Transfer action sits below the wallet cards. Its sheet selects two distinct wallets, previews both balances and the unchanged total, and accepts a decimal INR amount and optional note. Wallet balance changes through the wallet edit action are signed adjustments. Show success after confirmation and retry an uncertain submission with the original operation ID. Credits and debits offer Undo in a four-second feedback notice, with reversal still available from Logs. Home defaults to hidden amounts and stores explicit visibility choices per device account scope. Undo targets the saved entry ID and revision.
 
 ### Page 2 — Analytics
 
