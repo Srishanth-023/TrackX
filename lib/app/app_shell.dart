@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_reliability.dart';
 import '../data/app_recovery_store.dart';
+import '../data/firebase_e2ee_repository.dart';
 import '../features/analytics/analytics_page.dart';
 import '../features/analytics/cash_flow.dart';
 import '../features/debts/debt_management_page.dart';
@@ -19,6 +20,7 @@ import '../features/security/app_security.dart';
 import '../features/settings/account_deletion.dart';
 import '../features/settings/app_updates.dart';
 import '../features/settings/app_updates_section.dart';
+import '../features/settings/e2ee_settings_page.dart';
 import '../features/settings/notification_settings.dart';
 import '../features/home/home_view_model.dart';
 import '../core/reporting_time.dart';
@@ -51,6 +53,7 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.dependencies,
     this.signOut,
+    this.clearLocalKeys,
     this.readProfile,
     this.saveProfile,
     this.email,
@@ -75,6 +78,7 @@ class AppShell extends StatefulWidget {
 
   final AppDependencies dependencies;
   final Future<void> Function()? signOut;
+  final Future<void> Function()? clearLocalKeys;
   final Future<ProfileDraft> Function()? readProfile;
   final Future<void> Function(ProfileDraft, ProfileDraft)? saveProfile;
   final String? email;
@@ -115,6 +119,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _logsFilterSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
   String? _defaultWalletId;
+  E2eeAccountStatus? _e2eeStatus;
   late bool _wasLocked = widget.security?.isLocked ?? false;
   late final TutorialController _tutorial = TutorialController(
     storage: widget.tutorialStorage,
@@ -138,6 +143,100 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final saved = await storage.read(_preferenceScope, uid);
     if (!mounted || widget.uid != uid) return;
     setState(() => _defaultWalletId = saved);
+  }
+
+  void _invalidateAllWithE2ee() {
+    _invalidate();
+    unawaited(_loadE2eeStatus());
+  }
+
+  Future<void> _loadE2eeStatus() async {
+    final uid = widget.uid;
+    final repo = uid == null ? null : widget.dependencies.e2eeFor?.call(uid);
+    if (uid == null || repo == null) return;
+    try {
+      final status = await repo.inspectStatus();
+      if (!mounted || widget.uid != uid) return;
+      setState(() => _e2eeStatus = status);
+    } on Exception {
+      // Status stays cached cleanly on transient network errors.
+    }
+  }
+
+  Future<void> _openDataProtection() async {
+    final uid = widget.uid;
+    final session = widget.dependencies.e2ee;
+    final repo = uid == null ? null : widget.dependencies.e2eeFor?.call(uid);
+    if (uid == null || session == null || repo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => E2eeSettingsPage(
+          uid: uid,
+          email: widget.email,
+          e2eeRepository: repo,
+          session: session,
+          migrationCoordinator: widget.dependencies.e2eeMigrationFor?.call(uid),
+          security: widget.security,
+          authSessions: widget.sessions,
+          onSignOut: widget.signOut,
+          onEncryptionChanged: _invalidateAllWithE2ee,
+        ),
+      ),
+    );
+    if (mounted) {
+      unawaited(_loadE2eeStatus());
+    }
+  }
+
+  Widget? _buildProtectionBanner(BuildContext context) {
+    final uid = widget.uid;
+    if (uid == null) return null;
+    final e2ee = widget.dependencies.e2ee;
+    final hasRepo = widget.dependencies.e2eeFor != null;
+    if (!hasRepo || e2ee == null) return null;
+
+    final pendingBackup = e2ee.hasPendingRecoveryBackup;
+    final deferredLegacy =
+        _e2eeStatus?.mode == AccountEncryptionMode.legacyPlaintext &&
+        widget.dependencies.e2eeMigrationFor != null;
+    if (!pendingBackup && !deferredLegacy) return null;
+
+    final colors = Theme.of(context).colorScheme;
+    final title = pendingBackup
+        ? 'Save a recovery backup'
+        : 'Protect existing history';
+    final detail = pendingBackup
+        ? 'Back up your recovery key or set a passphrase so losing this device never locks your encrypted data.'
+        : 'Set up a recovery backup to upgrade your existing account to automatic encryption.';
+    return FinancePanel(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            pendingBackup
+                ? Icons.shield_outlined
+                : Icons.enhanced_encryption_outlined,
+            color: colors.primary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 2),
+                Text(detail, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _openDataProtection,
+            child: Text(pendingBackup ? 'Back up' : 'Set up'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _setDefaultWallet(String? walletId) async {
@@ -181,6 +280,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     }
     unawaited(_loadDefaultWallet());
+    unawaited(_loadE2eeStatus());
     final notices = _notices;
     if (notices == null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -636,6 +736,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       visibilityScope: widget.uid == null
                           ? null
                           : (scope: _preferenceScope, uid: widget.uid!),
+                      protectionBanner:
+                          inTutorial || widget.dependencies.e2ee == null
+                          ? null
+                          : ListenableBuilder(
+                              listenable: widget.dependencies.e2ee!,
+                              builder: (ctx, _) =>
+                                  _buildProtectionBanner(ctx) ??
+                                  const SizedBox.shrink(),
+                            ),
                       refreshRevision: _homeRevision,
                       active: _selected == _Destination.home,
                       initialPending: inTutorial
@@ -794,6 +903,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               await widget.signOut!();
                               await AccountNotifications.clearAccount();
                             },
+                      clearLocalKeys: widget.clearLocalKeys,
                       hasUnconfirmedOperation:
                           _unconfirmedHome || _unconfirmedLog,
                       appearance: widget.appearance,
@@ -836,7 +946,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           : widget.dependencies.e2eeMigrationFor?.call(
                               widget.uid!,
                             ),
-                      onEncryptionChanged: _invalidate,
+                      onEncryptionChanged: _invalidateAllWithE2ee,
+                      e2eeStatusOverride: _e2eeStatus == null
+                          ? null
+                          : switch (_e2eeStatus!.mode) {
+                              AccountEncryptionMode.encryptedActive =>
+                                (widget
+                                            .dependencies
+                                            .e2ee
+                                            ?.hasPendingRecoveryBackup ==
+                                        true)
+                                    ? 'Protected automatically · Backup recommended'
+                                    : 'Protected automatically',
+                              AccountEncryptionMode.migrating =>
+                                'Automatic encryption paused',
+                              AccountEncryptionMode.legacyPlaintext =>
+                                'Upgrade available for existing history',
+                              AccountEncryptionMode.uninitialized => null,
+                            },
                       onSeedSampleData:
                           !kTrackXTestingStream ||
                               widget.dependencies.seedSampleData == null

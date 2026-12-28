@@ -347,6 +347,32 @@ void main() {
         5000,
       );
 
+      // Configure optional Argon2id Recovery Passphrase across epochs 1..2, wipe local keys, and unlock cleanly.
+      const passPhrase = 'trackx-recovery-passphrase-2026';
+      await e2eeRepoA.configureRecoveryPassphrase(passPhrase);
+      await session.clearCurrentAccount();
+      await expectLater(
+        () => e2eeRepoA.authorizeWithRecoveryPassphrase(
+          'wrong-passphrase-2026',
+          deviceLabel: 'Bad pass device',
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
+      final recoveredViaPass = await e2eeRepoA.authorizeWithRecoveryPassphrase(
+        passPhrase,
+        deviceLabel: 'CANARY_PASSPHRASE_PHONE',
+      );
+      expect(recoveredViaPass.activeKeyVersion, 2);
+      expect(
+        (await setupRepo.homeFor(uidA).wallet.readBalance())!.cashPaise,
+        5000,
+      );
+      await assertZeroPlaintextCanaries(
+        uidA,
+        forbiddenStrings: const ['CANARY_PASSPHRASE_PHONE', passPhrase],
+        forbiddenKeys: const [],
+      );
+
       // Keyless Account Deletion works EVEN after erasing local device keys!
       await session.eraseAccount(scope, uidA);
       await auth.currentUser!.reauthenticateWithCredential(

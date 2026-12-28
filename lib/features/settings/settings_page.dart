@@ -50,6 +50,7 @@ class SettingsPage extends StatefulWidget {
     this.resetPassword,
     this.environment,
     this.clearCache,
+    this.clearLocalKeys,
     this.signOut,
     required this.hasUnconfirmedOperation,
     this.appearance = ThemeMode.light,
@@ -87,6 +88,7 @@ class SettingsPage extends StatefulWidget {
     this.e2eeRepository,
     this.e2eeMigration,
     this.onEncryptionChanged,
+    this.e2eeStatusOverride,
   });
 
   final bool active;
@@ -96,6 +98,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? resetPassword;
   final AppEnvironment? environment;
   final VoidCallback? clearCache;
+  final Future<void> Function()? clearLocalKeys;
   final Future<void> Function()? signOut;
   final bool hasUnconfirmedOperation;
   final ThemeMode appearance;
@@ -134,6 +137,7 @@ class SettingsPage extends StatefulWidget {
   final FirebaseE2eeRepository? e2eeRepository;
   final E2eeMigrationCoordinator? e2eeMigration;
   final VoidCallback? onEncryptionChanged;
+  final String? e2eeStatusOverride;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -321,17 +325,47 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_canSignOut || signOut == null) return;
     setState(() => _clearing = true);
     try {
-      final approved = await _confirm(
-        title: 'Clear data on this device?',
-        detail: widget.environment == AppEnvironment.mock
-            ? 'TrackX will clear temporary views and sign out. Saved mock accounts and transactions stay on this test device. Your appearance preference stays available.'
-            : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.',
-        action: 'Clear and sign out',
+      final hasPendingBackup = widget.e2ee?.hasPendingRecoveryBackup == true;
+      final baseDetail = widget.environment == AppEnvironment.mock
+          ? 'TrackX will clear temporary views and sign out. Saved mock accounts and transactions stay on this test device. Your appearance preference stays available.'
+          : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.';
+      final e2eeNote = widget.e2ee?.isUnlocked == true
+          ? (hasPendingBackup
+                ? '\n\nRecovery warning: You haven’t saved a recovery key or passphrase yet. Clearing this device removes your local encryption key and may permanently lock access unless another authorized device can unlock your account.'
+                : '\n\nNote: This removes encryption keys stored on this device. You will need your recovery key or passphrase to unlock your data next time you sign in here.')
+          : '';
+      final approved = await showFinanceSheet<bool>(
+        context: context,
+        builder: (sheetCtx) => FinanceSheet(
+          title: 'Clear data on this device?',
+          body: Text('$baseDetail$e2eeNote'),
+          actions: [
+            if (hasPendingBackup &&
+                widget.e2eeRepository != null &&
+                widget.e2ee != null)
+              TextButton(
+                onPressed: () {
+                  Navigator.of(sheetCtx).pop(false);
+                  unawaited(_openE2eeSettings());
+                },
+                child: const Text('Back up first'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(sheetCtx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(sheetCtx).pop(true),
+              child: const Text('Clear and sign out'),
+            ),
+          ],
+        ),
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
         return;
       }
       widget.clearCache?.call();
+      await widget.clearLocalKeys?.call();
       await signOut();
     } on Exception {
       if (mounted) {
@@ -951,25 +985,32 @@ class _SettingsPageState extends State<SettingsPage> {
             onOpenE2ee: widget.e2eeRepository != null && widget.e2ee != null
                 ? _openE2eeSettings
                 : null,
-            e2eeStatusLabel: widget.e2ee == null
-                ? null
-                : (widget.e2ee!.isUnlocked
-                      ? 'Active · Encrypted on device (Key v${widget.e2ee!.keyring?.activeKeyVersion ?? 1})'
-                      : 'Manage recovery key and authorized devices'),
+            e2eeStatusLabel:
+                widget.e2eeStatusOverride ??
+                (widget.e2ee == null
+                    ? null
+                    : (widget.e2ee!.isUnlocked
+                          ? (widget.e2ee!.hasPendingRecoveryBackup
+                                ? 'Protected automatically · Backup recommended'
+                                : 'Protected automatically')
+                          : 'Encryption status, recovery options & authorized devices')),
           ),
         if (widget.security == null &&
             widget.e2eeRepository != null &&
             widget.e2ee != null)
           _SettingsSection(
-            title: 'End-to-End Encryption',
+            title: 'Data protection',
             children: [
               ListTile(
-                leading: const Icon(Icons.enhanced_encryption_outlined),
-                title: const Text('End-to-End Encryption'),
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Data protection'),
                 subtitle: Text(
-                  widget.e2ee!.isUnlocked
-                      ? 'Active · Encrypted on device'
-                      : 'Manage recovery key and authorized devices',
+                  widget.e2eeStatusOverride ??
+                      (widget.e2ee!.isUnlocked
+                          ? (widget.e2ee!.hasPendingRecoveryBackup
+                                ? 'Protected automatically · Backup recommended'
+                                : 'Protected automatically')
+                          : 'Encryption status, recovery options & authorized devices'),
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _openE2eeSettings,

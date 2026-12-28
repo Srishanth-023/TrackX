@@ -461,5 +461,117 @@ void main() {
         expect(() => keyring.masterKeyFor(1), throwsA(isA<E2eeFailure>()));
       },
     );
+
+    test(
+      'Argon2id passphrase wrapping, cross-UID isolation, and pending recovery backup scrubbing',
+      () async {
+        final crypto = E2eeCryptoEngine();
+        final mek = Uint8List.fromList(List<int>.generate(32, (i) => 255 - i));
+        const params = PassphraseKdfParams();
+
+        // Short passphrase rejected cleanly.
+        await expectLater(
+          () => crypto.wrapMekWithPassphrase(
+            passphrase: 'too-short',
+            masterKey: mek,
+            uid: 'uid_pass',
+            keyVersion: 1,
+            params: params,
+          ),
+          throwsA(
+            isA<E2eeFailure>().having(
+              (e) => e.code,
+              'code',
+              E2eeFailureCode.invalidFormat,
+            ),
+          ),
+        );
+
+        final passSlot = await crypto.wrapMekWithPassphrase(
+          passphrase: 'correct-horse-battery-staple-99',
+          masterKey: mek,
+          uid: 'uid_pass',
+          keyVersion: 1,
+          params: params,
+        );
+        final unwrapped = await crypto.unwrapMekWithPassphrase(
+          passphrase: 'correct-horse-battery-staple-99',
+          slot: passSlot,
+          uid: 'uid_pass',
+          params: params,
+        );
+        expect(unwrapped, mek);
+        zeroBytes(unwrapped);
+
+        // Wrong passphrase or cross-UID binding fails closed.
+        await expectLater(
+          () => crypto.unwrapMekWithPassphrase(
+            passphrase: 'wrong-horse-battery-staple-99',
+            slot: passSlot,
+            uid: 'uid_pass',
+            params: params,
+          ),
+          throwsA(
+            isA<E2eeFailure>().having(
+              (e) => e.code,
+              'code',
+              E2eeFailureCode.invalidKey,
+            ),
+          ),
+        );
+        await expectLater(
+          () => crypto.unwrapMekWithPassphrase(
+            passphrase: 'correct-horse-battery-staple-99',
+            slot: passSlot,
+            uid: 'uid_attacker',
+            params: params,
+          ),
+          throwsA(
+            isA<E2eeFailure>().having(
+              (e) => e.code,
+              'code',
+              E2eeFailureCode.invalidKey,
+            ),
+          ),
+        );
+
+        // Session preserves sealed device key across lock() and scrubs pending recovery on confirmation.
+        final storage = InMemoryDeviceKeyStorage();
+        final session = E2eeSessionController(storage: storage, crypto: crypto);
+        final recFormatted = RecoveryKeyCodec.generateFormatted(Random(11));
+        final kr = E2eeKeyring(
+          uid: 'uid_pass',
+          deviceId: 'dv_${'d4' * 12}',
+          activeKeyVersion: 1,
+          masterKeysByVersion: {1: mek},
+          crypto: crypto,
+        );
+        await session.bindAccount('production', 'uid_pass', unlock: false);
+        await session.saveUnlockedKeyring(
+          'production',
+          'uid_pass',
+          kr,
+          recoveryBackedUp: false,
+          pendingRecoveryKey: recFormatted,
+        );
+        expect(session.hasPendingRecoveryBackup, isTrue);
+        expect(session.pendingRecoveryKey, recFormatted);
+
+        session.lock();
+        expect(session.isUnlocked, isFalse);
+        expect(session.hasDeviceKeys, isTrue);
+        await session.unlockFromStorage();
+        expect(session.isUnlocked, isTrue);
+        expect(session.pendingRecoveryKey, recFormatted);
+
+        await session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
+        expect(session.hasPendingRecoveryBackup, isFalse);
+        expect(session.pendingRecoveryKey, isNull);
+
+        await session.clearCurrentAccount();
+        expect(session.hasDeviceKeys, isFalse);
+        zeroBytes(mek);
+      },
+    );
   });
 }

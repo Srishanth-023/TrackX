@@ -246,30 +246,75 @@ void main() {
   );
 
   testWidgets(
-    'AppSecuritySection displays End-to-End Encryption row when wired',
+    'E2eeDeviceUnlockPage supports switching to optional passphrase',
     (tester) async {
-      final ctrl = AppSecurityController(repository: _FakeSecurityRepo());
-      await ctrl.bindAccount('production', 'uid_1');
-      var opened = false;
+      String? authorizedPassphrase;
+      String? authorizedDevice;
 
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: AppSecuritySection(
-              controller: ctrl,
-              sessions: _FakeAuthSessions(),
-              onOpenE2ee: () => opened = true,
-              e2eeStatusLabel: 'Active · Encrypted on device',
-            ),
+          home: E2eeDeviceUnlockPage(
+            email: 'user@example.test',
+            allowPassphrase: true,
+            onSignOut: () async {},
+            onAuthorize: (_, _) async {},
+            onAuthorizePassphrase: (pass, label) async {
+              authorizedPassphrase = pass;
+              authorizedDevice = label;
+            },
           ),
         ),
       );
 
-      expect(find.text('End-to-End Encryption'), findsOneWidget);
-      expect(find.text('Active · Encrypted on device'), findsOneWidget);
-      await tester.tap(find.text('End-to-End Encryption'));
-      await tester.pump();
-      expect(opened, isTrue);
+      expect(find.text('Passphrase'), findsOneWidget);
+      await tester.tap(find.text('Passphrase'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Recovery passphrase'),
+        'my-strong-passphrase-123',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Device name'),
+        'Backup Phone',
+      );
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'Unlock encrypted data'),
+      );
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Unlock encrypted data'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(authorizedPassphrase, 'my-strong-passphrase-123');
+      expect(authorizedDevice, 'Backup Phone');
     },
   );
+
+  testWidgets('AppSecuritySection displays Data protection row when wired', (
+    tester,
+  ) async {
+    final ctrl = AppSecurityController(repository: _FakeSecurityRepo());
+    await ctrl.bindAccount('production', 'uid_1');
+    var opened = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppSecuritySection(
+            controller: ctrl,
+            sessions: _FakeAuthSessions(),
+            onOpenE2ee: () => opened = true,
+            e2eeStatusLabel: 'Protected automatically',
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Data protection'), findsOneWidget);
+    expect(find.text('Protected automatically'), findsOneWidget);
+    await tester.tap(find.text('Data protection'));
+    await tester.pump();
+    expect(opened, isTrue);
+  });
 }

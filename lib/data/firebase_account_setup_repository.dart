@@ -153,7 +153,18 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
       () => _firestore.runTransaction((transaction) async {
         final profile = await transaction.get(_profile(uid));
         final wallet = await transaction.get(_wallet(uid));
-        if (_validatePair(profile, wallet)) return;
+        if (_validatePair(profile, wallet)) {
+          final existingEnvelope = await transaction.get(envelopeRef);
+          final existingKeyId = existingEnvelope.data()?['recoveryKeyId'];
+          if (existingEnvelope.exists &&
+              existingKeyId != keyEnvelope.recoveryKeyId) {
+            throw const E2eeFailure(
+              E2eeFailureCode.invalidKey,
+              'Encryption keys already exist for this account. Authorize this device with your recovery option.',
+            );
+          }
+          return;
+        }
 
         final audit = FieldValue.serverTimestamp();
         transaction.set(profile.reference, {
