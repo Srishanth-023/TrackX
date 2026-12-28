@@ -40,6 +40,17 @@ class AndroidPendingLedgerStore implements PendingLedgerStore {
       // Deletion cleanup continues even if local file was never created.
     }
   }
+
+  static Future<void> eraseAccount(String projectId, String uid) async {
+    try {
+      await _channel.invokeMethod<void>('clearAccount', {
+        'projectId': projectId,
+        'uid': uid,
+      });
+    } on MissingPluginException {
+      // Host widget tests do not provide the Android channel.
+    }
+  }
 }
 
 class RecoverableLedger implements LedgerRepository {

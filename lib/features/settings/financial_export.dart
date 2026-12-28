@@ -1,6 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show rootBundle;
+
+import '../../core/reporting_time.dart';
+import 'transaction_pdf.dart';
+
+import '../categories/categories.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../onboarding/account_setup.dart';
@@ -36,12 +43,14 @@ class FinancialExport {
     required this.readReceipts,
     this.readWalletBalance,
     this.reminders,
+    this.categories,
   });
 
   final ExportIdentity identity;
   final bool Function() isCurrentAccount;
   final LedgerRepository ledger;
   final ReminderRepository? reminders;
+  final CategoryRepository? categories;
   final Future<ExportState> Function() readState;
   final Future<WalletBalance> Function()? readWalletBalance;
   final Future<List<Map<String, Object?>>> Function() readReceipts;
@@ -78,17 +87,30 @@ class FinancialExport {
     return entries;
   }
 
+  Future<WalletBalance> reportWallets() async {
+    checkAccount();
+    final wallets = await _resolveBalance(await readState());
+    checkAccount();
+    return wallets;
+  }
+
   Future<Uint8List> report({
     required bool csv,
+    bool pdf = false,
     required String appVersion,
     DateTime? start,
     DateTime? end,
     EntryKind? kind,
     String? walletId,
+    String? categoryId,
   }) async {
     checkAccount();
     final before = await readState();
     final walletState = await _resolveBalance(before);
+    final categoryList = categories == null
+        ? DefaultCategoryCatalog.allDefaults
+        : await categories!.fetchCategories(includeArchived: true);
+    final categoryRegistry = CategoryRegistry(categoryList);
     final entries = await _entries(start: start, end: end);
     await _confirmUnchanged(before);
     final selected = entries.where(
@@ -96,14 +118,73 @@ class FinancialExport {
           (kind == null || entry.kind == kind) &&
           (walletId == null ||
               entry.walletId == walletId ||
-              entry.destinationId == walletId),
+              entry.destinationId == walletId) &&
+          (categoryId == null ||
+              (categoryId == uncategorizedCategoryId
+                  ? ((entry.kind == EntryKind.credit ||
+                            entry.kind == EntryKind.debit) &&
+                        entry.categoryId == null)
+                  : entry.categoryId == categoryId)),
     );
+    if (pdf) {
+      final dates = start == null && end == null
+          ? 'Complete history'
+          : '${start == null ? "Beginning" : reportingDateLabel(start)} - ${end == null ? "Present" : reportingDateLabel(end.subtract(const Duration(milliseconds: 1)))} (IST)';
+      final data = PdfReportData(
+        rows: [
+          for (final entry in selected)
+            (
+              date: entry.occurredAt,
+              kind: entry.kind,
+              category:
+                  entry.kind == EntryKind.credit ||
+                      entry.kind == EntryKind.debit ||
+                      entry.kind == EntryKind.reversal
+                  ? categoryRegistry.resolveForEntry(entry).name
+                  : '',
+              wallet: entry.walletLabelFor(walletState),
+              note: entry.note,
+              amount: entry.kind == EntryKind.transfer
+                  ? entry.amountPaise
+                  : entry.signedPaise,
+              reversed: entry.reversedByEntryId != null,
+            ),
+        ],
+        period: dates,
+        filters:
+            '${kind?.label ?? "All transaction types"} | ${walletId == null ? "All wallets" : walletState.nameFor(walletId)} | ${categoryId == null
+                ? "All categories"
+                : categoryId == uncategorizedCategoryId
+                ? uncategorizedCategoryName
+                : categoryRegistry.byId(categoryId)?.name ?? categoryId}',
+        generatedAt: DateTime.now(),
+        logo: (await rootBundle.load('assets/branding/trackx-mark.png')).buffer
+            .asUint8List(),
+        font: await rootBundle.load('assets/fonts/Inter-Variable.ttf'),
+        fallbackFonts: [
+          await rootBundle.load('assets/fonts/NotoSansDevanagari-Variable.ttf'),
+          await rootBundle.load('assets/fonts/NotoSansTamil-Variable.ttf'),
+        ],
+      );
+      final result = await compute(generateTransactionPdf, data);
+      checkAccount();
+      if (result.length > maxExportBytes) {
+        throw const ExportFailure(
+          'This export exceeds the 16 MiB file limit. Choose a shorter period.',
+        );
+      }
+      return result;
+    }
     return _encode(
       csv
-          ? transactionCsv(selected, wallets: walletState)
+          ? transactionCsv(
+              selected,
+              wallets: walletState,
+              categories: categoryRegistry,
+            )
           : jsonEncode({
               'format': 'trackx-report',
-              'version': walletState.schemaVersion == 2 ? 2 : 1,
+              'version': walletState.schemaVersion >= 2 ? 2 : 1,
               'appVersion': appVersion,
               'exportedAt': DateTime.now().toUtc().toIso8601String(),
               'currency': 'INR',
@@ -112,8 +193,9 @@ class FinancialExport {
                 'toExclusive': end?.toUtc().toIso8601String(),
                 'kind': kind?.name,
                 'walletId': ?walletId,
+                'categoryId': ?categoryId,
               },
-              if (walletState.schemaVersion == 2)
+              if (walletState.schemaVersion >= 2)
                 'wallets': [
                   for (final w in walletState.allKnownSummaries)
                     {
@@ -124,7 +206,13 @@ class FinancialExport {
                     },
                 ],
               'transactions': selected
-                  .map((entry) => _entryJson(entry, wallets: walletState))
+                  .map(
+                    (entry) => _entryJson(
+                      entry,
+                      wallets: walletState,
+                      categories: categoryRegistry,
+                    ),
+                  )
                   .toList(),
             }),
     );
@@ -139,6 +227,10 @@ class FinancialExport {
       );
     }
     final walletState = await _resolveBalance(before);
+    final categoryList = categories == null
+        ? DefaultCategoryCatalog.allDefaults
+        : await categories!.fetchCategories(includeArchived: true);
+    final categoryRegistry = CategoryRegistry(categoryList);
     final entries = await _entries();
     final receipts = await readReceipts();
     final reminderRepo = reminders;
@@ -150,14 +242,17 @@ class FinancialExport {
         : await reminderRepo.fetchOccurrences();
     await _confirmUnchanged(before);
     final isV2 =
-        walletState.schemaVersion == 2 ||
+        walletState.schemaVersion >= 2 ||
         reminderDefs.isNotEmpty ||
-        reminderOccs.isNotEmpty;
+        reminderOccs.isNotEmpty ||
+        categoryList.any(
+          (c) => !c.isDefault || c.archived || c.updatedAt != null,
+        );
     final data = _encode(
       jsonEncode({
         'format': 'trackx-backup',
         'version': isV2 ? 2 : 1,
-        'ledgerSchema': walletState.schemaVersion,
+        'ledgerSchema': walletState.schemaVersion >= 2 ? 2 : 1,
         'appVersion': appVersion,
         'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'currency': 'INR',
@@ -194,16 +289,28 @@ class FinancialExport {
           },
         },
         'transactions': entries
-            .map((entry) => _entryJson(entry, wallets: walletState))
+            .map(
+              (entry) => _entryJson(
+                entry,
+                wallets: walletState,
+                categories: categoryRegistry,
+              ),
+            )
             .toList(),
         'receipts': receipts,
         if (isV2) ...{
+          'categories': [for (final c in categoryList) c.toJson()],
           'reminders': [
             for (final r in reminderDefs)
               {
                 'id': r.id,
                 'title': r.title,
                 'category': r.category.name,
+                if (r.defaultDebitCategoryId != null)
+                  'defaultDebitCategoryId': r.defaultDebitCategoryId,
+                if (r.defaultDebitCategoryNameSnapshot != null)
+                  'defaultDebitCategoryNameSnapshot':
+                      r.defaultDebitCategoryNameSnapshot,
                 'amountPaise': r.amountPaise,
                 'walletId': r.walletId,
                 'walletName': walletState.nameFor(r.walletId),
@@ -273,34 +380,53 @@ Uint8List _encode(String text) {
   return Uint8List.fromList(data);
 }
 
-Map<String, Object?> _entryJson(LedgerEntry entry, {WalletBalance? wallets}) =>
-    {
-      'id': entry.id,
-      'kind': entry.kind.name,
-      'wallet': entry.walletId,
-      if (wallets != null || entry.walletNameSnapshot != null)
-        'walletName': entry.walletName(wallets),
-      'walletNameSnapshot': ?entry.walletNameSnapshot,
-      if (entry.destinationId case final destination?) ...{
-        'destination': destination,
-        if (wallets != null || entry.destinationNameSnapshot != null)
-          'destinationName': entry.destinationName(wallets),
-        'destinationNameSnapshot': ?entry.destinationNameSnapshot,
-      },
-      'reminderId': ?entry.reminderId,
-      'reminderOccurrenceKey': ?entry.reminderOccurrenceKey,
-      'amountPaise': entry.amountPaise,
-      'adjustmentDirection': entry.adjustmentDirection,
-      'note': entry.note,
-      'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
-      'revision': entry.revision,
-      'reversesEntryId': ?entry.reversesEntryId,
-      'reversedByEntryId': ?entry.reversedByEntryId,
-    };
+Map<String, Object?> _entryJson(
+  LedgerEntry entry, {
+  WalletBalance? wallets,
+  CategoryRegistry? categories,
+}) {
+  final isCategorizable =
+      entry.kind == EntryKind.credit ||
+      entry.kind == EntryKind.debit ||
+      entry.kind == EntryKind.reversal;
+  final resolvedCat = isCategorizable && categories != null
+      ? categories.resolveForEntry(entry).name
+      : entry.categoryNameSnapshot;
+  return {
+    'id': entry.id,
+    'kind': entry.kind.name,
+    'wallet': entry.walletId,
+    if (wallets != null || entry.walletNameSnapshot != null)
+      'walletName': entry.walletName(wallets),
+    'walletNameSnapshot': ?entry.walletNameSnapshot,
+    if (entry.destinationId case final destination?) ...{
+      'destination': destination,
+      if (wallets != null || entry.destinationNameSnapshot != null)
+        'destinationName': entry.destinationName(wallets),
+      'destinationNameSnapshot': ?entry.destinationNameSnapshot,
+    },
+    'categoryId': ?entry.categoryId,
+    if (resolvedCat != null && isCategorizable) 'categoryName': resolvedCat,
+    'categoryNameSnapshot': ?entry.categoryNameSnapshot,
+    'reminderId': ?entry.reminderId,
+    'reminderOccurrenceKey': ?entry.reminderOccurrenceKey,
+    'amountPaise': entry.amountPaise,
+    'adjustmentDirection': entry.adjustmentDirection,
+    'note': entry.note,
+    'occurredAt': entry.occurredAt.millisecondsSinceEpoch,
+    'revision': entry.revision,
+    'reversesEntryId': ?entry.reversesEntryId,
+    'reversedByEntryId': ?entry.reversedByEntryId,
+  };
+}
 
-String transactionCsv(Iterable<LedgerEntry> entries, {WalletBalance? wallets}) {
+String transactionCsv(
+  Iterable<LedgerEntry> entries, {
+  WalletBalance? wallets,
+  CategoryRegistry? categories,
+}) {
   final out = StringBuffer(
-    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction,reverses_entry_id,reversed_by_entry_id,reversal_direction,wallet_id,destination_wallet_id\r\n',
+    'id,type,amount_inr,wallet,source_wallet,destination_wallet,note,occurred_at_utc,adjustment_direction,reverses_entry_id,reversed_by_entry_id,reversal_direction,wallet_id,destination_wallet_id,category_id,category\r\n',
   );
   for (final entry in entries) {
     final transfer = entry.kind == EntryKind.transfer;
@@ -313,6 +439,15 @@ String transactionCsv(Iterable<LedgerEntry> entries, {WalletBalance? wallets}) {
         : (wallets == null
               ? entry.destinationId!
               : entry.destinationName(wallets)!);
+    final isCategorizable =
+        entry.kind == EntryKind.credit ||
+        entry.kind == EntryKind.debit ||
+        entry.kind == EntryKind.reversal;
+    final catName = !isCategorizable
+        ? ''
+        : (categories?.resolveForEntry(entry).name ??
+              entry.categoryNameSnapshot ??
+              (entry.categoryId == null ? uncategorizedCategoryName : ''));
     out.write(
       [
         _csv(entry.id),
@@ -329,6 +464,8 @@ String transactionCsv(Iterable<LedgerEntry> entries, {WalletBalance? wallets}) {
         entry.kind == EntryKind.reversal ? entry.adjustmentDirection : '',
         _csv(entry.walletId),
         _csv(entry.destinationId ?? ''),
+        _csv(entry.categoryId ?? ''),
+        _csv(catName),
       ].join(','),
     );
     out.write('\r\n');
@@ -641,6 +778,8 @@ LedgerEntry _decodeEntry(Map<String, dynamic> row) {
     destinationId: destination,
     walletNameSnapshot: row['walletNameSnapshot'] as String?,
     destinationNameSnapshot: row['destinationNameSnapshot'] as String?,
+    categoryId: row['categoryId'] as String?,
+    categoryNameSnapshot: row['categoryNameSnapshot'] as String?,
     reminderId: row['reminderId'] as String?,
     reminderOccurrenceKey: row['reminderOccurrenceKey'] as String?,
     amountPaise: amount,

@@ -144,15 +144,15 @@ class FaultInjectingAuthRepository implements AuthSessionRepository {
   }
 
   @override
-  Future<void> deleteAuthUser() async {
-    await _guard();
-    return _inner.deleteAuthUser();
-  }
-
-  @override
   Future<void> signOut() async {
     await _faults.delayIfConfigured();
     return _inner.signOut();
+  }
+
+  @override
+  Future<void> deleteCurrentUser() async {
+    await _guard();
+    return _inner.deleteCurrentUser();
   }
 }
 

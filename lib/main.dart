@@ -9,12 +9,17 @@ import 'app/app_environment.dart';
 import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
 import 'core/app_reliability.dart';
+import 'core/e2ee/e2ee_key_storage_android.dart';
+import 'core/e2ee/e2ee_session.dart';
 import 'data/app_recovery_store.dart';
+import 'data/e2ee_migration.dart';
 import 'data/firebase_account_deletion_repository.dart';
 import 'data/firebase_account_setup_repository.dart';
 import 'data/firebase_auth_session_repository.dart';
+import 'data/firebase_category_repository.dart';
 import 'data/firebase_cloud.dart';
 import 'data/firebase_debt_repository.dart';
+import 'data/firebase_e2ee_repository.dart';
 import 'data/firebase_emulator.dart';
 import 'data/firebase_ledger_repository.dart';
 import 'data/firebase_reminder_repository.dart';
@@ -138,9 +143,10 @@ Future<AppDependencies> _initialize() async {
       walletManagerFor: (uid) =>
           FaultInjectingWalletManager(workspace.walletManagerFor(uid), faults),
       remindersFor: workspace.remindersFor,
+      categoriesFor: workspace.categoriesFor,
       debtsFor: workspace.debtsFor,
       exportFor: workspace.exportFor,
-      accountDeletion: workspace,
+      accountDeletionFor: workspace.accountDeletionFor,
       resetMockPassword: workspace.resetMockPassword,
       mockFaults: faults,
       seedSampleData: workspace.seedSampleEntriesForCurrent,
@@ -150,26 +156,66 @@ Future<AppDependencies> _initialize() async {
   final firebase = kDebugMode && environment == AppEnvironment.emulator
       ? await configureFirebaseEmulator()
       : await configureFirebaseCloud(FirebaseBuildOptions.cloud(environment));
+  final e2eeSession = E2eeSessionController(
+    storage: const AndroidDeviceKeyStorage(),
+  );
+  final accountSetup = FirebaseAccountSetupRepository(
+    firebase.firestore,
+    e2ee: e2eeSession,
+  );
   return AppDependencies.forEnvironment(
     environment,
     onboarding: (
       sessions: FirebaseAuthSessionRepository(firebase.auth),
-      accounts: FirebaseAccountSetupRepository(firebase.firestore),
+      accounts: accountSetup,
     ),
     ledgerFor: (uid) => RecoverableLedger(
-      FirebaseLedgerRepository(firebase.firestore, uid),
+      FirebaseLedgerRepository(firebase.firestore, uid, e2ee: e2eeSession),
       AndroidPendingLedgerStore(firebase.firestore.app.options.projectId, uid),
     ),
     walletManagerFor: (uid) =>
-        FirebaseLedgerRepository(firebase.firestore, uid),
-    remindersFor: (uid) => FirebaseReminderRepository(firebase.firestore, uid),
-    debtsFor: (uid) => FirebaseDebtRepository(firebase.firestore, uid),
+        FirebaseLedgerRepository(firebase.firestore, uid, e2ee: e2eeSession),
+    remindersFor: (uid) =>
+        FirebaseReminderRepository(firebase.firestore, uid, e2ee: e2eeSession),
+    categoriesFor: (uid) =>
+        FirebaseCategoryRepository(firebase.firestore, uid, e2ee: e2eeSession),
+    debtsFor: (uid) =>
+        FirebaseDebtRepository(firebase.firestore, uid, e2ee: e2eeSession),
     exportFor: (uid) =>
-        FirebaseLedgerRepository(firebase.firestore, uid).exportFor(
+        FirebaseLedgerRepository(
+          firebase.firestore,
+          uid,
+          e2ee: e2eeSession,
+        ).exportFor(
           () => firebase.auth.currentUser?.uid == uid,
           environment: environment.name,
-          reminders: FirebaseReminderRepository(firebase.firestore, uid),
+          reminders: FirebaseReminderRepository(
+            firebase.firestore,
+            uid,
+            e2ee: e2eeSession,
+          ),
+          categories: FirebaseCategoryRepository(
+            firebase.firestore,
+            uid,
+            e2ee: e2eeSession,
+          ),
         ),
-    accountDeletion: FirebaseAccountDeletionRepository(firebase.firestore),
+    accountDeletionFor: (uid) =>
+        FirebaseAccountDeletionRepository(firebase.firestore, uid),
+    e2ee: e2eeSession,
+    e2eeFor: (uid) => FirebaseE2eeRepository(
+      firebase.firestore,
+      uid,
+      scope: environment.name,
+      session: e2eeSession,
+    ),
+    e2eeMigrationFor: (uid) => E2eeMigrationCoordinator(
+      firebase.firestore,
+      uid,
+      scope: environment.name,
+      session: e2eeSession,
+    ),
+    initializeEncryptedAccount: accountSetup.initializeEncrypted,
+    firebaseProjectId: firebase.firestore.app.options.projectId,
   );
 }

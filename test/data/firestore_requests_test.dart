@@ -116,58 +116,55 @@ void main() {
     },
   );
 
-  test(
-    'stalled reads retry bounded attempts and fail with FirestoreIssue.deadline',
-    () async {
-      final requests = FirestoreRequests(
-        readAttemptTimeout: const Duration(milliseconds: 25),
-      );
-      var readAttempts = 0;
-      await expectLater(
-        requests.read(() async {
-          readAttempts++;
-          await Completer<void>().future;
-          return 1;
-        }),
-        throwsA(
-          isA<FirestoreFailure>().having(
-            (failure) => failure.issue,
-            'issue',
-            FirestoreIssue.deadline,
-          ),
+  test('stalled reads retry bounded attempts and fail with FirestoreIssue.deadline', () async {
+    final requests = FirestoreRequests(
+      readAttemptTimeout: const Duration(milliseconds: 25),
+    );
+    var readAttempts = 0;
+    await expectLater(
+      requests.read(() async {
+        readAttempts++;
+        await Completer<void>().future;
+        return 1;
+      }),
+      throwsA(
+        isA<FirestoreFailure>().having(
+          (failure) => failure.issue,
+          'issue',
+          FirestoreIssue.deadline,
         ),
-      );
-      expect(readAttempts, 3);
+      ),
+    );
+    expect(readAttempts, 3);
 
-      var recoveredAttempts = 0;
-      final recovered = await requests.read(() async {
-        recoveredAttempts++;
-        if (recoveredAttempts == 1) {
-          await Completer<void>().future;
-        }
-        return 'ok';
-      });
-      expect(recovered, 'ok');
-      expect(recoveredAttempts, 2);
+    var recoveredAttempts = 0;
+    final recovered = await requests.read(() async {
+      recoveredAttempts++;
+      if (recoveredAttempts == 1) {
+        await Completer<void>().future;
+      }
+      return 'ok';
+    });
+    expect(recovered, 'ok');
+    expect(recoveredAttempts, 2);
 
-      var runAttempts = 0;
-      final writeRequests = FirestoreRequests(
-        runTimeout: const Duration(milliseconds: 25),
-      );
-      await expectLater(
-        writeRequests.run(() async {
-          runAttempts++;
-          await Completer<void>().future;
-        }),
-        throwsA(
-          isA<FirestoreFailure>().having(
-            (failure) => failure.issue,
-            'issue',
-            FirestoreIssue.deadline,
-          ),
+    var runAttempts = 0;
+    final writeRequests = FirestoreRequests(
+      runTimeout: const Duration(milliseconds: 25),
+    );
+    await expectLater(
+      writeRequests.run(() async {
+        runAttempts++;
+        await Completer<void>().future;
+      }),
+      throwsA(
+        isA<FirestoreFailure>().having(
+          (failure) => failure.issue,
+          'issue',
+          FirestoreIssue.deadline,
         ),
-      );
-      expect(runAttempts, 1);
-    },
-  );
+      ),
+    );
+    expect(runAttempts, 1);
+  });
 }

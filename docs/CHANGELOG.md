@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Integrated custom transaction categories, adaptive Credit/Debit/Accounts analytics and resumable account deletion on dev.
+- Added branded PDF reports with date, type, wallet and category filtering while preserving CSV, JSON and encrypted backup.
+- Added reviewed text-based PDF statement imports through the existing atomic ledger engine, with password support and duplicate checks.
+- Home balances start hidden, save the account-specific visibility preference, and show a currency mask. Confirmed operation feedback dismisses after four seconds, with Undo still accessible through Logs.
+
 - Hardened Android release & Play Store readiness: disabled Android Auto Backup/device transfer (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml`), enabled R8 minification & resource shrinking (`proguard-rules.pro`), enabled Dart `--obfuscate --split-debug-info`, added 16 KB ELF page-alignment verification on APK & Play AAB (`scripts/trackx-build.ps1`), and gated off-Play GitHub APK update checks/notifications behind `TRACKX_DISTRIBUTION=play`.
 - Implemented Spark-compatible multi-step In-App Account Deletion (`AccountDeletionPage`, `FirebaseAccountDeletionRepository`, `SessionGate` interrupted-deletion recovery, and Firestore Rules write freeze via `users/{uid}/accountMeta/deletion` before bounded batch cleanup, local keystore/notification cleanup, and Firebase Auth deletion).
 - Added In-App Legal, Privacy & Support UI (`Privacy Policy`, `Terms & Conditions`, `Financial Disclaimer`, `Help & support` with FAQ and sanitized diagnostic copy, `About TrackX`, and Auth sign-in footer links; clearly marked owner review placeholders).

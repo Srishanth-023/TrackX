@@ -9,8 +9,13 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
+import '../../core/e2ee/e2ee_session.dart';
 import '../../core/firestore_requests.dart';
+import '../../data/e2ee_migration.dart';
+import '../../data/firebase_e2ee_repository.dart';
 import '../../data/mock_faults.dart';
+import '../categories/categories.dart';
+import '../categories/manage_categories_page.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../onboarding/account_setup.dart';
@@ -23,9 +28,12 @@ import '../tutorial/tutorial_feature_sheet.dart';
 import '../tutorial/tutorial_models.dart';
 import '../wallets/manage_wallets_page.dart';
 import '../wallets/wallets.dart';
+import 'account_deletion.dart';
 import 'app_security_section.dart';
 import 'app_updates.dart';
 import 'app_updates_section.dart';
+import 'delete_account_page.dart';
+import 'e2ee_settings_page.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 import 'legal_support_pages.dart';
@@ -42,6 +50,7 @@ class SettingsPage extends StatefulWidget {
     this.resetPassword,
     this.environment,
     this.clearCache,
+    this.clearLocalKeys,
     this.signOut,
     required this.hasUnconfirmedOperation,
     this.appearance = ThemeMode.light,
@@ -59,7 +68,9 @@ class SettingsPage extends StatefulWidget {
     this.ledger,
     this.walletManager,
     this.reminders,
+    this.categories,
     this.onWalletsChanged,
+    this.onCategoriesChanged,
     this.onCustomReminders,
     this.security,
     this.sessions,
@@ -69,7 +80,15 @@ class SettingsPage extends StatefulWidget {
     this.onFeatureTutorial,
     this.defaultWalletId,
     this.onDefaultWalletChanged,
-    this.onDeleteAccount,
+    this.accountDeletion,
+    this.localCleanup,
+    this.onAccountDeleted,
+    this.uid,
+    this.e2ee,
+    this.e2eeRepository,
+    this.e2eeMigration,
+    this.onEncryptionChanged,
+    this.e2eeStatusOverride,
   });
 
   final bool active;
@@ -79,6 +98,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? resetPassword;
   final AppEnvironment? environment;
   final VoidCallback? clearCache;
+  final Future<void> Function()? clearLocalKeys;
   final Future<void> Function()? signOut;
   final bool hasUnconfirmedOperation;
   final ThemeMode appearance;
@@ -96,7 +116,9 @@ class SettingsPage extends StatefulWidget {
   final LedgerRepository? ledger;
   final WalletManagementRepository? walletManager;
   final ReminderRepository? reminders;
+  final CategoryRepository? categories;
   final VoidCallback? onWalletsChanged;
+  final VoidCallback? onCategoriesChanged;
   final Future<void> Function()? onCustomReminders;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
@@ -107,7 +129,15 @@ class SettingsPage extends StatefulWidget {
   onFeatureTutorial;
   final String? defaultWalletId;
   final Future<void> Function(String?)? onDefaultWalletChanged;
-  final VoidCallback? onDeleteAccount;
+  final AccountDeletionRepository? accountDeletion;
+  final LocalAccountCleanup? localCleanup;
+  final VoidCallback? onAccountDeleted;
+  final String? uid;
+  final E2eeSessionController? e2ee;
+  final FirebaseE2eeRepository? e2eeRepository;
+  final E2eeMigrationCoordinator? e2eeMigration;
+  final VoidCallback? onEncryptionChanged;
+  final String? e2eeStatusOverride;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -144,9 +174,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<({String? version, String? build})> _readBuildInfo() async {
     try {
-      final info = await const MethodChannel(
-        'trackx/package',
-      ).invokeMapMethod<String, String>('version');
+      final info = await const MethodChannel('trackx/package')
+          .invokeMapMethod<String, String>('version');
       if (info != null) {
         _cachedBuildInfo = (version: info['version'], build: info['build']);
         return _cachedBuildInfo;
@@ -220,8 +249,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _clearCache() async {
     final approved = await _confirm(
       title: 'Clear Cache?',
-      detail:
-          'TrackX will refresh temporary in-app views. You will stay signed in and your ledger will be preserved.',
+      detail: 'TrackX will refresh temporary in-app views. You will stay signed in and your ledger will be preserved.',
       action: 'Clear temporary data',
     );
     if (approved != true || !mounted) return;
@@ -273,17 +301,15 @@ class _SettingsPageState extends State<SettingsPage> {
       final message = widget.environment == AppEnvironment.emulator
           ? 'Password reset requested. Look for the link in the Auth emulator output.'
           : 'If an account exists, look for a password reset email.';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     } on Exception catch (error) {
       if (mounted) {
         final message = error is OnboardingFailure
             ? error.message
             : 'Couldn’t request a reset. Check your connection and try again.';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _sendingReset = false);
@@ -295,17 +321,47 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_canSignOut || signOut == null) return;
     setState(() => _clearing = true);
     try {
-      final approved = await _confirm(
-        title: 'Clear data on this device?',
-        detail: widget.environment == AppEnvironment.mock
-            ? 'TrackX will clear temporary views and sign out. Saved mock accounts and transactions stay on this test device. Your appearance preference stays available.'
-            : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.',
-        action: 'Clear and sign out',
+      final hasPendingBackup = widget.e2ee?.hasPendingRecoveryBackup == true;
+      final baseDetail = widget.environment == AppEnvironment.mock
+          ? 'TrackX will clear temporary views and sign out. Saved mock accounts and transactions stay on this test device. Your appearance preference stays available.'
+          : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.';
+      final e2eeNote = widget.e2ee?.isUnlocked == true
+          ? (hasPendingBackup
+                ? '\n\nRecovery warning: You haven’t saved a recovery key or passphrase yet. Clearing this device removes your local encryption key and may permanently lock access unless another authorized device can unlock your account.'
+                : '\n\nNote: This removes encryption keys stored on this device. You will need your recovery key or passphrase to unlock your data next time you sign in here.')
+          : '';
+      final approved = await showFinanceSheet<bool>(
+        context: context,
+        builder: (sheetCtx) => FinanceSheet(
+          title: 'Clear data on this device?',
+          body: Text('$baseDetail$e2eeNote'),
+          actions: [
+            if (hasPendingBackup &&
+                widget.e2eeRepository != null &&
+                widget.e2ee != null)
+              TextButton(
+                onPressed: () {
+                  Navigator.of(sheetCtx).pop(false);
+                  unawaited(_openE2eeSettings());
+                },
+                child: const Text('Back up first'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(sheetCtx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(sheetCtx).pop(true),
+              child: const Text('Clear and sign out'),
+            ),
+          ],
+        ),
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
         return;
       }
       widget.clearCache?.call();
+      await widget.clearLocalKeys?.call();
       await signOut();
     } on Exception {
       if (mounted) {
@@ -327,8 +383,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final approved = await _confirm(
         title: 'Sign out of TrackX?',
-        detail:
-            'You’ll need to sign in again to access your account on this device.',
+        detail: 'You’ll need to sign in again to access your account on this device.',
         action: 'Sign out',
       );
       if (approved != true || !mounted || widget.hasUnconfirmedOperation) {
@@ -465,9 +520,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       color: Theme.of(sheetContext).colorScheme.primary,
                     )
                   : null,
-              onTap: () => Navigator.of(
-                sheetContext,
-              ).pop((changed: true, walletId: null)),
+              onTap: () =>
+                  Navigator.of(sheetContext)
+                      .pop((changed: true, walletId: null)),
             ),
             const Divider(height: 1),
             for (final wallet in summaries) ...[
@@ -481,9 +536,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: Theme.of(sheetContext).colorScheme.primary,
                       )
                     : null,
-                onTap: () => Navigator.of(
-                  sheetContext,
-                ).pop((changed: true, walletId: wallet.id)),
+                onTap: () =>
+                    Navigator.of(sheetContext)
+                        .pop((changed: true, walletId: wallet.id)),
               ),
             ],
           ],
@@ -505,6 +560,18 @@ class _SettingsPageState extends State<SettingsPage> {
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(label)));
+  }
+
+  Future<void> _openManageCategories(CategoryRepository repository) async {
+    if (widget.hasUnconfirmedOperation) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ManageCategoriesPage(
+          repository: repository,
+          onChanged: widget.onCategoriesChanged,
+        ),
+      ),
+    );
   }
 
   Future<void> _openExport(FinancialExport source) async {
@@ -534,6 +601,34 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _openingExport = false);
     }
+  }
+
+  Future<void> _openDeleteAccount() async {
+    final deletion = widget.accountDeletion;
+    final sessions = widget.sessions;
+    final cleanup = widget.localCleanup;
+    if (deletion == null ||
+        sessions == null ||
+        cleanup == null ||
+        widget.hasUnconfirmedOperation) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DeleteAccountPage(
+          email: widget.email,
+          sessions: sessions,
+          deletionRepository: deletion,
+          localCleanup: cleanup,
+          security: widget.security,
+          onOpenBackup: widget.financialExport == null
+              ? null
+              : () => _openExport(widget.financialExport!),
+          onCompleted: widget.onAccountDeleted,
+          onSignOut: widget.signOut,
+        ),
+      ),
+    );
   }
 
   Future<void> _showDiagnostics() async {
@@ -587,9 +682,8 @@ class _SettingsPageState extends State<SettingsPage> {
       _profile = updated;
     });
     if (saved != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Profile saved.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Profile saved.')));
     }
   }
 
@@ -646,6 +740,28 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ],
+    );
+  }
+
+  Future<void> _openE2eeSettings() async {
+    final uid = widget.uid;
+    final repo = widget.e2eeRepository;
+    final session = widget.e2ee;
+    if (uid == null || repo == null || session == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => E2eeSettingsPage(
+          uid: uid,
+          email: widget.email,
+          e2eeRepository: repo,
+          session: session,
+          migrationCoordinator: widget.e2eeMigration,
+          security: widget.security,
+          authSessions: widget.sessions,
+          onSignOut: widget.signOut,
+          onEncryptionChanged: widget.onEncryptionChanged,
+        ),
+      ),
     );
   }
 
@@ -792,6 +908,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
             ],
           ),
+        if (widget.categories case final categoriesRepo?)
+          _SettingsSection(
+            title: 'Categories',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Manage categories'),
+                subtitle: const Text(
+                  'Create, customize, reorder, or archive Credit and Debit categories',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                enabled: !widget.hasUnconfirmedOperation,
+                onTap: widget.hasUnconfirmedOperation
+                    ? null
+                    : () => _openManageCategories(categoriesRepo),
+              ),
+            ],
+          ),
         if (widget.clearCache != null ||
             widget.signOut != null ||
             widget.financialExport != null)
@@ -842,6 +976,40 @@ class _SettingsPageState extends State<SettingsPage> {
             email: widget.email,
             onSignOut: widget.signOut,
             onFeatureTutorial: widget.onFeatureTutorial,
+            onOpenE2ee: widget.e2eeRepository != null && widget.e2ee != null
+                ? _openE2eeSettings
+                : null,
+            e2eeStatusLabel:
+                widget.e2eeStatusOverride ??
+                (widget.e2ee == null
+                    ? null
+                    : (widget.e2ee!.isUnlocked
+                          ? (widget.e2ee!.hasPendingRecoveryBackup
+                                ? 'Protected automatically · Backup recommended'
+                                : 'Protected automatically')
+                          : 'Encryption status, recovery options & authorized devices')),
+          ),
+        if (widget.security == null &&
+            widget.e2eeRepository != null &&
+            widget.e2ee != null)
+          _SettingsSection(
+            title: 'Data protection',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Data protection'),
+                subtitle: Text(
+                  widget.e2eeStatusOverride ??
+                      (widget.e2ee!.isUnlocked
+                          ? (widget.e2ee!.hasPendingRecoveryBackup
+                                ? 'Protected automatically · Backup recommended'
+                                : 'Protected automatically')
+                          : 'Encryption status, recovery options & authorized devices'),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _openE2eeSettings,
+              ),
+            ],
           ),
         _SettingsSection(
           title: 'Security and privacy',
@@ -850,50 +1018,60 @@ class _SettingsPageState extends State<SettingsPage> {
               leading: Icon(Icons.shield_outlined),
               title: Text('Account and ledger'),
               subtitle: Text(
-                'Your email signs you in. Saved transactions are associated with your account. Hide balances on Home when sharing that screen.',
+                'End-to-end encrypted accounts encrypt balances, transactions, and notes on-device before syncing to Firestore. TrackX cannot recover data if both authorized devices and your recovery key are lost.',
               ),
             ),
-            if (widget.environment != AppEnvironment.mock)
-              ListTile(
-                leading: const Icon(Icons.lock_reset),
-                title: const Text('Reset password'),
-                subtitle: widget.resetPassword == null
-                    ? const Text(
-                        'Available after signing in with an email address.',
-                      )
-                    : null,
-                trailing: const Icon(Icons.chevron_right),
-                onTap: widget.resetPassword == null || _sendingReset
-                    ? null
-                    : _resetPassword,
-              ),
-            if (widget.signOut != null)
-              ListTile(
-                leading: const Icon(Icons.logout_rounded),
-                title: Text(_signingOut ? 'Signing out…' : 'Sign out'),
-                trailing: const Icon(Icons.chevron_right),
-                iconColor: colors.error,
-                textColor: colors.error,
-                enabled: _canSignOut,
-                onTap: _canSignOut ? _signOut : null,
-              ),
-            if (widget.onDeleteAccount case final deleteAccount?)
-              ListTile(
-                leading: const Icon(Icons.delete_forever_outlined),
-                title: const Text('Delete account'),
-                subtitle: const Text(
-                  'Permanently delete your TrackX account and data.',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                iconColor: colors.error,
-                textColor: colors.error,
-                enabled: !widget.hasUnconfirmedOperation && !_clearing,
-                onTap: widget.hasUnconfirmedOperation || _clearing
-                    ? null
-                    : deleteAccount,
-              ),
           ],
         ),
+        if (widget.environment != AppEnvironment.mock ||
+            widget.signOut != null ||
+            (widget.accountDeletion != null &&
+                widget.sessions != null &&
+                widget.localCleanup != null))
+          _SettingsSection(
+            title: 'Account management',
+            children: [
+              if (widget.environment != AppEnvironment.mock)
+                ListTile(
+                  leading: const Icon(Icons.lock_reset),
+                  title: const Text('Reset password'),
+                  subtitle: widget.resetPassword == null
+                      ? const Text(
+                          'Available after signing in with an email address.',
+                        )
+                      : null,
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.resetPassword == null || _sendingReset
+                      ? null
+                      : _resetPassword,
+                ),
+              if (widget.signOut != null)
+                ListTile(
+                  leading: const Icon(Icons.logout_rounded),
+                  title: Text(_signingOut ? 'Signing out…' : 'Sign out'),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: _canSignOut,
+                  onTap: _canSignOut ? _signOut : null,
+                ),
+              if (widget.accountDeletion != null &&
+                  widget.sessions != null &&
+                  widget.localCleanup != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined),
+                  title: const Text('Delete account'),
+                  subtitle: const Text(
+                    'Permanently delete your TrackX account and associated financial data.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  iconColor: colors.error,
+                  textColor: colors.error,
+                  enabled: !widget.hasUnconfirmedOperation,
+                  onTap: widget.hasUnconfirmedOperation
+                      ? null
+                      : _openDeleteAccount,
+                ),
+            ],
+          ),
         if (widget.notifications != null || widget.onCustomReminders != null)
           _SettingsSection(
             title: 'Notifications',
@@ -967,7 +1145,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       environment: widget.environment,
                       appVersion: info.version,
                       buildNumber: info.build,
-                      onOpenAccountDeletion: widget.onDeleteAccount,
+                      onOpenAccountDeletion: widget.accountDeletion == null
+                          ? null
+                          : _openDeleteAccount,
                       onOpenExport:
                           widget.financialExport == null ||
                               widget.hasUnconfirmedOperation
@@ -1031,8 +1211,7 @@ class _SettingsPageState extends State<SettingsPage> {
             onResetMockWorkspace: widget.onResetMockWorkspace,
             onConfirmReset: () => _confirm(
               title: 'Reset mock database?',
-              detail:
-                  'TrackX Testing will erase all local mock accounts, balances, and transactions and restore only the default demo@example.test account.',
+              detail: 'TrackX Testing will erase all local mock accounts, balances, and transactions and restore only the default demo@example.test account.',
               action: 'Reset mock workspace',
             ),
           ),
@@ -1253,8 +1432,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     } on Exception {
       if (mounted) {
         setState(() {
-          _error =
-              'Couldn’t save your profile. Check your connection and try again.';
+          _error = 'Couldn’t save your profile. Check your connection and try again.';
         });
       }
     } finally {

@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 
-import '../../core/firestore_requests.dart';
-
+import '../../app/app_dependencies.dart';
 import '../../app/trackx_theme.dart';
+import '../../core/e2ee/e2ee_crypto.dart';
+import '../../core/e2ee/e2ee_session.dart';
+import '../../core/firestore_requests.dart';
+import '../../data/e2ee_migration.dart';
+import '../../data/firebase_e2ee_repository.dart';
 import '../home/home_view_model.dart';
+import '../security/e2ee_device_unlock_page.dart';
 import 'account_setup.dart';
 import 'auth_landing.dart';
 import 'auth_session.dart';
@@ -20,8 +25,13 @@ class SessionGate extends StatefulWidget {
     this.onDeviceSettings,
     this.resetMockPassword,
     this.onSessionChanged,
-    this.isDeletionPending,
-    this.deletionRecovery,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
+    this.e2ee,
+    this.e2eeScope,
+    this.e2eeFor,
+    this.e2eeMigrationFor,
+    this.initializeEncryptedAccount,
   });
 
   final AuthSessionRepository repository;
@@ -31,8 +41,14 @@ class SessionGate extends StatefulWidget {
   final Future<void> Function(String, String)? resetMockPassword;
   final VoidCallback? onDeviceSettings;
   final ValueChanged<String?>? onSessionChanged;
-  final Future<bool> Function(String uid)? isDeletionPending;
-  final Widget Function(AuthSession session)? deletionRecovery;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function(AuthSession session, Future<void> Function() signOut)?
+  deletionRecoveryBuilder;
+  final E2eeSessionController? e2ee;
+  final String? e2eeScope;
+  final FirebaseE2eeRepository Function(String uid)? e2eeFor;
+  final E2eeMigrationCoordinator Function(String uid)? e2eeMigrationFor;
+  final EncryptedAccountInitializer? initializeEncryptedAccount;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -45,6 +61,11 @@ class _SessionGateState extends State<SessionGate> {
   bool _creatingAccount = false;
   ({String uid, ProfileDraft draft})? _unfinishedProfile;
 
+  bool get _e2eeOnboardingActive =>
+      widget.e2ee != null &&
+      widget.e2eeFor != null &&
+      widget.initializeEncryptedAccount != null;
+
   Future<void> _register(
     String email,
     String password,
@@ -54,8 +75,10 @@ class _SessionGateState extends State<SessionGate> {
     try {
       final uid = await widget.repository.createAccount(email, password);
       _unfinishedProfile = (uid: uid, draft: draft);
-      await widget.accounts.initialize(uid, draft);
-      _unfinishedProfile = null;
+      if (!_e2eeOnboardingActive) {
+        await widget.accounts.initialize(uid, draft);
+        _unfinishedProfile = null;
+      }
     } finally {
       if (mounted) setState(() => _creatingAccount = false);
     }
@@ -110,96 +133,260 @@ class _SessionGateState extends State<SessionGate> {
         );
       }
       if (_creatingAccount) {
-        return const StartupProgress(message: 'Setting up your wallets');
+        return const StartupProgress(message: 'Setting up your account');
       }
       final unfinished = _unfinishedProfile;
       return _AccountGate(
         key: ValueKey(uid),
         uid: uid,
+        email: session.email,
         accounts: widget.accounts,
         signOut: widget.repository.signOut,
         home: (home) => widget.home(session, home),
+        hasPendingDeletion: widget.hasPendingDeletion,
+        deletionRecoveryBuilder: widget.deletionRecoveryBuilder == null
+            ? null
+            : () => widget.deletionRecoveryBuilder!(
+                session,
+                widget.repository.signOut,
+              ),
         onDeviceSettings: widget.onDeviceSettings,
         initialDraft: unfinished?.uid == uid ? unfinished?.draft : null,
-        isDeletionPending: widget.isDeletionPending,
-        deletionRecovery: widget.deletionRecovery == null
-            ? null
-            : () => widget.deletionRecovery!(session),
+        e2ee: widget.e2ee,
+        e2eeScope: widget.e2eeScope ?? 'app',
+        e2eeRepository: widget.e2eeFor?.call(uid),
+        migrationCoordinator: widget.e2eeMigrationFor?.call(uid),
+        initializeEncryptedAccount: widget.initializeEncryptedAccount,
       );
     },
   );
+}
+
+enum _GateStage { ready, needsProfile, needsDeviceUnlock, deleting }
+
+class _GateStatus {
+  const _GateStatus({
+    required this.stage,
+    this.interruptedMigration = false,
+    this.allowPassphrase = false,
+  });
+
+  final _GateStage stage;
+  final bool interruptedMigration;
+  final bool allowPassphrase;
 }
 
 class _AccountGate extends StatefulWidget {
   const _AccountGate({
     super.key,
     required this.uid,
+    this.email,
     required this.accounts,
     required this.signOut,
     required this.home,
+    this.hasPendingDeletion,
+    this.deletionRecoveryBuilder,
     this.initialDraft,
     this.onDeviceSettings,
-    this.isDeletionPending,
-    this.deletionRecovery,
+    this.e2ee,
+    required this.e2eeScope,
+    this.e2eeRepository,
+    this.migrationCoordinator,
+    this.initializeEncryptedAccount,
   });
 
   final String uid;
+  final String? email;
   final AccountSetupRepository accounts;
   final Future<void> Function() signOut;
   final Widget Function(HomeViewModel home) home;
+  final Future<bool> Function(String uid)? hasPendingDeletion;
+  final Widget Function()? deletionRecoveryBuilder;
   final ProfileDraft? initialDraft;
   final VoidCallback? onDeviceSettings;
-  final Future<bool> Function(String uid)? isDeletionPending;
-  final Widget Function()? deletionRecovery;
+  final E2eeSessionController? e2ee;
+  final String e2eeScope;
+  final FirebaseE2eeRepository? e2eeRepository;
+  final E2eeMigrationCoordinator? migrationCoordinator;
+  final EncryptedAccountInitializer? initializeEncryptedAccount;
 
   @override
   State<_AccountGate> createState() => _AccountGateState();
 }
 
 class _AccountGateState extends State<_AccountGate> {
-  late Future<({bool initialized, bool deleting})> _ready = _check();
+  late Future<_GateStatus> _ready = _loadGate();
   late final HomeViewModel _home = widget.accounts.homeFor(widget.uid);
+  ProfileDraft? _stagedDraft;
 
-  Future<({bool initialized, bool deleting})> _check() async {
-    final deleting =
-        await (widget.isDeletionPending?.call(widget.uid) ??
-            Future.value(false));
-    if (deleting) {
-      return (initialized: false, deleting: true);
-    }
+  Future<_GateStatus> _loadGate() async {
+    final pending = await widget.hasPendingDeletion?.call(widget.uid) ?? false;
+    if (pending) return const _GateStatus(stage: _GateStage.deleting);
+
+    final e2ee = widget.e2ee;
+    final repo = widget.e2eeRepository;
     final initialized = await widget.accounts.isInitialized(widget.uid);
-    return (initialized: initialized, deleting: false);
+    if (!initialized) {
+      final draft = _stagedDraft ?? widget.initialDraft;
+      if (e2ee != null &&
+          repo != null &&
+          widget.initializeEncryptedAccount != null) {
+        if (draft == null) {
+          return const _GateStatus(stage: _GateStage.needsProfile);
+        }
+        await _initializeTransparentEncryptedAccount(draft);
+        return const _GateStatus(stage: _GateStage.ready);
+      }
+      return const _GateStatus(stage: _GateStage.needsProfile);
+    }
+
+    if (e2ee != null && repo != null) {
+      final encStatus = await repo.inspectStatus();
+      if (encStatus.isEncrypted) {
+        await e2ee.bindAccount(widget.e2eeScope, widget.uid);
+        if (e2ee.isUnlocked) {
+          final deviceActive = await repo.verifyCurrentDeviceActive();
+          if (!deviceActive) {
+            await e2ee.eraseAccount(widget.e2eeScope, widget.uid);
+            return _GateStatus(
+              stage: _GateStage.needsDeviceUnlock,
+              interruptedMigration:
+                  encStatus.mode == AccountEncryptionMode.migrating,
+              allowPassphrase: encStatus.hasPassphraseRecovery,
+            );
+          }
+          if (encStatus.hasPassphraseRecovery != e2ee.passphraseConfigured) {
+            await e2ee.setPassphraseConfigured(encStatus.hasPassphraseRecovery);
+          }
+          if (encStatus.mode == AccountEncryptionMode.migrating &&
+              widget.migrationCoordinator != null) {
+            await widget.migrationCoordinator!.migrateAccount();
+          }
+          return const _GateStatus(stage: _GateStage.ready);
+        }
+        return _GateStatus(
+          stage: _GateStage.needsDeviceUnlock,
+          interruptedMigration:
+              encStatus.mode == AccountEncryptionMode.migrating,
+          allowPassphrase: encStatus.hasPassphraseRecovery,
+        );
+      }
+    }
+
+    return const _GateStatus(stage: _GateStage.ready);
   }
 
-  Future<void> _finish(ProfileDraft draft) async {
+  Future<void> _initializeTransparentEncryptedAccount(
+    ProfileDraft draft,
+  ) async {
+    final repo = widget.e2eeRepository!;
+    final e2ee = widget.e2ee!;
+    final prepared = await repo.prepareNewKeyMaterial();
+    try {
+      await widget.initializeEncryptedAccount!(
+        widget.uid,
+        draft,
+        keyring: prepared.keyring,
+        keyEnvelope: prepared.envelope,
+        deviceLabel: 'Primary Android device',
+      );
+    } on Exception {
+      prepared.keyring.dispose();
+      rethrow;
+    }
+    await e2ee.bindAccount(widget.e2eeScope, widget.uid, unlock: false);
+    await e2ee.saveUnlockedKeyring(
+      widget.e2eeScope,
+      widget.uid,
+      prepared.keyring,
+      recoveryBackedUp: false,
+      pendingRecoveryKey: prepared.formattedRecoveryKey,
+      passphraseConfigured: false,
+    );
+  }
+
+  Future<void> _finishLegacyOrTransparentProfile(ProfileDraft draft) async {
+    if (widget.e2ee != null &&
+        widget.e2eeRepository != null &&
+        widget.initializeEncryptedAccount != null) {
+      _stagedDraft = draft;
+      await _initializeTransparentEncryptedAccount(draft);
+      if (mounted) {
+        setState(() {
+          _ready = Future.value(const _GateStatus(stage: _GateStage.ready));
+        });
+      }
+      return;
+    }
     await widget.accounts.initialize(widget.uid, draft);
     if (mounted) {
       setState(() {
-        _ready = Future.value((initialized: true, deleting: false));
+        _ready = Future.value(const _GateStatus(stage: _GateStage.ready));
+      });
+    }
+  }
+
+  Future<void> _authorizeDeviceWithKey(
+    String recoveryKey,
+    String deviceLabel,
+    bool interruptedMigration,
+  ) async {
+    final repo = widget.e2eeRepository!;
+    final e2ee = widget.e2ee!;
+    await e2ee.bindAccount(widget.e2eeScope, widget.uid, unlock: false);
+    await repo.authorizeWithRecoveryKey(recoveryKey, deviceLabel: deviceLabel);
+    if (interruptedMigration && widget.migrationCoordinator != null) {
+      await widget.migrationCoordinator!.migrateAccount();
+    }
+    if (mounted) {
+      setState(() {
+        _ready = Future.value(const _GateStatus(stage: _GateStage.ready));
+      });
+    }
+  }
+
+  Future<void> _authorizeDeviceWithPassphrase(
+    String passphrase,
+    String deviceLabel,
+    bool interruptedMigration,
+  ) async {
+    final repo = widget.e2eeRepository!;
+    final e2ee = widget.e2ee!;
+    await e2ee.bindAccount(widget.e2eeScope, widget.uid, unlock: false);
+    await repo.authorizeWithRecoveryPassphrase(
+      passphrase,
+      deviceLabel: deviceLabel,
+    );
+    if (interruptedMigration && widget.migrationCoordinator != null) {
+      await widget.migrationCoordinator!.migrateAccount();
+    }
+    if (mounted) {
+      setState(() {
+        _ready = Future.value(const _GateStatus(stage: _GateStage.ready));
       });
     }
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => FutureBuilder<({bool initialized, bool deleting})>(
+  Widget build(BuildContext context) => FutureBuilder<_GateStatus>(
     future: _ready,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
-        return const StartupProgress(message: 'Checking your profile');
+        return const StartupProgress(
+          message: 'Setting up your protected account',
+        );
       }
       if (snapshot.hasError) {
         final error = snapshot.error;
         return _SessionScreen(
           message: switch (error) {
             OnboardingFailure(:final message) ||
-            FirestoreFailure(:final message) => message,
-            _ =>
-              'TrackX couldn’t load your profile. Check your connection and try again.',
+            FirestoreFailure(:final message) ||
+            E2eeFailure(:final message) => message,
+            _ => 'TrackX couldn’t load your profile. Check your connection and try again.',
           },
           onRetry: () {
-            final ready = _check();
+            final ready = _loadGate();
             setState(() {
               _ready = ready;
             });
@@ -208,20 +395,36 @@ class _AccountGateState extends State<_AccountGate> {
           onDeviceSettings: widget.onDeviceSettings,
         );
       }
-      if (snapshot.data?.deleting == true) {
-        final recovery = widget.deletionRecovery;
-        if (recovery != null) return recovery();
-        return _SessionScreen(
-          message:
-              'Account deletion is currently in progress for this account.',
-          signOut: widget.signOut,
-          onDeviceSettings: widget.onDeviceSettings,
+      final status = snapshot.data;
+      if (status?.stage == _GateStage.deleting &&
+          widget.deletionRecoveryBuilder != null) {
+        return widget.deletionRecoveryBuilder!();
+      }
+      if (status?.stage == _GateStage.ready) {
+        return widget.home(_home);
+      }
+      if (status?.stage == _GateStage.needsDeviceUnlock) {
+        return E2eeDeviceUnlockPage(
+          email: widget.email,
+          isInterruptedMigration: status?.interruptedMigration == true,
+          allowPassphrase: status?.allowPassphrase == true,
+          onSignOut: widget.signOut,
+          onAuthorize: (key, label) => _authorizeDeviceWithKey(
+            key,
+            label,
+            status?.interruptedMigration == true,
+          ),
+          onAuthorizePassphrase: (passphrase, label) =>
+              _authorizeDeviceWithPassphrase(
+                passphrase,
+                label,
+                status?.interruptedMigration == true,
+              ),
         );
       }
-      if (snapshot.data?.initialized == true) return widget.home(_home);
       return _ProfileSetup(
         initialDraft: widget.initialDraft,
-        finish: _finish,
+        finish: _finishLegacyOrTransparentProfile,
         signOut: widget.signOut,
       );
     },
@@ -275,8 +478,7 @@ class _ProfileSetupState extends State<_ProfileSetup> {
     } on FirestoreFailure catch (failure) {
       error = failure.message;
     } on Exception {
-      error =
-          'TrackX couldn’t save your profile. Check your connection and try again.';
+      error = 'TrackX couldn’t save your profile. Check your connection and try again.';
     } finally {
       if (mounted) {
         setState(() {

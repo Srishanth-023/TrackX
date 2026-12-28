@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../../core/reporting_time.dart';
+import '../categories/categories.dart';
 import '../home/home_view_model.dart';
 import '../ledger/ledger.dart';
 import '../wallets/wallets.dart';
@@ -108,6 +109,10 @@ class WalletPeriodStats {
     required this.debitPaise,
     required this.transactionCount,
     this.archived = false,
+    this.internalTransferInPaise = 0,
+    this.internalTransferOutPaise = 0,
+    this.internalTransferCount = 0,
+    this.currentBalancePaise,
   });
 
   final String walletId;
@@ -116,8 +121,116 @@ class WalletPeriodStats {
   final int debitPaise;
   final int transactionCount;
   final bool archived;
+  final int internalTransferInPaise;
+  final int internalTransferOutPaise;
+  final int internalTransferCount;
+  final int? currentBalancePaise;
 
   int get netPaise => creditPaise - debitPaise;
+}
+
+class CategoryPeriodStats {
+  const CategoryPeriodStats({
+    required this.categoryId,
+    required this.name,
+    required this.icon,
+    required this.color,
+    required this.totalPaise,
+    required this.transactionCount,
+    this.archived = false,
+    this.isUncategorized = false,
+  });
+
+  final String categoryId;
+  final String name;
+  final CategoryIcon icon;
+  final CategoryColor color;
+  final int totalPaise;
+  final int transactionCount;
+  final bool archived;
+  final bool isUncategorized;
+}
+
+class PeriodComparison {
+  const PeriodComparison({
+    required this.currentTotalPaise,
+    required this.previousTotalPaise,
+    required this.previousTransactionCount,
+  });
+
+  final int currentTotalPaise;
+  final int previousTotalPaise;
+  final int previousTransactionCount;
+
+  bool get hasSufficientPreviousData => previousTransactionCount > 0;
+  int get deltaPaise => currentTotalPaise - previousTotalPaise;
+
+  double? get percentChange => previousTotalPaise <= 0
+      ? null
+      : (deltaPaise * 100.0) / previousTotalPaise;
+}
+
+class FlowSectionSummary {
+  const FlowSectionSummary({
+    required this.totalPaise,
+    required this.count,
+    required this.largestEntry,
+    required this.categoryBreakdown,
+    required this.walletBreakdown,
+    required this.buckets,
+    this.previousComparison,
+  });
+
+  final int totalPaise;
+  final int count;
+  int get averagePaise => count == 0 ? 0 : totalPaise ~/ count;
+  final LedgerEntry? largestEntry;
+  final List<CategoryPeriodStats> categoryBreakdown;
+  final List<WalletPeriodStats> walletBreakdown;
+  final List<CashFlowBucket> buckets;
+  final PeriodComparison? previousComparison;
+}
+
+class TransferRouteSummary {
+  const TransferRouteSummary({
+    required this.fromWalletId,
+    required this.toWalletId,
+    required this.fromLabel,
+    required this.toLabel,
+    required this.count,
+    required this.totalPaise,
+  });
+
+  final String fromWalletId;
+  final String toWalletId;
+  final String fromLabel;
+  final String toLabel;
+  final int count;
+  final int totalPaise;
+}
+
+class AnalyticsDetailReport {
+  const AnalyticsDetailReport({
+    required this.overview,
+    required this.creditSummary,
+    required this.debitSummary,
+    required this.accountStats,
+    required this.internalTransferCount,
+    required this.internalTransferVolumePaise,
+    required this.transferRoutes,
+    required this.walletBalanceTrends,
+    this.categoryFilter,
+  });
+
+  final CashFlowReport overview;
+  final FlowSectionSummary creditSummary;
+  final FlowSectionSummary debitSummary;
+  final List<WalletPeriodStats> accountStats;
+  final int internalTransferCount;
+  final int internalTransferVolumePaise;
+  final List<TransferRouteSummary> transferRoutes;
+  final Map<String, List<BalancePoint>> walletBalanceTrends;
+  final String? categoryFilter;
 }
 
 class CashFlowReport {
@@ -151,12 +264,41 @@ class CashFlowReport {
 }
 
 class _WalletAccum {
-  _WalletAccum(this.walletId, this.label, {this.archived = false});
+  _WalletAccum(
+    this.walletId,
+    this.label, {
+    this.archived = false,
+    this.currentBalancePaise,
+  });
   final String walletId;
   String label;
   bool archived;
+  int? currentBalancePaise;
   int creditPaise = 0;
   int debitPaise = 0;
+  int transactionCount = 0;
+  int transferInPaise = 0;
+  int transferOutPaise = 0;
+  int transferCount = 0;
+}
+
+class _CategoryAccum {
+  _CategoryAccum(
+    this.categoryId,
+    this.name,
+    this.icon,
+    this.color, {
+    required this.archived,
+    required this.isUncategorized,
+  });
+
+  final String categoryId;
+  final String name;
+  final CategoryIcon icon;
+  final CategoryColor color;
+  final bool archived;
+  final bool isUncategorized;
+  int totalPaise = 0;
   int transactionCount = 0;
 }
 
@@ -204,11 +346,25 @@ CashFlowReport summarize(
     cashWalletId: _WalletAccum(cashWalletId, 'Cash'),
   };
   if (balance != null) {
+    walletStats[cashWalletId] = _WalletAccum(
+      cashWalletId,
+      'Cash',
+      currentBalancePaise: balance.cashPaise,
+    );
     for (final w in balance.digitalWallets) {
-      walletStats[w.id] = _WalletAccum(w.id, w.name);
+      walletStats[w.id] = _WalletAccum(
+        w.id,
+        w.name,
+        currentBalancePaise: w.balancePaise,
+      );
     }
     for (final w in balance.archivedWallets) {
-      walletStats[w.id] = _WalletAccum(w.id, w.name, archived: true);
+      walletStats[w.id] = _WalletAccum(
+        w.id,
+        w.name,
+        archived: true,
+        currentBalancePaise: 0,
+      );
     }
   }
 
@@ -243,6 +399,30 @@ CashFlowReport summarize(
         accum.creditPaise += entry.amountPaise;
       } else {
         accum.debitPaise += entry.amountPaise;
+      }
+    } else if (entry.kind == EntryKind.transfer) {
+      final srcAccum = accumFor(entry);
+      srcAccum.transferOutPaise += entry.amountPaise;
+      srcAccum.transferCount++;
+      final dstId = entry.destinationId;
+      if (dstId != null) {
+        final dstAccum = walletStats.putIfAbsent(dstId, () {
+          final archived =
+              balance?.archivedWallets.any((w) => w.id == dstId) ?? false;
+          final knownName = balance?.nameFor(
+            dstId,
+            snapshot: entry.destinationNameSnapshot,
+          );
+          return _WalletAccum(
+            dstId,
+            knownName ??
+                entry.destinationNameSnapshot ??
+                (dstId == defaultDigitalWalletId ? 'Digital' : dstId),
+            archived: archived,
+          );
+        });
+        dstAccum.transferInPaise += entry.amountPaise;
+        dstAccum.transferCount++;
       }
     }
 
@@ -298,7 +478,11 @@ CashFlowReport summarize(
 
   final breakdown = walletStats.values
       .where(
-        (w) => !w.archived || w.transactionCount > 0 || w.walletId == walletId,
+        (w) =>
+            !w.archived ||
+            w.transactionCount > 0 ||
+            w.transferCount > 0 ||
+            w.walletId == walletId,
       )
       .map(
         (w) => WalletPeriodStats(
@@ -308,6 +492,10 @@ CashFlowReport summarize(
           debitPaise: w.debitPaise,
           transactionCount: w.transactionCount,
           archived: w.archived,
+          internalTransferInPaise: w.transferInPaise,
+          internalTransferOutPaise: w.transferOutPaise,
+          internalTransferCount: w.transferCount,
+          currentBalancePaise: w.currentBalancePaise,
         ),
       )
       .toList(growable: false);
@@ -408,6 +596,334 @@ List<BalancePoint> balanceTrend(
     running -= bucket.netDeltaPaise;
   }
   return List.unmodifiable(points.cast<BalancePoint>());
+}
+
+Future<List<LedgerEntry>> loadWindowEntries(
+  LedgerRepository repository,
+  DateWindow window, {
+  bool Function()? isCurrent,
+}) async {
+  final entries = <String, LedgerEntry>{};
+  var scanned = 0;
+  LedgerCursor? next;
+  do {
+    if (isCurrent?.call() == false) {
+      throw const LedgerFailure('Report selection changed.');
+    }
+    final page = await repository.fetchPage(
+      start: window.start,
+      end: window.end,
+      after: next,
+      limit: min(100, 5001 - scanned),
+    );
+    scanned += page.entries.length;
+    for (final entry in page.entries) {
+      entries[entry.id] = entry;
+    }
+    if (scanned > 5000) {
+      throw const LedgerFailure(
+        'This period has more than 5,000 entries. Choose a shorter period.',
+      );
+    }
+    next = page.next;
+  } while (next != null);
+  return entries.values.toList(growable: false);
+}
+
+AnalyticsDetailReport buildAnalyticsDetailReport(
+  ReportPeriod period,
+  DateWindow window,
+  Iterable<LedgerEntry> entries, {
+  Iterable<LedgerEntry> previousEntries = const [],
+  DateWindow? previousWindow,
+  String? walletId,
+  String? creditCategoryId,
+  String? debitCategoryId,
+  WalletBalance? balance,
+  CategoryRegistry? categories,
+  DateTime? now,
+}) {
+  final registry = categories ?? CategoryRegistry.defaults();
+  final overview = summarize(
+    period,
+    window,
+    entries,
+    walletId: walletId,
+    balance: balance,
+  );
+
+  bool matchesCategory(LedgerEntry entry, String? filterId) {
+    if (filterId == null) return true;
+    if (filterId == uncategorizedCategoryId) {
+      return entry.categoryId == null;
+    }
+    return entry.categoryId == filterId;
+  }
+
+  FlowSectionSummary summarizeFlow(
+    EntryKind targetKind,
+    String? filterCategoryId,
+    Iterable<LedgerEntry> prevList,
+  ) {
+    final start = reportingTime(window.start);
+    final bucketStarts = <DateTime>[];
+    for (var i = 0; ; i++) {
+      final b = switch (period) {
+        ReportPeriod.daily => reportingDate(
+          start.year,
+          start.month,
+          start.day,
+          i,
+        ),
+        ReportPeriod.yearly => reportingDate(start.year, start.month + i, 1),
+        _ => reportingDate(start.year, start.month, start.day + i),
+      };
+      if (!b.isBefore(window.end)) break;
+      bucketStarts.add(b);
+    }
+    final bucketMs = List<int>.generate(
+      bucketStarts.length,
+      (i) => bucketStarts[i].millisecondsSinceEpoch,
+      growable: false,
+    );
+    final bucketAmounts = List<int>.filled(bucketStarts.length, 0);
+    final catAccum = <String, _CategoryAccum>{};
+    final walAccum = <String, _WalletAccum>{};
+    var total = 0;
+    var count = 0;
+    LedgerEntry? largest;
+
+    for (final entry in entries) {
+      if (!window.contains(entry.occurredAt) ||
+          entry.kind != targetKind ||
+          entry.reversedByEntryId != null) {
+        continue;
+      }
+      if (walletId != null && entry.walletId != walletId) continue;
+
+      final resolvedCat = registry.resolveForEntry(entry);
+      if (!matchesCategory(entry, filterCategoryId)) continue;
+
+      total += entry.amountPaise;
+      count++;
+      if (largest == null || entry.amountPaise > largest.amountPaise) {
+        largest = entry;
+      }
+      final idx = _bucketIndex(
+        bucketMs,
+        entry.occurredAt.millisecondsSinceEpoch,
+      );
+      if (idx >= 0) bucketAmounts[idx] += entry.amountPaise;
+
+      final catKey = entry.categoryId ?? uncategorizedCategoryId;
+      final ca = catAccum.putIfAbsent(
+        catKey,
+        () => _CategoryAccum(
+          catKey,
+          resolvedCat.name,
+          resolvedCat.icon,
+          resolvedCat.color,
+          archived: resolvedCat.archived,
+          isUncategorized: entry.categoryId == null,
+        ),
+      );
+      ca.totalPaise += entry.amountPaise;
+      ca.transactionCount++;
+
+      final wa = walAccum.putIfAbsent(
+        entry.walletId,
+        () => _WalletAccum(
+          entry.walletId,
+          entry.walletName(balance),
+          archived:
+              balance?.archivedWallets.any((w) => w.id == entry.walletId) ??
+              false,
+        ),
+      );
+      wa.transactionCount++;
+      if (targetKind == EntryKind.credit) {
+        wa.creditPaise += entry.amountPaise;
+      } else {
+        wa.debitPaise += entry.amountPaise;
+      }
+    }
+
+    PeriodComparison? comparison;
+    if (previousWindow != null) {
+      var prevTotal = 0;
+      var prevCount = 0;
+      for (final entry in prevList) {
+        if (!previousWindow.contains(entry.occurredAt) ||
+            entry.kind != targetKind ||
+            entry.reversedByEntryId != null) {
+          continue;
+        }
+        if (walletId != null && entry.walletId != walletId) continue;
+        if (!matchesCategory(entry, filterCategoryId)) continue;
+        prevTotal += entry.amountPaise;
+        prevCount++;
+      }
+      if (prevCount > 0) {
+        comparison = PeriodComparison(
+          currentTotalPaise: total,
+          previousTotalPaise: prevTotal,
+          previousTransactionCount: prevCount,
+        );
+      }
+    }
+
+    final catList =
+        catAccum.values
+            .map(
+              (c) => CategoryPeriodStats(
+                categoryId: c.categoryId,
+                name: c.name,
+                icon: c.icon,
+                color: c.color,
+                totalPaise: c.totalPaise,
+                transactionCount: c.transactionCount,
+                archived: c.archived,
+                isUncategorized: c.isUncategorized,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.totalPaise.compareTo(a.totalPaise));
+
+    final walList =
+        walAccum.values
+            .map(
+              (w) => WalletPeriodStats(
+                walletId: w.walletId,
+                label: w.label,
+                creditPaise: w.creditPaise,
+                debitPaise: w.debitPaise,
+                transactionCount: w.transactionCount,
+                archived: w.archived,
+              ),
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                (targetKind == EntryKind.credit ? b.creditPaise : b.debitPaise)
+                    .compareTo(
+                      targetKind == EntryKind.credit
+                          ? a.creditPaise
+                          : a.debitPaise,
+                    ),
+          );
+
+    return FlowSectionSummary(
+      totalPaise: total,
+      count: count,
+      largestEntry: largest,
+      categoryBreakdown: List.unmodifiable(catList),
+      walletBreakdown: List.unmodifiable(walList),
+      buckets: List.unmodifiable([
+        for (var i = 0; i < bucketStarts.length; i++)
+          CashFlowBucket(
+            bucketStarts[i],
+            targetKind == EntryKind.credit ? bucketAmounts[i] : 0,
+            targetKind == EntryKind.debit ? bucketAmounts[i] : 0,
+          ),
+      ]),
+      previousComparison: comparison,
+    );
+  }
+
+  // Internal transfers summary (respecting optional walletId filter).
+  var transferCount = 0;
+  var transferVolume = 0;
+  final routeMap =
+      <
+        String,
+        ({
+          String fromId,
+          String toId,
+          String fromLabel,
+          String toLabel,
+          int count,
+          int totalPaise,
+        })
+      >{};
+  for (final entry in entries) {
+    if (!window.contains(entry.occurredAt) ||
+        entry.kind != EntryKind.transfer ||
+        entry.reversedByEntryId != null ||
+        entry.destinationId == null) {
+      continue;
+    }
+    if (walletId != null &&
+        entry.walletId != walletId &&
+        entry.destinationId != walletId) {
+      continue;
+    }
+    transferCount++;
+    transferVolume += entry.amountPaise;
+    final fromLabel = entry.walletName(balance);
+    final toLabel = entry.destinationName(balance) ?? entry.destinationId!;
+    final key = '${entry.walletId}->${entry.destinationId}';
+    final existing = routeMap[key];
+    routeMap[key] = (
+      fromId: entry.walletId,
+      toId: entry.destinationId!,
+      fromLabel: fromLabel,
+      toLabel: toLabel,
+      count: (existing?.count ?? 0) + 1,
+      totalPaise: (existing?.totalPaise ?? 0) + entry.amountPaise,
+    );
+  }
+  final transferRoutes = [
+    for (final r in routeMap.values)
+      TransferRouteSummary(
+        fromWalletId: r.fromId,
+        toWalletId: r.toId,
+        fromLabel: r.fromLabel,
+        toLabel: r.toLabel,
+        count: r.count,
+        totalPaise: r.totalPaise,
+      ),
+  ]..sort((a, b) => b.totalPaise.compareTo(a.totalPaise));
+
+  // Per-wallet historical balance trends when current window contains `now`.
+  final walletTrends = <String, List<BalancePoint>>{};
+  final evalNow = now ?? DateTime.now();
+  if (balance != null && window.contains(evalNow)) {
+    for (final w in balance.activeSummaries) {
+      final wReport = summarize(
+        period,
+        window,
+        entries,
+        walletId: w.id,
+        balance: balance,
+      );
+      final pts = balanceTrend(
+        wReport,
+        currentTotalPaise: w.balancePaise,
+        now: evalNow,
+      );
+      if (pts.isNotEmpty) walletTrends[w.id] = pts;
+    }
+  }
+
+  return AnalyticsDetailReport(
+    overview: overview,
+    creditSummary: summarizeFlow(
+      EntryKind.credit,
+      creditCategoryId,
+      previousEntries,
+    ),
+    debitSummary: summarizeFlow(
+      EntryKind.debit,
+      debitCategoryId,
+      previousEntries,
+    ),
+    accountStats: overview.walletBreakdown,
+    internalTransferCount: transferCount,
+    internalTransferVolumePaise: transferVolume,
+    transferRoutes: List.unmodifiable(transferRoutes),
+    walletBalanceTrends: Map.unmodifiable(walletTrends),
+    categoryFilter: creditCategoryId ?? debitCategoryId,
+  );
 }
 
 int _bucketIndex(List<int> boundariesMs, int targetMs) {

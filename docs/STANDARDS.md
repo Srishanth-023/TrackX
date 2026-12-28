@@ -31,7 +31,7 @@ Persist server audit timestamps and editable occurrence instant separately. Use 
 | Secrets | No service account JSON, passwords, private signing keys, CI credentials or debug tokens in code, logs, artifacts or app bundle |
 | Transport | Firebase TLS; no certificate bypass; no unnecessary external endpoints |
 | Local storage | Minimize cached finance data; approved persistence policy, platform protection, clear lifecycle and account switching |
-| Privacy | No transaction notes/amounts/user identifiers in telemetry; no third-party tracking without approval; redact diagnostics |
+| Privacy | No transaction notes/amounts/user identifiers in telemetry; no third-party tracking without approval; redact diagnostics; see [E2EE_ARCHITECTURE.md](E2EE_ARCHITECTURE.md) & [E2EE_THREAT_MODEL.md](E2EE_THREAT_MODEL.md) for zero-knowledge cloud encryption (`schemaVersion: 3`) |
 | Destruction | Explicit confirmation/scope, resumable verified recursive deletion, account/data/cache distinctions |
 | IAM | Separate envs, least privilege and short-lived credentials where possible; review access and deploy target |
 

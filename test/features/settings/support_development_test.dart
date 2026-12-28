@@ -13,41 +13,35 @@ import 'package:trackx/features/onboarding/account_setup.dart';
 import 'package:trackx/features/settings/support_development.dart';
 
 void main() {
-  test(
-    'validates centralized UPI config and encodes standard URI with preset amount and no user data',
-    () {
-      final uri = validatedSupportUpiUri(trackxUpiSupportConfig);
-      expect(
-        uri.toString(),
-        'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&am=20.00&tn=Support%20TrackX%20Development',
-      );
-      expect(uri.queryParameters['am'], '20.00');
-      expect(uri.queryParameters['pa'], 'srishanth232007@okicici');
-      expect(uri.queryParameters['pn'], 'Srishanth');
-      expect(uri.queryParameters['cu'], 'INR');
-      expect(uri.queryParameters['tn'], 'Support TrackX Development');
+  test('validates centralized UPI config and encodes standard URI with preset amount and no user data', () {
+    final uri = validatedSupportUpiUri(trackxUpiSupportConfig);
+    expect(
+      uri.toString(),
+      'upi://pay?pa=srishanth232007%40okicici&pn=Srishanth&cu=INR&am=20.00&tn=Support%20TrackX%20Development',
+    );
+    expect(uri.queryParameters['am'], '20.00');
+    expect(uri.queryParameters['pa'], 'srishanth232007@okicici');
+    expect(uri.queryParameters['pn'], 'Srishanth');
+    expect(uri.queryParameters['cu'], 'INR');
+    expect(uri.queryParameters['tn'], 'Support TrackX Development');
 
-      for (final invalid in [
-        null,
-        const UpiSupportConfig(upiId: '', recipientName: 'Srishanth'),
-        const UpiSupportConfig(
-          upiId: 'invalid-upi',
-          recipientName: 'Srishanth',
-        ),
-        const UpiSupportConfig(upiId: 'a@b', recipientName: ''),
-        const UpiSupportConfig(
-          upiId: 'srishanth232007@okicici',
-          recipientName: 'Srishanth',
-          currency: 'USD',
-        ),
-      ]) {
-        expect(
-          () => validatedSupportUpiUri(invalid),
-          throwsA(isA<SupportLaunchFailure>()),
-        );
-      }
-    },
-  );
+    for (final invalid in [
+      null,
+      const UpiSupportConfig(upiId: '', recipientName: 'Srishanth'),
+      const UpiSupportConfig(upiId: 'invalid-upi', recipientName: 'Srishanth'),
+      const UpiSupportConfig(upiId: 'a@b', recipientName: ''),
+      const UpiSupportConfig(
+        upiId: 'srishanth232007@okicici',
+        recipientName: 'Srishanth',
+        currency: 'USD',
+      ),
+    ]) {
+      expect(
+        () => validatedSupportUpiUri(invalid),
+        throwsA(isA<SupportLaunchFailure>()),
+      );
+    }
+  });
 
   testWidgets(
     'preserves branded support card cleanly across themes, 320dp width, and 2x scale',
@@ -64,9 +58,8 @@ void main() {
           MaterialApp(
             theme: trackxTheme(brightness),
             builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: const TextScaler.linear(2)),
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
               child: child!,
             ),
             home: const Scaffold(

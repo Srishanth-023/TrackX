@@ -82,9 +82,8 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Debt recorded.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Debt recorded.')));
     }
   }
 
@@ -100,9 +99,8 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Debt details updated.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Debt details updated.')));
     }
   }
 
@@ -118,9 +116,8 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
       widget.onChanged?.call();
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Repayment recorded.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Repayment recorded.')));
     }
   }
 
@@ -171,9 +168,8 @@ class _DebtManagementPageState extends State<DebtManagementPage> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _errorMessage(Object? error) => switch (error) {
@@ -912,6 +908,7 @@ class _DebtFormSheetState extends State<_DebtFormSheet> {
         children: [
           TextField(
             controller: _borrower,
+            textCapitalization: TextCapitalization.words,
             maxLength: maxBorrowerNameLength,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
@@ -1003,6 +1000,7 @@ class _DebtFormSheetState extends State<_DebtFormSheet> {
           const SizedBox(height: TrackXSpace.s),
           TextField(
             controller: _note,
+            textCapitalization: TextCapitalization.sentences,
             maxLength: maxNoteLength,
             decoration: const InputDecoration(
               labelText: 'Note (optional)',
@@ -1171,6 +1169,7 @@ class _RepaymentSheetState extends State<_RepaymentSheet> {
           const SizedBox(height: TrackXSpace.m),
           TextField(
             controller: _note,
+            textCapitalization: TextCapitalization.sentences,
             maxLength: maxNoteLength,
             decoration: const InputDecoration(
               labelText: 'Note (optional)',

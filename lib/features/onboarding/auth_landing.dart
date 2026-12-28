@@ -134,13 +134,11 @@ class _AuthLandingState extends State<AuthLanding> {
           final resetMockPassword = widget.resetMockPassword;
           if (resetMockPassword == null) {
             await widget.resetPassword(email);
-            status =
-                'If an account exists for that email, a password reset link has been sent.';
+            status = 'If an account exists for that email, a password reset link has been sent.';
           } else {
             await resetMockPassword(email, password);
             if (mounted) _password.clear();
-            status =
-                'Mock password updated. Go back to sign in with the new password.';
+            status = 'Mock password updated. Go back to sign in with the new password.';
           }
           isSuccess = true;
       }
@@ -185,9 +183,7 @@ class _AuthLandingState extends State<AuthLanding> {
       ),
       _AuthMode.reset => (
         'Reset password',
-        mockReset
-            ? 'Set a new password for a mock account on this device.'
-            : 'Enter the email address you use for TrackX.',
+        mockReset ? 'Set a new password for a mock account on this device.' : 'Enter your email address. Resetting your sign-in password will not reset or replace your encryption recovery keys.',
       ),
     };
     final (buttonLabel, loadingLabel) = switch (_mode) {
@@ -592,6 +588,7 @@ class ProfileFields extends StatelessWidget {
         nextFocusNode: nicknameFocus,
         enabled: enabled,
         label: 'Username',
+        textCapitalization: TextCapitalization.words,
         prefixIcon: Icons.person_outline_rounded,
         textInputAction: TextInputAction.next,
         validator: ProfileDraft.validateName,

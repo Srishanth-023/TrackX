@@ -174,8 +174,7 @@ class _ReversalSheetState extends State<ReversalSheet> {
         previewError: switch (snapshot.error) {
           final LedgerFailure error => error.message,
           null => null,
-          _ =>
-            'TrackX couldn’t read the balance. Reopen this transaction to try again.',
+          _ => 'TrackX couldn’t read the balance. Reopen this transaction to try again.',
         },
       ),
     );

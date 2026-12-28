@@ -26,6 +26,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var launchHandoff: MethodChannel.Result? = null
     private val financialFiles by lazy { FinancialFiles(this) }
     private val appSecurity by lazy { TrackXAppSecurity(this) }
+    private val e2eeKeyStore by lazy { TrackXE2eeKeyStore(applicationContext) }
     private val securityExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastScope: String? = null
@@ -309,6 +310,24 @@ class MainActivity : FlutterFragmentActivity() {
                     uiStatePrefs.edit().clear().apply()
                     result.success(null)
                 }
+                "isDeletionPending" -> {
+                    val scope = call.argument<String>("scope") ?: ""
+                    val uid = call.argument<String>("uid") ?: ""
+                    val key = if (scope.isEmpty() || uid.isEmpty()) null else "deletion_pending_${scope}_$uid"
+                    result.success(if (key == null) false else recoveryPrefs.getBoolean(key, false))
+                }
+                "setDeletionPending" -> {
+                    val scope = call.argument<String>("scope") ?: ""
+                    val uid = call.argument<String>("uid") ?: ""
+                    val pending = call.argument<Boolean>("pending") == true
+                    if (scope.isNotEmpty() && uid.isNotEmpty()) {
+                        val key = "deletion_pending_${scope}_$uid"
+                        recoveryPrefs.edit().apply {
+                            if (pending) putBoolean(key, true) else remove(key)
+                        }.commit()
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -403,8 +422,17 @@ class MainActivity : FlutterFragmentActivity() {
                         else -> result.error("preferences", "Invalid default wallet ID.", null)
                     }
                 }
+                "readBalanceVisibility" -> result.success(transactionPrefs.getBoolean("balance_visible_$key", false))
+                "writeBalanceVisibility" -> {
+                    val visible = call.argument<Boolean>("visible")
+                    if (visible == null) result.error("preferences", "Missing visibility preference.", null)
+                    else {
+                        transactionPrefs.edit().putBoolean("balance_visible_$key", visible).apply()
+                        result.success(null)
+                    }
+                }
                 "clear" -> {
-                    transactionPrefs.edit().remove(key).apply()
+                    transactionPrefs.edit().remove(key).remove("balance_visible_$key").apply()
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -560,6 +588,48 @@ class MainActivity : FlutterFragmentActivity() {
                         result.error("app-security", "TrackX could not update security settings.", null)
                     }
                 }
+            }
+        }
+
+        MethodChannel(
+            messenger, "trackx/e2ee-keys", StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "clearAllMockForTestingReset") {
+                if (packageName != "com.srishanth.trackx.testing") {
+                    result.error("e2ee-keys", "Not permitted outside testing.", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    e2eeKeyStore.clearAllMockForTestingReset()
+                    result.success(null)
+                } catch (_: Exception) {
+                    result.error("e2ee-keys", "Could not reset testing keys.", null)
+                }
+                return@setMethodCallHandler
+            }
+            val scope = call.argument<String>("scope")
+            val uid = call.argument<String>("uid")
+            if (scope.isNullOrEmpty() || uid.isNullOrEmpty()) {
+                result.error("e2ee-keys", "Missing account scope.", null)
+                return@setMethodCallHandler
+            }
+            try {
+                when (call.method) {
+                    "read" -> result.success(e2eeKeyStore.read(scope, uid))
+                    "write" -> {
+                        val payload = requireNotNull(call.argument<String>("payload"))
+                        e2eeKeyStore.write(scope, uid, payload)
+                        result.success(null)
+                    }
+                    "clearScope" -> {
+                        e2eeKeyStore.clearScope(scope, uid)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error("e2ee-keys", "TrackX could not access device encryption keys.", null)
             }
         }
     }

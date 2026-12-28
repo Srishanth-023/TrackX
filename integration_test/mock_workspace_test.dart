@@ -7,6 +7,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:trackx/main.dart' as app;
 
+Future<void> _waitForAppReady(WidgetTester tester) async {
+  await tester.pumpAndSettle();
+  for (var i = 0; i < 250; i++) {
+    await tester.pump(const Duration(milliseconds: 40));
+    if (find.text('Welcome back.').evaluate().isNotEmpty ||
+        find.widgetWithText(TextButton, 'Skip for now').evaluate().isNotEmpty ||
+        find
+            .widgetWithText(NavigationDestination, 'Settings')
+            .evaluate()
+            .isNotEmpty ||
+        find
+            .widgetWithText(TextButton, 'Create account')
+            .evaluate()
+            .isNotEmpty) {
+      break;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+  }
+  await tester.pumpAndSettle();
+}
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   // The tests explicitly pump UI transitions while hosted work runs separately.
@@ -142,7 +163,7 @@ void main() {
       }
 
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
       expect(Firebase.apps, isEmpty);
       await skipSecuritySetupIfShown();
       if (find.text('Welcome back.').evaluate().isEmpty) {
@@ -162,6 +183,7 @@ void main() {
       await register(email, 'Asha');
       expect(find.textContaining(', Asha'), findsOneWidget);
       expect(find.text('Mock workspace'), findsOneWidget);
+      await press(find.byTooltip('Show balances'));
       expect(find.text('₹0.00'), findsWidgets);
 
       await record('Credit', '20.00');
@@ -190,8 +212,10 @@ void main() {
       expect(find.text('₹50.00'), findsWidgets);
 
       await select('Analytics');
-      expect(find.text('Credits  ₹50.00'), findsOneWidget);
-      expect(find.text('Debits  ₹3.00'), findsOneWidget);
+      expect(find.text('Total income'), findsOneWidget);
+      expect(find.text('₹50.00'), findsWidgets);
+      expect(find.text('Total expenditure'), findsOneWidget);
+      expect(find.text('₹3.00'), findsWidgets);
       expect(
         find.text('2 internal transfers excluded from cash flow.'),
         findsOneWidget,
@@ -256,7 +280,7 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox());
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
       // Active user's dark theme and last selected tab (Settings) restore cleanly.
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
@@ -291,6 +315,9 @@ void main() {
       await submit('Clear and sign out');
       await login(email, replacement);
       expect(find.textContaining(', Asha'), findsOneWidget);
+      if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
+        await press(find.byTooltip('Show balances'));
+      }
       expect(find.text('₹50.00'), findsWidgets);
       await select('Settings');
       await setting('Diagnostics');
@@ -369,7 +396,7 @@ void main() {
       }
 
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
 
       final skipPrompt = find.widgetWithText(TextButton, 'Skip for now');
       for (var i = 0; i < 3 && skipPrompt.evaluate().isNotEmpty; i++) {
@@ -396,6 +423,7 @@ void main() {
         await press(skipPrompt.first);
       }
       expect(find.textContaining(', Multi'), findsOneWidget);
+      await press(find.byTooltip('Show balances'));
 
       // Single-Digital v1 layout starts without Home Manage shortcut.
       expect(find.widgetWithText(TextButton, 'Manage'), findsNothing);
@@ -447,8 +475,9 @@ void main() {
 
       // Verify Adaptive Analytics renders multi-wallet charts.
       await select('Analytics');
+      await press(find.text('Accounts').first);
       expect(find.text('Wallet distribution'), findsOneWidget);
-      expect(find.text('Wallet comparison'), findsOneWidget);
+      expect(find.text('Period activity by wallet'), findsOneWidget);
 
       // Verify Logs displays transactions with multi-wallet labels.
       await select('Logs');

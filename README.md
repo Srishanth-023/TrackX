@@ -22,6 +22,10 @@ flutter run --dart-define=TRACKX_ENV=emulator
 
 Plain `flutter run` defaults to **TrackX Testing** (`dev` flavor via `default-flavor: dev` in `pubspec.yaml`, `com.srishanth.trackx.testing`) using the interactive local `mock` workspace with hot reload and DevTools preserved. Sign in with `demo@example.test` / `TrackX@1234` or register a disposable `@example.test` account with empty wallets. Pass `--dart-define=TRACKX_ENV=emulator` when targeting the local Firebase Emulators, and see the [Android testing guide](docs/development/functional-android-testing.md) for USB testing.
 
+## Financial reports and statement import
+
+On the development branch, Settings ? Export & backup supports PDF, CSV and JSON reports. Logs ? Import PDF statement offers local PDF parsing and a mandatory transaction review. See the [development integration and PDF guide](docs/DEV_INTEGRATION_REPORT.md) for supported formats, privacy and testing.
+
 ## Run the checks
 
 ```bash

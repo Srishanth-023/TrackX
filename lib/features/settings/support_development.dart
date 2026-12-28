@@ -84,9 +84,8 @@ Uri validatedSupportUpiUri(UpiSupportConfig? config) {
 /// TrackX account, wallet, or transaction details.
 Future<void> openUpiSupportUri(Uri uri) async {
   try {
-    await const MethodChannel(
-      'trackx/package',
-    ).invokeMethod<void>('openUpiPayment', uri.toString());
+    await const MethodChannel('trackx/package')
+        .invokeMethod<void>('openUpiPayment', uri.toString());
   } on PlatformException catch (error) {
     throw switch (error.code) {
       'no_upi_app' => const SupportLaunchFailure(
@@ -163,9 +162,10 @@ class _SupportDevelopmentSectionState extends State<SupportDevelopmentSection> {
             const SizedBox(height: TrackXSpace.m),
             DecoratedBox(
               decoration: BoxDecoration(
-                color: Theme.of(
-                  dialogContext,
-                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                color: Theme.of(dialogContext)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: 0.55),
                 borderRadius: BorderRadius.circular(TrackXSpace.fieldRadius),
               ),
               child: Padding(

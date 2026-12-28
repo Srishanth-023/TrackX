@@ -183,6 +183,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Real user balance is untouched (₹777.00).
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       expect(find.text('₹777.00'), findsAtLeastNWidgets(1));
       final realBalance = await workspace.homeFor(uid).wallet.readBalance();
       expect(realBalance?.cashPaise, 77700);
@@ -192,6 +194,10 @@ void main() {
       await tester.pumpWidget(buildApp());
       await tester.pumpAndSettle();
       expect(find.text('Welcome to TrackX'), findsNothing);
+      if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
+        await tester.tap(find.byTooltip('Show balances'));
+        await tester.pumpAndSettle();
+      }
       expect(find.text('₹777.00'), findsAtLeastNWidgets(1));
     },
   );
@@ -446,6 +452,8 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Show balances'));
       await tester.pumpAndSettle();
       expect(find.text('₹500.00'), findsAtLeastNWidgets(1));
       final realBalance = await workspace.homeFor(uid).wallet.readBalance();

@@ -3,13 +3,14 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../features/categories/categories.dart';
 import '../features/debts/debts.dart';
 import '../features/home/home_view_model.dart';
 import '../features/ledger/ledger.dart';
-import '../features/onboarding/account_deletion.dart';
 import '../features/onboarding/account_setup.dart';
 import '../features/onboarding/auth_session.dart';
 import '../features/reminders/reminders.dart';
+import '../features/settings/account_deletion.dart';
 import '../features/settings/financial_export.dart';
 import '../features/wallets/wallets.dart';
 
@@ -36,16 +37,13 @@ class AndroidMockStorage implements MockStorage {
       .invokeMethod<String>('digest', {'password': password, 'salt': salt}))!;
 }
 
-class MockWorkspace
-    implements
-        AuthSessionRepository,
-        AccountSetupRepository,
-        AccountDeletionRepository {
+class MockWorkspace implements AuthSessionRepository, AccountSetupRepository {
   FinancialExport exportFor(String uid) => FinancialExport(
     identity: (realm: 'mock', uid: uid),
     isCurrentAccount: () => _state.uid == uid,
     ledger: ledgerFor(uid),
     reminders: remindersFor(uid),
+    categories: categoriesFor(uid),
     readState: () async {
       final account = _state.accountFor(uid);
       final profile = account.profile;
@@ -269,56 +267,9 @@ class MockWorkspace
   });
 
   @override
-  Future<bool> isDeletionPending(String uid) async =>
-      _state.accountFor(uid).deletionPending;
-
-  @override
-  Future<void> markDeletionPending(String uid) => _change((state) {
-    final account = state.accountFor(uid);
-    if (!account.deletionPending) {
-      account.deletionPending = true;
-      state.changed = true;
-    }
-  });
-
-  @override
-  Future<void> deleteAllCloudData(
-    String uid, {
-    void Function(String stage, int deletedCount)? onProgress,
-  }) => _change((state) {
-    final account = state.accountFor(uid);
-    final total =
-        account.debtRepayments.length +
-        account.debts.length +
-        account.occurrences.length +
-        account.reminders.length +
-        account.entries.length +
-        account.receipts.length +
-        account.archivedWallets.length +
-        (account.profile == null ? 0 : 1);
-    onProgress?.call('Removing cloud financial records…', total);
-    account
-      ..debtRepayments.clear()
-      ..debts.clear()
-      ..occurrences.clear()
-      ..reminders.clear()
-      ..entries.clear()
-      ..receipts.clear()
-      ..archivedWallets.clear()
-      ..digitalWallets.clear()
-      ..cashPaise = 0
-      ..profile = null
-      .._sortedEntries = null
-      ..deletionPending = false;
-    state.changed = true;
-  });
-
-  @override
-  Future<void> deleteAuthUser() => _change((state) {
+  Future<void> deleteCurrentUser() => _change((state) {
     final uid = state.uid;
-    if (uid == null || !state.accounts.containsKey(uid)) {
-      throw const OnboardingFailure('No mock account is currently signed in.');
-    }
+    if (uid == null) return;
     state.accounts.remove(uid);
     state.uid = null;
     state.changed = true;
@@ -388,7 +339,12 @@ class MockWorkspace
 
   ReminderRepository remindersFor(String uid) => _MockReminders(this, uid);
 
+  CategoryRepository categoriesFor(String uid) => _MockCategories(this, uid);
+
   DebtRepository debtsFor(String uid) => _MockDebts(this, uid);
+
+  AccountDeletionRepository accountDeletionFor(String uid) =>
+      _MockAccountDeletion(this, uid);
 
   static void _seed(_MockAccount account) {
     final now = DateTime.now();
@@ -529,7 +485,6 @@ class _MockAccount {
     required this.salt,
     required this.digest,
     this.profile,
-    this.deletionPending = false,
     this.schemaVersion = 1,
     this.cashPaise = 0,
     List<DigitalWalletAccount>? digitalWallets,
@@ -541,6 +496,8 @@ class _MockAccount {
     Map<String, ReminderOccurrenceRecord>? occurrences,
     Map<String, DebtRecord>? debts,
     Map<String, DebtRepayment>? debtRepayments,
+    Map<String, TransactionCategory>? categories,
+    this.deletionPending = false,
   }) : digitalWallets =
            digitalWallets ??
            [
@@ -556,13 +513,13 @@ class _MockAccount {
        reminders = reminders ?? {},
        occurrences = occurrences ?? {},
        debts = debts ?? {},
-       debtRepayments = debtRepayments ?? {};
+       debtRepayments = debtRepayments ?? {},
+       categories = categories ?? {};
 
   final String email;
   String salt;
   String digest;
   ProfileDraft? profile;
-  bool deletionPending;
   int schemaVersion;
   int cashPaise;
   final List<DigitalWalletAccount> digitalWallets;
@@ -573,6 +530,8 @@ class _MockAccount {
   final Map<String, ReminderOccurrenceRecord> occurrences;
   final Map<String, DebtRecord> debts;
   final Map<String, DebtRepayment> debtRepayments;
+  final Map<String, TransactionCategory> categories;
+  bool deletionPending;
   List<LedgerEntry>? _sortedEntries;
 
   int get digitalPaise =>
@@ -592,7 +551,6 @@ class _MockAccount {
     salt: salt,
     digest: digest,
     profile: profile,
-    deletionPending: deletionPending,
     schemaVersion: schemaVersion,
     cashPaise: cashPaise,
     digitalWallets: List<DigitalWalletAccount>.of(digitalWallets),
@@ -603,6 +561,8 @@ class _MockAccount {
     occurrences: Map<String, ReminderOccurrenceRecord>.of(occurrences),
     debts: Map<String, DebtRecord>.of(debts),
     debtRepayments: Map<String, DebtRepayment>.of(debtRepayments),
+    categories: Map<String, TransactionCategory>.of(categories),
+    deletionPending: deletionPending,
   ).._sortedEntries = _sortedEntries;
 
   List<LedgerEntry> get sortedEntries =>
@@ -869,6 +829,9 @@ class _MockAccount {
           ? null
           : (intent.destinationNameSnapshot ??
                 balance.nameFor(intent.destinationId!)),
+      categoryId: intent.categoryId,
+      categoryNameSnapshot: intent.categoryNameSnapshot,
+      categoryCleared: intent.categoryCleared,
       reminderId: intent.reminderId,
       reminderOccurrenceKey: intent.reminderOccurrenceKey,
       amountPaise: intent.amountPaise,
@@ -1058,8 +1021,8 @@ class _MockAccount {
     'digest': digest,
     'username': profile?.username,
     'nickname': profile?.nickname,
-    if (deletionPending) 'deletionPending': true,
     'schemaVersion': schemaVersion,
+    'deletionPending': deletionPending,
     'cashPaise': cashPaise,
     'digitalPaise': digitalPaise,
     'digitalWallets': [
@@ -1090,6 +1053,9 @@ class _MockAccount {
           'walletNameSnapshot': entry.walletNameSnapshot,
         if (entry.destinationNameSnapshot != null)
           'destinationNameSnapshot': entry.destinationNameSnapshot,
+        if (entry.categoryId != null) 'categoryId': entry.categoryId,
+        if (entry.categoryNameSnapshot != null)
+          'categoryNameSnapshot': entry.categoryNameSnapshot,
         if (entry.reminderId != null) 'reminderId': entry.reminderId,
         if (entry.reminderOccurrenceKey != null)
           'reminderOccurrenceKey': entry.reminderOccurrenceKey,
@@ -1122,6 +1088,11 @@ class _MockAccount {
           'snoozeMinutes': r.snoozeMinutes,
           'note': r.note,
           'status': r.status.name,
+          if (r.defaultDebitCategoryId != null)
+            'defaultDebitCategoryId': r.defaultDebitCategoryId,
+          if (r.defaultDebitCategoryNameSnapshot != null)
+            'defaultDebitCategoryNameSnapshot':
+                r.defaultDebitCategoryNameSnapshot,
         },
     ],
     'occurrences': [
@@ -1170,6 +1141,7 @@ class _MockAccount {
           'reversed': rep.reversed,
         },
     ],
+    'categories': [for (final c in categories.values) c.toJson()],
   };
 
   factory _MockAccount.fromJson(Map<String, dynamic> json) {
@@ -1217,6 +1189,9 @@ class _MockAccount {
         snoozeMinutes: (r['snoozeMinutes'] as int?) ?? 60,
         note: (r['note'] as String?) ?? '',
         status: ReminderStatus.fromStorage(r['status']),
+        defaultDebitCategoryId: r['defaultDebitCategoryId'] as String?,
+        defaultDebitCategoryNameSnapshot:
+            r['defaultDebitCategoryNameSnapshot'] as String?,
       );
     }
     final occMap = <String, ReminderOccurrenceRecord>{};
@@ -1284,6 +1259,11 @@ class _MockAccount {
         reversed: rep['reversed'] == true,
       );
     }
+    final catMap = <String, TransactionCategory>{};
+    for (final raw in json['categories'] as List<dynamic>? ?? const []) {
+      final cat = TransactionCategory.fromJson(raw as Map<String, dynamic>);
+      catMap[cat.id] = cat;
+    }
     return _MockAccount(
       email: json['email'] as String,
       salt: json['salt'] as String,
@@ -1294,7 +1274,6 @@ class _MockAccount {
               json['username'] as String,
               json['nickname'] as String,
             ),
-      deletionPending: json['deletionPending'] == true,
       schemaVersion: (json['schemaVersion'] as int?) ?? 1,
       cashPaise: json['cashPaise'] as int,
       digitalPaise: json['digitalPaise'] as int,
@@ -1305,6 +1284,8 @@ class _MockAccount {
       occurrences: occMap,
       debts: debtMap,
       debtRepayments: repMap,
+      categories: catMap,
+      deletionPending: json['deletionPending'] == true,
       entries: (json['entries'] as Map<String, dynamic>).map((id, value) {
         final entry = value as Map<String, dynamic>;
         return MapEntry(
@@ -1317,6 +1298,8 @@ class _MockAccount {
             walletNameSnapshot: entry['walletNameSnapshot'] as String?,
             destinationNameSnapshot:
                 entry['destinationNameSnapshot'] as String?,
+            categoryId: entry['categoryId'] as String?,
+            categoryNameSnapshot: entry['categoryNameSnapshot'] as String?,
             reminderId: entry['reminderId'] as String?,
             reminderOccurrenceKey: entry['reminderOccurrenceKey'] as String?,
             debtId: entry['debtId'] as String?,
@@ -1774,5 +1757,280 @@ class _MockDebts implements DebtRepository {
     }
     account.commit(LedgerIntent.reverse(entry));
     state.changed = true;
+  });
+}
+
+class _MockCategories implements CategoryRepository {
+  const _MockCategories(this._workspace, this._uid);
+
+  final MockWorkspace _workspace;
+  final String _uid;
+
+  @override
+  Future<List<TransactionCategory>> fetchCategories({
+    CategoryKind? kind,
+    bool includeArchived = true,
+  }) async {
+    final account = _workspace._state.accountFor(_uid);
+    final merged = DefaultCategoryCatalog.mergeWithOverrides(
+      account.categories.values,
+      kind: kind,
+    );
+    return includeArchived
+        ? merged
+        : merged.where((c) => !c.archived).toList(growable: false);
+  }
+
+  @override
+  Future<TransactionCategory> createCategory({
+    required CategoryKind kind,
+    required String name,
+    required CategoryIcon icon,
+    required CategoryColor color,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final merged = DefaultCategoryCatalog.mergeWithOverrides(
+      account.categories.values,
+      kind: kind,
+    );
+    if (merged.length >= maxCategoriesPerKind) {
+      throw CategoryFailure(
+        'You can keep up to $maxCategoriesPerKind ${kind.label.toLowerCase()} categories.',
+      );
+    }
+    final err = validateCategoryName(name, kind: kind, existing: merged);
+    if (err != null) throw CategoryFailure(err);
+
+    final active = merged.where((c) => !c.archived);
+    final nextOrder = active.isEmpty
+        ? 0
+        : (active.map((c) => c.sortOrder).reduce((a, b) => a > b ? a : b) + 1)
+              .clamp(0, 100);
+    final now = DateTime.now().toUtc();
+    final created = TransactionCategory(
+      id: newCustomCategoryId(),
+      kind: kind,
+      name: name.trim(),
+      icon: icon,
+      color: color,
+      sortOrder: nextOrder,
+      isDefault: false,
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    );
+    account.categories[created.id] = created;
+    state.changed = true;
+    return created;
+  });
+
+  @override
+  Future<TransactionCategory> updateCategory({
+    required String id,
+    required String name,
+    required CategoryIcon icon,
+    required CategoryColor color,
+  }) => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    final merged = DefaultCategoryCatalog.mergeWithOverrides(
+      account.categories.values,
+    );
+    final target = merged.where((c) => c.id == id).firstOrNull;
+    if (target == null) {
+      throw const CategoryFailure('Category could not be found.');
+    }
+    final err = validateCategoryName(
+      name,
+      kind: target.kind,
+      existing: merged,
+      excludeId: id,
+    );
+    if (err != null) throw CategoryFailure(err);
+    final updated = target.copyWith(
+      name: name.trim(),
+      icon: icon,
+      color: color,
+      createdAt: target.createdAt ?? DateTime.now().toUtc(),
+      updatedAt: DateTime.now().toUtc(),
+    );
+    account.categories[id] = updated;
+    state.changed = true;
+    return updated;
+  });
+
+  @override
+  Future<void> reorderCategories(CategoryKind kind, List<String> orderedIds) =>
+      _workspace._change((state) {
+        final account = state.accountFor(_uid);
+        final merged = DefaultCategoryCatalog.mergeWithOverrides(
+          account.categories.values,
+          kind: kind,
+        );
+        final activeMap = {
+          for (final c in merged)
+            if (!c.archived) c.id: c,
+        };
+        if (orderedIds.length != activeMap.length ||
+            orderedIds.toSet().length != orderedIds.length ||
+            !orderedIds.every(activeMap.containsKey)) {
+          throw const CategoryFailure(
+            'Refresh categories and try reordering again.',
+          );
+        }
+        final now = DateTime.now().toUtc();
+        for (var i = 0; i < orderedIds.length; i++) {
+          final item = activeMap[orderedIds[i]]!;
+          account.categories[item.id] = item.copyWith(
+            sortOrder: i,
+            createdAt: item.createdAt ?? now,
+            updatedAt: now,
+          );
+        }
+        state.changed = true;
+      });
+
+  @override
+  Future<TransactionCategory> archiveCategory(String id) =>
+      _setArchived(id, true);
+
+  @override
+  Future<TransactionCategory> restoreCategory(String id) =>
+      _setArchived(id, false);
+
+  Future<TransactionCategory> _setArchived(String id, bool archived) =>
+      _workspace._change((state) {
+        final account = state.accountFor(_uid);
+        final merged = DefaultCategoryCatalog.mergeWithOverrides(
+          account.categories.values,
+        );
+        final target = merged.where((c) => c.id == id).firstOrNull;
+        if (target == null) {
+          throw const CategoryFailure('Category could not be found.');
+        }
+        if (target.archived == archived) return target;
+        final now = DateTime.now().toUtc();
+        final updated = target.copyWith(
+          archived: archived,
+          createdAt: target.createdAt ?? now,
+          updatedAt: now,
+          archivedAt: archived ? () => now : () => null,
+        );
+        account.categories[id] = updated;
+        state.changed = true;
+        return updated;
+      });
+}
+
+class _MockAccountDeletion implements AccountDeletionRepository {
+  const _MockAccountDeletion(this._workspace, this._uid);
+
+  final MockWorkspace _workspace;
+  final String _uid;
+
+  @override
+  Future<bool> hasPendingDeletion() async =>
+      _workspace._state.accounts[_uid]?.deletionPending ?? false;
+
+  @override
+  Future<bool> hasCloudAccountData() async {
+    final account = _workspace._state.accounts[_uid];
+    if (account == null) return false;
+    if (account.profile != null || account.deletionPending) return true;
+    return !await verifySubcollectionsEmpty();
+  }
+
+  @override
+  Future<void> activateDeletionLock() => _workspace._change((state) {
+    final account = state.accountFor(_uid);
+    if (!account.deletionPending) {
+      account.deletionPending = true;
+      state.changed = true;
+    }
+  });
+
+  @override
+  Future<int> deleteNextBatch({
+    required String collection,
+    int limit = accountDeletionBatchLimit,
+  }) => _workspace._change((state) {
+    final account = state.accounts[_uid];
+    if (account == null) return 0;
+    final clamped = limit.clamp(1, accountDeletionBatchLimit);
+    var removed = 0;
+    switch (collection) {
+      case 'transactions':
+        removed = _takeKeys(account.entries, clamped);
+        if (removed > 0) account._sortedEntries = null;
+      case 'operations':
+        removed = _takeKeys(account.receipts, clamped);
+      case 'walletOps':
+        removed = 0;
+      case 'archivedWallets':
+        final count = account.archivedWallets.length < clamped
+            ? account.archivedWallets.length
+            : clamped;
+        if (count > 0) {
+          account.archivedWallets.removeRange(0, count);
+        }
+        removed = count;
+      case 'categories':
+        removed = _takeKeys(account.categories, clamped);
+      case 'reminders':
+        removed = _takeKeys(account.reminders, clamped);
+      case 'reminderOccurrences':
+        removed = _takeKeys(account.occurrences, clamped);
+      case 'debts':
+        removed = _takeKeys(account.debts, clamped);
+      case 'debtRepayments':
+        removed = _takeKeys(account.debtRepayments, clamped);
+      default:
+        removed = 0;
+    }
+    if (removed > 0) state.changed = true;
+    return removed;
+  });
+
+  static int _takeKeys<K, V>(Map<K, V> map, int count) {
+    final keys = map.keys.take(count).toList();
+    for (final key in keys) {
+      map.remove(key);
+    }
+    return keys.length;
+  }
+
+  @override
+  Future<bool> verifySubcollectionsEmpty() async {
+    final account = _workspace._state.accounts[_uid];
+    if (account == null) return true;
+    return account.entries.isEmpty &&
+        account.receipts.isEmpty &&
+        account.archivedWallets.isEmpty &&
+        account.categories.isEmpty &&
+        account.reminders.isEmpty &&
+        account.occurrences.isEmpty &&
+        account.debts.isEmpty &&
+        account.debtRepayments.isEmpty;
+  }
+
+  @override
+  Future<void> deleteRootDocuments() => _workspace._change((state) {
+    final account = state.accounts[_uid];
+    if (account == null) return;
+    account
+      ..profile = null
+      ..cashPaise = 0
+      ..schemaVersion = 1;
+    account.digitalWallets.clear();
+    state.changed = true;
+  });
+
+  @override
+  Future<void> clearDeletionLock() => _workspace._change((state) {
+    final account = state.accounts[_uid];
+    if (account == null) return;
+    if (account.deletionPending) {
+      account.deletionPending = false;
+      state.changed = true;
+    }
   });
 }

@@ -1163,94 +1163,504 @@ test('v2 digital wallet (dw_...) supports createDebt and recordRepayment atomica
   await assertSucceeds(debtBatch.commit());
 });
 
-test('account deletion freezes financial writes, blocks cross-user access, and enforces ordered cleanup', async () => {
-  const uid = 'delete-rules-owner';
+test('custom and default categories enforce schema, isolation, archive, and reversal preservation', async () => {
+  const uid = 'cat-owner';
+  const otherUid = 'cat-other';
   const db = environment.authenticatedContext(uid).firestore();
-  const otherDb = environment.authenticatedContext('intruder').firestore();
-  const profileRef = doc(db, `users/${uid}`);
+  const otherDb = environment.authenticatedContext(otherUid).firestore();
+  await assertSucceeds(bootstrap(db, uid));
+
+  const customId = 'cat_u_' + 'a'.repeat(24);
+  const customRef = doc(db, `users/${uid}/categories/${customId}`);
+  const validCat = {
+    schemaVersion: 1,
+    kind: 'debit',
+    name: 'Specialty Coffee',
+    icon: 'coffee',
+    color: 'amber',
+    sortOrder: 13,
+    isDefault: false,
+    archived: false,
+    archivedAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertFails(setDoc(doc(otherDb, `users/${uid}/categories/${customId}`), validCat));
+  await assertFails(setDoc(doc(db, `users/${uid}/categories/bad-id`), validCat));
+  await assertFails(setDoc(customRef, { ...validCat, name: 'Uncategorized' }));
+  await assertFails(setDoc(customRef, { ...validCat, name: '' }));
+  await assertFails(setDoc(customRef, { ...validCat, icon: 'rocket' }));
+  await assertSucceeds(setDoc(customRef, validCat));
+
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/categories/${customId}`)));
+  await assertFails(getDocsFromServer(query(collection(otherDb, `users/${uid}/categories`), limit(10))));
+
+  const created = (await getDocFromServer(customRef)).data();
+  await assertFails(updateDoc(customRef, {
+    ...created, kind: 'credit', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(customRef, {
+    ...created, isDefault: true, updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(customRef));
+  await assertSucceeds(updateDoc(customRef, {
+    ...created, name: 'Cafe Beans', archived: true, archivedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  const debitOp = ledgerDocuments(db, uid, 401, {
+    kind: 'debit', name: 'cash', amount: 2500, cash: -2500, digital: 0, revision: 1, note: 'Espresso',
+  });
+  // Top up first so cash >= 2500
+  const seedCredit = ledgerDocuments(db, uid, 400, {
+    kind: 'credit', name: 'cash', amount: 5000, cash: 5000, digital: 0, revision: 1, note: 'Cash',
+  });
+  await assertSucceeds(writeLedger(writeBatch(db), seedCredit).commit());
+
+  debitOp.walletValues = {
+    cashPaise: 2500, digitalPaise: 0, revision: 2, lastOperationId: debitOp.id, updatedAt: serverTimestamp(),
+  };
+  debitOp.entryValues.categoryId = customId;
+  debitOp.entryValues.categoryNameSnapshot = 'Cafe Beans';
+  debitOp.receiptValues.categoryId = customId;
+  debitOp.receiptValues.categoryNameSnapshot = 'Cafe Beans';
+  await assertSucceeds(writeLedger(writeBatch(db), debitOp).commit());
+
+  // Older APK edit omitting categoryId without categoryCleared MUST fail.
+  const entrySnap = (await getDocFromServer(debitOp.entry)).data();
+  const editOpId = (402).toString(16).padStart(32, '0');
+  const staleEditBatch = writeBatch(db);
+  const entryBase = {
+    ...entrySnap,
+    revision: 1,
+    lastOperationId: editOpId,
+    updatedAt: serverTimestamp(),
+  };
+  delete entryBase.categoryId;
+  delete entryBase.categoryNameSnapshot;
+  staleEditBatch.update(doc(db, `users/${uid}/wallets/current`), {
+    cashPaise: 2500, digitalPaise: 0, revision: 3, lastOperationId: editOpId, updatedAt: serverTimestamp(),
+  });
+  staleEditBatch.set(debitOp.entry, entryBase);
+  staleEditBatch.set(doc(db, `users/${uid}/operations/${editOpId}`), {
+    action: 'edit', entryId: debitOp.id, kind: 'debit', wallet: 'cash',
+    amountPaise: 2500, note: entrySnap.note, occurredAt: entrySnap.occurredAt,
+    expectedRevision: 0, resultRevision: 1, createdAt: serverTimestamp(),
+  });
+  await assertFails(staleEditBatch.commit());
+
+  // Intentional category clear with categoryCleared: true succeeds.
+  const clearOpId = (403).toString(16).padStart(32, '0');
+  const clearBatch = writeBatch(db);
+  clearBatch.update(doc(db, `users/${uid}/wallets/current`), {
+    cashPaise: 2500, digitalPaise: 0, revision: 3, lastOperationId: clearOpId, updatedAt: serverTimestamp(),
+  });
+  clearBatch.set(debitOp.entry, { ...entryBase, lastOperationId: clearOpId, note: 'Edited without category' });
+  clearBatch.set(doc(db, `users/${uid}/operations/${clearOpId}`), {
+    action: 'edit', entryId: debitOp.id, kind: 'debit', wallet: 'cash',
+    categoryCleared: true, amountPaise: 2500, note: 'Edited without category',
+    occurredAt: entrySnap.occurredAt, expectedRevision: 0, resultRevision: 1,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(clearBatch.commit());
+
+  // Reversal preserves original categoryId on categorized entry.
+  const catDebit = ledgerDocuments(db, uid, 404, {
+    kind: 'debit', name: 'cash', amount: 500, cash: 2000, digital: 0, revision: 4, note: 'Lunch',
+  });
+  catDebit.entryValues.categoryId = customId;
+  catDebit.entryValues.categoryNameSnapshot = 'Cafe Beans';
+  catDebit.receiptValues.categoryId = customId;
+  catDebit.receiptValues.categoryNameSnapshot = 'Cafe Beans';
+  await assertSucceeds(writeLedger(writeBatch(db), catDebit).commit());
+
+  const badRev = reversalDocuments(db, uid, 405, catDebit, {
+    expected: 0, amount: 500, cash: 2500, digital: 0, revision: 5, name: 'cash', direction: 1,
+  });
+  badRev.entryValues.categoryId = 'cat_db_food';
+  badRev.receiptValues.categoryId = 'cat_db_food';
+  await assertFails(writeReversal(db, badRev).commit());
+
+  const goodRev = reversalDocuments(db, uid, 406, catDebit, {
+    expected: 0, amount: 500, cash: 2500, digital: 0, revision: 5, name: 'cash', direction: 1,
+  });
+  goodRev.entryValues.categoryId = customId;
+  goodRev.entryValues.categoryNameSnapshot = 'Cafe Beans';
+  goodRev.receiptValues.categoryId = customId;
+  goodRev.receiptValues.categoryNameSnapshot = 'Cafe Beans';
+  await assertSucceeds(writeReversal(db, goodRev).commit());
+});
+
+test('account deletion lock enforces recent auth, blocks writes, keeps owner isolation, and permits bounded cleanup', async () => {
+  const uid = 'delete-owner';
+  const attackerUid = 'delete-attacker';
+  const staleDb = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000) - 600,
+  }).firestore();
+  const noAuthTimeDb = environment.authenticatedContext(uid).firestore();
+  const freshDb = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+  const attackerDb = environment.authenticatedContext(attackerUid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+
+  await assertSucceeds(bootstrap(freshDb, uid));
+  const seed = ledgerDocuments(freshDb, uid, 501, {
+    kind: 'credit', name: 'cash', amount: 1500, cash: 1500, digital: 0, revision: 1,
+  });
+  await assertSucceeds(writeLedger(writeBatch(freshDb), seed).commit());
+  const catId = 'cat_u_' + 'b'.repeat(24);
+  const catRef = doc(freshDb, `users/${uid}/categories/${catId}`);
+  await assertSucceeds(setDoc(catRef, {
+    schemaVersion: 1, kind: 'credit', name: 'Bonus', icon: 'salary', color: 'emerald',
+    sortOrder: 8, isDefault: false, archived: false, archivedAt: null,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  // Active account CANNOT delete profile, wallet, transactions, receipts, or categories.
+  await assertFails(deleteDoc(doc(freshDb, `users/${uid}`)));
+  await assertFails(deleteDoc(doc(freshDb, `users/${uid}/wallets/current`)));
+  await assertFails(deleteDoc(seed.entry));
+  await assertFails(deleteDoc(seed.operation));
+  await assertFails(deleteDoc(catRef));
+
+  const lockRef = doc(freshDb, `users/${uid}/accountMeta/deletion`);
+  // Lock creation requires recent auth_time, owner uid, and exact fields.
+  await assertFails(setDoc(doc(noAuthTimeDb, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(staleDb, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(attackerDb, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(lockRef, {
+    schemaVersion: 1, status: 'cancelled', requestedAt: serverTimestamp(),
+  }));
+
+  await assertSucceeds(setDoc(lockRef, {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
+  }));
+
+  // Lock cannot be updated/cancelled or deleted while profile/wallet exist.
+  await assertFails(updateDoc(lockRef, { status: 'active' }));
+  await assertFails(deleteDoc(lockRef));
+
+  // New financial writes, profile updates, category creates, reminders are ALL blocked even on stale/older clients.
+  const blockedTx = ledgerDocuments(freshDb, uid, 502, {
+    kind: 'credit', name: 'cash', amount: 200, cash: 1700, digital: 0, revision: 2,
+  });
+  await assertFails(writeLedger(writeBatch(freshDb), blockedTx).commit());
+  await assertFails(updateDoc(doc(freshDb, `users/${uid}`), {
+    username: 'new', nickname: 'New', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(freshDb, `users/${uid}/categories/cat_u_${'c'.repeat(24)}`), {
+    schemaVersion: 1, kind: 'debit', name: 'Blocked', icon: 'other', color: 'slate',
+    sortOrder: 1, isDefault: false, archived: false, archivedAt: null,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+
+  // Attacker remains completely blocked from deleting locked account docs.
+  await assertFails(deleteDoc(doc(attackerDb, `users/${uid}/transactions/${seed.id}`)));
+  await assertFails(deleteDoc(doc(attackerDb, `users/${uid}/accountMeta/deletion`)));
+
+  // Owner can delete all subcollections once lock is active.
+  await assertSucceeds(deleteDoc(seed.entry));
+  await assertSucceeds(deleteDoc(seed.operation));
+  await assertSucceeds(deleteDoc(catRef));
+
+  // Owner atomically deletes wallets/current and users/{uid}, then clears deletion lock with recent auth_time.
+  const rootBatch = writeBatch(freshDb);
+  rootBatch.delete(doc(freshDb, `users/${uid}/wallets/current`));
+  rootBatch.delete(doc(freshDb, `users/${uid}`));
+  await assertSucceeds(rootBatch.commit());
+
+  await assertFails(deleteDoc(doc(staleDb, `users/${uid}/accountMeta/deletion`)));
+  await assertSucceeds(deleteDoc(lockRef));
+});
+
+
+test('legacy production deletion marker remains resumable with recent authentication', async () => {
+  const uid = 'legacy-delete-owner';
+  const fresh = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+  const stale = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000) - 600,
+  }).firestore();
+  await assertSucceeds(bootstrap(fresh, uid));
+  const marker = doc(fresh, 'users/' + uid + '/accountMeta/deletion');
+  const oldPayload = {
+    schemaVersion: 1, status: 'pending',
+    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(doc(stale, 'users/' + uid + '/accountMeta/deletion'), oldPayload));
+  await assertSucceeds(setDoc(marker, oldPayload));
+  await assertFails(updateDoc(doc(fresh, 'users/' + uid), {
+    nickname: 'Attempted update', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(deleteDoc(doc(fresh, 'users/' + uid)));
+  await assertSucceeds(deleteDoc(doc(fresh, 'users/' + uid + '/wallets/current')));
+  await assertSucceeds(deleteDoc(doc(fresh, 'users/' + uid)));
+  await assertSucceeds(deleteDoc(marker));
+});
+
+function fakeEnvelope({ keyVersion = 1, schemaVersion = 3, payload = 'ZW5jcnlwdGVkX3BheWxvYWQ=' } = {}) {
+  return {
+    schemaVersion,
+    encryptionVersion: 1,
+    keyVersion,
+    nonce: 'AAAAAAAAAAAAAAAA', // 16 base64 chars (12 bytes)
+    authTag: 'AAAAAAAAAAAAAAAAAAAAAA==', // 24 base64 chars (16 bytes)
+    encryptedPayload: payload,
+  };
+}
+
+function bootstrapEncrypted(firestore, uid, deviceId = 'dv_' + 'a1'.repeat(12)) {
+  const batch = writeBatch(firestore);
+  batch.set(doc(firestore, `users/${uid}`), {
+    ...fakeEnvelope(),
+    encryptionState: 'active',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(),
+    revision: 0,
+    lastOperationId: '',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': { keyVersion: 1, salt: 'c2FsdF8xNl9ieXRlcw==', envelope: {} } },
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/devices/${deviceId}`), {
+    schemaVersion: 1,
+    deviceId,
+    encryptionVersion: 1,
+    keyVersion: 1,
+    nonce: 'AAAAAAAAAAAAAAAA',
+    authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+    encryptedPayload: 'ZGV2aWNl',
+    status: 'active',
+    createdAt: serverTimestamp(),
+    lastSeenAt: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
+test('e2ee account onboarding rejects plaintext leakage, missing envelope, and permits atomic v3 setup', async () => {
+  const uid = 'e2ee-onboarding';
+  const db = environment.authenticatedContext(uid).firestore();
+
+  // Missing keyEnvelope must fail.
+  const noEnv = writeBatch(db);
+  noEnv.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  noEnv.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: '', updatedAt: serverTimestamp(),
+  });
+  await assertFails(noEnv.commit());
+
+  // Plaintext cashPaise in v3 wallet must fail.
+  const badPlain = writeBatch(db);
+  badPlain.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  badPlain.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), cashPaise: 0, revision: 0, lastOperationId: '', updatedAt: serverTimestamp(),
+  });
+  badPlain.set(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1, encryptionVersion: 1, activeKeyVersion: 1, recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} }, updatedAt: serverTimestamp(),
+  });
+  await assertFails(badPlain.commit());
+
+  await assertSucceeds(bootstrapEncrypted(db, uid));
+});
+
+test('e2ee ledger enforces atomic coupling, replay prevention, write-once reversal, and blocks legacy v1/v2 downgrade', async () => {
+  const uid = 'e2ee-ledger-owner';
+  const otherUid = 'e2ee-other-owner';
+  const db = environment.authenticatedContext(uid).firestore();
+  const otherDb = environment.authenticatedContext(otherUid).firestore();
+  await assertSucceeds(bootstrapEncrypted(db, uid));
+
   const walletRef = doc(db, `users/${uid}/wallets/current`);
-  const deletionRef = doc(db, `users/${uid}/accountMeta/deletion`);
+  const op1 = 'aa'.repeat(16);
+  const entry1Ref = doc(db, `users/${uid}/transactions/${op1}`);
+  const op1Ref = doc(db, `users/${uid}/operations/${op1}`);
 
-  const setup = writeBatch(db);
-  setup.set(profileRef, {
-    username: 'delowner', nickname: 'DelOwner', currency: 'INR',
-    schemaVersion: 1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-  });
-  setup.set(walletRef, {
-    cashPaise: 0, digitalPaise: 0, revision: 0, lastOperationId: '',
-    schemaVersion: 1, updatedAt: serverTimestamp(),
-  });
-  await assertSucceeds(setup.commit());
+  // Cross-user read/write blocked.
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/wallets/current`)));
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/encryption/keyEnvelope`)));
 
-  const op1 = (401).toString(16).padStart(32, '0');
-  const b1 = writeBatch(db);
-  b1.set(doc(db, `users/${uid}/operations/${op1}`), {
-    action: 'create', entryId: op1, kind: 'credit', wallet: 'cash',
-    walletNameSnapshot: 'Cash', amountPaise: 1000, note: 'Income',
-    occurredAt: new Date(), expectedRevision: -1, resultRevision: 0,
-    createdAt: serverTimestamp(),
-  });
-  b1.set(doc(db, `users/${uid}/transactions/${op1}`), {
-    kind: 'credit', wallet: 'cash', walletNameSnapshot: 'Cash',
-    amountPaise: 1000, adjustmentDirection: 0, note: 'Income',
-    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    revision: 0, schemaVersion: 1, lastOperationId: op1,
-  });
-  b1.update(walletRef, {
-    cashPaise: increment(1000), revision: increment(1),
-    lastOperationId: op1, updatedAt: serverTimestamp(),
-  });
-  await assertSucceeds(b1.commit());
+  // Legacy plaintext v1/v2 transaction create MUST fail on v3 account.
+  await assertFails(writeLedger(writeBatch(db), ledgerDocuments(db, uid, 701)).commit());
 
-  // Cross-account read/write on accountMeta/deletion and normal deletes before marker fail.
-  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/accountMeta/deletion`)));
-  await assertFails(setDoc(doc(otherDb, `users/${uid}/accountMeta/deletion`), {
-    schemaVersion: 1, status: 'pending',
-    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  // Wallet downgrade schemaVersion 3 -> 2 MUST fail.
+  const downgradeOpId = 'bb'.repeat(16);
+  const downgradeBatch = writeBatch(db);
+  downgradeBatch.update(walletRef, {
+    cashPaise: 100, digitalPaise: 0, revision: 1, lastOperationId: downgradeOpId, schemaVersion: 2, updatedAt: serverTimestamp(),
+  });
+  await assertFails(downgradeBatch.commit());
+
+  // Valid v3 atomic ledger commit succeeds.
+  const validCreate = writeBatch(db);
+  validCreate.update(walletRef, { ...fakeEnvelope(), revision: 1, lastOperationId: op1, updatedAt: serverTimestamp() });
+  validCreate.set(entry1Ref, {
+    ...fakeEnvelope(), revision: 0, lastOperationId: op1, occurredYm: 202612,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  validCreate.set(op1Ref, {
+    ...fakeEnvelope(), action: 'create', entryId: op1, expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(validCreate.commit());
+
+  // Replay of op1 with new revision MUST fail.
+  const replay = writeBatch(db);
+  replay.update(walletRef, { ...fakeEnvelope(), revision: 2, lastOperationId: op1, updatedAt: serverTimestamp() });
+  replay.set(entry1Ref, {
+    ...fakeEnvelope(), revision: 1, lastOperationId: op1, occurredYm: 202612,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  replay.set(op1Ref, {
+    ...fakeEnvelope(), action: 'create', entryId: op1, expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertFails(replay.commit());
+
+  // Tampered nonce length fails envelope rule.
+  const badNonceId = 'cc'.repeat(16);
+  const badNonceBatch = writeBatch(db);
+  badNonceBatch.update(walletRef, { ...fakeEnvelope(), nonce: 'short', revision: 2, lastOperationId: badNonceId, updatedAt: serverTimestamp() });
+  await assertFails(badNonceBatch.commit());
+
+  // Valid reversal marks original entry write-once and creates reversal entry.
+  const revId = 'dd'.repeat(16);
+  const revBatch = writeBatch(db);
+  revBatch.update(walletRef, { ...fakeEnvelope(), revision: 2, lastOperationId: revId, updatedAt: serverTimestamp() });
+  revBatch.update(entry1Ref, { reversedByEntryId: revId });
+  revBatch.set(doc(db, `users/${uid}/transactions/${revId}`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: revId, occurredYm: 202612,
+    reversesEntryId: op1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  revBatch.set(doc(db, `users/${uid}/operations/${revId}`), {
+    ...fakeEnvelope(), action: 'reverse', entryId: revId, expectedRevision: 0, resultRevision: 0,
+    reversesEntryId: op1, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(revBatch.commit());
+
+  // Reversing an already-reversed entry MUST fail.
+  const rev2Id = 'ee'.repeat(16);
+  const rev2Batch = writeBatch(db);
+  rev2Batch.update(walletRef, { ...fakeEnvelope(), revision: 3, lastOperationId: rev2Id, updatedAt: serverTimestamp() });
+  rev2Batch.update(entry1Ref, { reversedByEntryId: rev2Id });
+  rev2Batch.set(doc(db, `users/${uid}/transactions/${rev2Id}`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: rev2Id, occurredYm: 202612,
+    reversesEntryId: op1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  rev2Batch.set(doc(db, `users/${uid}/operations/${rev2Id}`), {
+    ...fakeEnvelope(), action: 'reverse', entryId: rev2Id, expectedRevision: 0, resultRevision: 0,
+    reversesEntryId: op1, createdAt: serverTimestamp(),
+  });
+  await assertFails(rev2Batch.commit());
+});
+
+test('migration lock blocks legacy APK writes while permitting encrypted v3 batch conversion and keyless deletion', async () => {
+  const uid = 'migration-lock-owner';
+  const db = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+  await assertSucceeds(bootstrap(db, uid));
+
+  const seed = ledgerDocuments(db, uid, 801, {
+    kind: 'credit', name: 'cash', amount: 1000, cash: 1000, digital: 0, revision: 1,
+  });
+  await assertSucceeds(writeLedger(writeBatch(db), seed).commit());
+
+  // Create keyEnvelope + migration lock atomically.
+  const lockBatch = writeBatch(db);
+  lockBatch.set(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1, encryptionVersion: 1, activeKeyVersion: 1, recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} }, updatedAt: serverTimestamp(),
+  });
+  lockBatch.set(doc(db, `users/${uid}/encryption/migration`), {
+    schemaVersion: 1, state: 'locking', fromWalletSchema: 1, migratedDocs: 0, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(lockBatch.commit());
+
+  // Legacy plaintext v1 write MUST immediately be blocked once locked!
+  const legacyWrite = ledgerDocuments(db, uid, 802, {
+    kind: 'credit', name: 'cash', amount: 500, cash: 1500, digital: 0, revision: 2,
+  });
+  await assertFails(writeLedger(writeBatch(db), legacyWrite).commit());
+
+  // Rewriting existing plaintext transaction into encrypted v3 succeeds during migration.
+  const existingTx = (await getDocFromServer(seed.entry)).data();
+  await assertSucceeds(setDoc(seed.entry, {
+    ...fakeEnvelope(),
+    revision: existingTx.revision,
+    lastOperationId: existingTx.lastOperationId,
+    occurredYm: 202402,
+    createdAt: existingTx.createdAt,
+    updatedAt: serverTimestamp(),
   }));
-  await assertFails(deleteDoc(doc(db, `users/${uid}/transactions/${op1}`)));
-  await assertFails(setDoc(doc(db, `users/${uid}/accountMeta/other`), {
-    schemaVersion: 1, status: 'pending',
-    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+
+  // Valid Argon2id passphrase recovery update on keyEnvelope succeeds; invalid KDF fails.
+  await assertSucceeds(setDoc(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} },
+    passphraseKdf: { alg: 'argon2id', m: 19456, t: 2, p: 2 },
+    passphraseSlots: { '1': {} },
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} },
+    passphraseKdf: { alg: 'md5', m: 19456, t: 2, p: 2 },
+    passphraseSlots: { '1': {} },
+    updatedAt: serverTimestamp(),
   }));
 
-  // Owner marks deletion pending.
-  await assertSucceeds(setDoc(deletionRef, {
-    schemaVersion: 1, status: 'pending',
-    requestedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  // Complete activation atomically on root profile + wallet + migration doc.
+  const existingProfile = (await getDocFromServer(doc(db, `users/${uid}`))).data();
+  const completeBatch = writeBatch(db);
+  completeBatch.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: existingProfile.createdAt, updatedAt: serverTimestamp(),
+  });
+  completeBatch.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), revision: 1, lastOperationId: seed.id, updatedAt: serverTimestamp(),
+  });
+  completeBatch.update(doc(db, `users/${uid}/encryption/migration`), {
+    schemaVersion: 1, state: 'complete', fromWalletSchema: 1, migratedDocs: 1, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(completeBatch.commit());
+
+  // Keyless account deletion removes encrypted subcollections + envelopes cleanly.
+  await assertSucceeds(setDoc(doc(db, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
   }));
-
-  // While deletion is pending, new writes / profile updates / marker premature delete are denied.
-  await assertFails(updateDoc(profileRef, {
-    nickname: 'Changed', updatedAt: serverTimestamp(),
-  }));
-  const op2 = (402).toString(16).padStart(32, '0');
-  const blockedWrite = writeBatch(db);
-  blockedWrite.set(doc(db, `users/${uid}/operations/${op2}`), {
-    action: 'create', entryId: op2, kind: 'credit', wallet: 'cash',
-    walletNameSnapshot: 'Cash', amountPaise: 500, note: 'Blocked',
-    occurredAt: new Date(), expectedRevision: -1, resultRevision: 0,
-    createdAt: serverTimestamp(),
-  });
-  blockedWrite.set(doc(db, `users/${uid}/transactions/${op2}`), {
-    kind: 'credit', wallet: 'cash', walletNameSnapshot: 'Cash',
-    amountPaise: 500, adjustmentDirection: 0, note: 'Blocked',
-    occurredAt: new Date(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    revision: 0, schemaVersion: 1, lastOperationId: op2,
-  });
-  blockedWrite.update(walletRef, {
-    cashPaise: increment(500), revision: increment(1),
-    lastOperationId: op2, updatedAt: serverTimestamp(),
-  });
-  await assertFails(blockedWrite.commit());
-
-  await assertFails(deleteDoc(deletionRef));
-  await assertFails(deleteDoc(profileRef));
-
-  // Ordered cleanup: subcollections -> wallet -> profile -> accountMeta/deletion.
-  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/transactions/${op1}`)));
-  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/operations/${op1}`)));
-  await assertSucceeds(deleteDoc(walletRef));
-  await assertSucceeds(deleteDoc(profileRef));
-  await assertSucceeds(deleteDoc(deletionRef));
+  await assertSucceeds(deleteDoc(seed.entry));
+  await assertSucceeds(deleteDoc(seed.operation));
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/encryption/keyEnvelope`)));
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/encryption/migration`)));
+  const rootBatch = writeBatch(db);
+  rootBatch.delete(doc(db, `users/${uid}/wallets/current`));
+  rootBatch.delete(doc(db, `users/${uid}`));
+  await assertSucceeds(rootBatch.commit());
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/accountMeta/deletion`)));
 });

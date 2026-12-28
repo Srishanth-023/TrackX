@@ -221,9 +221,8 @@ class TrackXDiagnostics {
     if (stack == null) return const [];
     final frames = <String>[];
     for (final line in stack.toString().split('\n')) {
-      final match = RegExp(
-        r'(package:trackx/[^\s)]+|dart:[^\s)]+)',
-      ).firstMatch(line);
+      final match = RegExp(r'(package:trackx/[^\s)]+|dart:[^\s)]+)')
+          .firstMatch(line);
       if (match != null) {
         frames.add(match.group(1)!);
         if (frames.length == 6) break;

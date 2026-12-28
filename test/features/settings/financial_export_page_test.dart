@@ -70,9 +70,8 @@ void main() {
       MaterialApp(
         theme: trackxTheme(Brightness.light),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
         home: FinancialExportPage(source: source, appVersion: '0.1.1+5'),
@@ -264,6 +263,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, 'Custom date range');
       await tap(tester, 'Current year');
+      await tap(tester, 'CSV');
       await tap(tester, 'Export transaction report');
       await tap(tester, 'Continue');
       expect(find.text('Report export cancelled.'), findsOneWidget);

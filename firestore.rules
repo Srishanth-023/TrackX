@@ -14,12 +14,69 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/accountMeta/deletion;
     }
 
+    function keyEnvelopePath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/encryption/keyEnvelope;
+    }
+
+    function migrationLockPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/encryption/migration;
+    }
+
     function isDeleting(uid) {
       return exists(deletionPath(uid));
     }
 
-    function notDeleting(uid) {
-      return !exists(deletionPath(uid));
+    function isMigrationLocked(uid) {
+      return exists(migrationLockPath(uid));
+    }
+
+    function validEnvelope(data) {
+      return data.schemaVersion is int && data.schemaVersion == 3 &&
+        data.encryptionVersion is int && data.encryptionVersion == 1 &&
+        data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 10000 &&
+        data.nonce is string && data.nonce.size() == 16 &&
+        data.authTag is string && data.authTag.size() == 24 &&
+        data.encryptedPayload is string &&
+        data.encryptedPayload.size() >= 1 &&
+        data.encryptedPayload.size() <= 24576;
+    }
+
+    function validEncryptedProfile(data) {
+      return data.keys().hasOnly(['schemaVersion', 'encryptionState', 'encryptionVersion',
+          'keyVersion', 'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+        validEnvelope(data) &&
+        data.encryptionState == 'active' &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function openingEncryptedWallet(data) {
+      return data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'revision', 'lastOperationId', 'updatedAt']) &&
+        validEnvelope(data) &&
+        data.revision is int && data.revision == 0 &&
+        data.lastOperationId == '' &&
+        data.updatedAt == request.time;
+    }
+
+    function validDeviceDoc(data, deviceId) {
+      return deviceId is string && deviceId.matches('dv_[0-9a-f]{24}') &&
+        data.keys().hasOnly(['schemaVersion', 'deviceId', 'encryptionVersion', 'keyVersion',
+          'nonce', 'authTag', 'encryptedPayload', 'status', 'createdAt', 'lastSeenAt', 'revokedAt']) &&
+        data.schemaVersion == 1 &&
+        data.deviceId == deviceId &&
+        data.encryptionVersion == 1 &&
+        data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 10000 &&
+        data.nonce is string && data.nonce.size() == 16 &&
+        data.authTag is string && data.authTag.size() == 24 &&
+        data.encryptedPayload is string &&
+        data.encryptedPayload.size() >= 1 && data.encryptedPayload.size() <= 4096 &&
+        data.status in ['active', 'revoked'] &&
+        data.createdAt is timestamp &&
+        data.lastSeenAt is timestamp &&
+        (data.status == 'revoked'
+          ? ('revokedAt' in data && data.revokedAt is timestamp)
+          : !data.keys().hasAny(['revokedAt']));
     }
 
     function walletPath(uid) {
@@ -46,6 +103,13 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/reminderOccurrences/$(id);
     }
 
+    function recentAuth() {
+      return request.auth != null &&
+        request.auth.token.auth_time is int &&
+        (request.time.toMillis() / 1000) - request.auth.token.auth_time <= 300 &&
+        request.auth.token.auth_time <= request.time.toMillis() / 1000;
+    }
+
     function validProfileName(value) {
       return value is string && value.size() <= 40 &&
         value.matches('[^[:space:]](.*[^[:space:]])?') &&
@@ -57,6 +121,39 @@ service cloud.firestore {
         value.matches('[^[:space:]](.*[^[:space:]])?') &&
         !value.matches('.*[[:cntrl:]].*') &&
         value.lower() != 'cash';
+    }
+
+    function validCategoryId(id) {
+      return id is string && id.matches('cat_(cr|db|u)_[a-z0-9_]{2,32}');
+    }
+
+    function validCategoryName(value) {
+      return value is string && value.size() >= 1 && value.size() <= 32 &&
+        value.matches('[^[:space:]](.*[^[:space:]])?') &&
+        !value.matches('.*[[:cntrl:]].*') &&
+        value.lower() != 'uncategorized';
+    }
+
+    function validCategoryDoc(data, id) {
+      return validCategoryId(id) &&
+        data.keys().hasOnly(['schemaVersion', 'kind', 'name', 'icon', 'color',
+          'sortOrder', 'isDefault', 'archived', 'archivedAt', 'createdAt', 'updatedAt']) &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.kind in ['credit', 'debit'] &&
+        validCategoryName(data.name) &&
+        data.icon in ['salary', 'allowance', 'freelance', 'business', 'gift', 'investment',
+          'incomeOther', 'food', 'groceries', 'fuel', 'transport', 'shopping', 'medical',
+          'education', 'entertainment', 'bills', 'rent', 'subscription', 'savings',
+          'travel', 'fitness', 'coffee', 'phone', 'other'] &&
+        data.color in ['indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'violet', 'cyan'] &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100 &&
+        data.isDefault is bool &&
+        data.archived is bool &&
+        (data.archived
+          ? 'archivedAt' in data && data.archivedAt is timestamp
+          : (!data.keys().hasAny(['archivedAt']) || data.archivedAt == null)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
     }
 
     function validDigitalWalletId(id) {
@@ -138,7 +235,8 @@ service cloud.firestore {
 
     function validEntrySelf(entry, isNew) {
       return entry.keys().hasOnly(['kind', 'wallet', 'destination', 'walletNameSnapshot',
-          'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey', 'debtId',
+          'destinationNameSnapshot', 'categoryId', 'categoryNameSnapshot',
+          'reminderId', 'reminderOccurrenceKey', 'debtId',
           'amountPaise', 'adjustmentDirection', 'note',
           'occurredAt', 'createdAt', 'updatedAt', 'revision', 'schemaVersion',
           'lastOperationId', 'reversesEntryId']) &&
@@ -151,6 +249,11 @@ service cloud.firestore {
         (!entry.keys().hasAny(['destinationNameSnapshot']) ||
           (entry.kind == 'transfer' && entry.destinationNameSnapshot is string &&
             entry.destinationNameSnapshot.size() <= 32)) &&
+        (!entry.keys().hasAny(['categoryId']) ||
+          (entry.kind in ['credit', 'debit', 'reversal'] && validCategoryId(entry.categoryId))) &&
+        (!entry.keys().hasAny(['categoryNameSnapshot']) ||
+          ('categoryId' in entry && entry.categoryNameSnapshot is string &&
+            entry.categoryNameSnapshot.size() <= 32)) &&
         ((!entry.keys().hasAny(['reminderId']) && !entry.keys().hasAny(['reminderOccurrenceKey'])) ||
           ('reminderId' in entry && 'reminderOccurrenceKey' in entry &&
             entry.kind in ['debit', 'reversal'] &&
@@ -174,7 +277,8 @@ service cloud.firestore {
 
     function validReceiptSelf(receipt, id) {
       return receipt.keys().hasOnly(['action', 'entryId', 'kind', 'wallet', 'destination',
-          'walletNameSnapshot', 'destinationNameSnapshot', 'reminderId', 'reminderOccurrenceKey',
+          'walletNameSnapshot', 'destinationNameSnapshot', 'categoryId',
+          'categoryNameSnapshot', 'categoryCleared', 'reminderId', 'reminderOccurrenceKey',
           'debtId', 'amountPaise', 'note', 'occurredAt', 'expectedRevision', 'resultRevision',
           'createdAt', 'reversesEntryId']) &&
         receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') &&
@@ -182,6 +286,14 @@ service cloud.firestore {
         (receipt.kind == 'transfer'
           ? 'destination' in receipt && validWalletId(receipt.destination) && receipt.destination != receipt.wallet
           : !receipt.keys().hasAny(['destination'])) &&
+        (!receipt.keys().hasAny(['categoryId']) ||
+          (receipt.kind in ['credit', 'debit', 'reversal'] && validCategoryId(receipt.categoryId))) &&
+        (!receipt.keys().hasAny(['categoryNameSnapshot']) ||
+          ('categoryId' in receipt && receipt.categoryNameSnapshot is string &&
+            receipt.categoryNameSnapshot.size() <= 32)) &&
+        (!receipt.keys().hasAny(['categoryCleared']) ||
+          (receipt.action == 'edit' && receipt.categoryCleared == true &&
+            !receipt.keys().hasAny(['categoryId', 'categoryNameSnapshot']))) &&
         receipt.action in ['create', 'adjust', 'edit', 'reverse'] &&
         (receipt.action == 'reverse'
           ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
@@ -294,6 +406,8 @@ service cloud.firestore {
         entry.kind == receipt.kind &&
         entry.wallet == receipt.wallet &&
         entry.get('destination', '') == receipt.get('destination', '') &&
+        entry.get('categoryId', '') == receipt.get('categoryId', '') &&
+        entry.get('categoryNameSnapshot', '') == receipt.get('categoryNameSnapshot', '') &&
         entry.note == receipt.note &&
         entry.occurredAt == receipt.occurredAt;
     }
@@ -319,6 +433,8 @@ service cloud.firestore {
             previous.schemaVersion in [1, 2] &&
             entry.schemaVersion in [previous.schemaVersion, before.schemaVersion] &&
             !previous.keys().hasAny(['reversedByEntryId']) &&
+            (!previous.keys().hasAny(['categoryId']) || entry.keys().hasAny(['categoryId']) ||
+              receipt.get('categoryCleared', false) == true) &&
             !receipt.keys().hasAny(['reminderId', 'reminderOccurrenceKey']) &&
             receipt.expectedRevision == previous.revision && entry.createdAt == previous.createdAt &&
             entry.occurredAt <= request.time + duration.value(5, 'm') &&
@@ -359,6 +475,8 @@ service cloud.firestore {
         marked.diff(original).affectedKeys().hasOnly(['reversedByEntryId']) &&
         marked.reversedByEntryId == id &&
         entry.wallet == original.wallet && entry.amountPaise == original.amountPaise &&
+        entry.get('categoryId', '') == original.get('categoryId', '') &&
+        entry.get('categoryNameSnapshot', '') == original.get('categoryNameSnapshot', '') &&
         signedAmount(entry) == -signedAmount(original) &&
         validAmount(receipt.amountPaise, 1) && receipt.amountPaise == entry.amountPaise && receipt.note == '' &&
         entry.createdAt == request.time && entry.occurredAt <= request.time + duration.value(5, 'm');
@@ -533,7 +651,8 @@ service cloud.firestore {
       return id is string && id.matches('rm_[0-9a-f]{24}') &&
         data.keys().hasOnly(['schemaVersion', 'title', 'category', 'amountPaise', 'walletId',
           'frequency', 'interval', 'startDay', 'endDay', 'timeMinutes', 'monthEndPolicy',
-          'advanceDays', 'snoozeMinutes', 'note', 'status', 'snoozedOccurrenceKey', 'snoozedUntil',
+          'advanceDays', 'snoozeMinutes', 'note', 'status', 'defaultDebitCategoryId',
+          'defaultDebitCategoryNameSnapshot', 'snoozedOccurrenceKey', 'snoozedUntil',
           'createdAt', 'updatedAt']) &&
         data.schemaVersion == 1 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
@@ -552,12 +671,143 @@ service cloud.firestore {
         data.advanceDays in [0, 1, 2, 3, 7] &&
         data.note is string && data.note.size() <= 200 &&
         data.status in ['active', 'paused'] &&
+        (!data.keys().hasAny(['defaultDebitCategoryId']) || data.defaultDebitCategoryId == null ||
+          validCategoryId(data.defaultDebitCategoryId)) &&
+        (!data.keys().hasAny(['defaultDebitCategoryNameSnapshot']) ||
+          data.defaultDebitCategoryNameSnapshot == null ||
+          (data.defaultDebitCategoryNameSnapshot is string &&
+            data.defaultDebitCategoryNameSnapshot.size() <= 32)) &&
         (!data.keys().hasAny(['snoozedOccurrenceKey']) || data.snoozedOccurrenceKey == null ||
           (data.snoozedOccurrenceKey is string &&
             data.snoozedOccurrenceKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))) &&
         (!data.keys().hasAny(['snoozedUntil']) || data.snoozedUntil == null ||
           data.snoozedUntil is timestamp) &&
         data.createdAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function validEncryptedEntry(entry, isNew) {
+      return entry.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'revision', 'lastOperationId', 'occurredYm',
+          'reversesEntryId', 'reversedByEntryId', 'createdAt', 'updatedAt']) &&
+        validEnvelope(entry) &&
+        entry.revision is int && entry.revision >= 0 && entry.revision <= 2147483647 &&
+        entry.lastOperationId is string && entry.lastOperationId.matches('[0-9a-f]{32}') &&
+        entry.occurredYm is int && entry.occurredYm >= 100001 && entry.occurredYm <= 999912 &&
+        entry.updatedAt == request.time &&
+        (isNew ? entry.createdAt == request.time : entry.createdAt is timestamp);
+    }
+
+    function validEncryptedReceiptSelf(receipt, id, isNew) {
+      return receipt.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'action', 'entryId', 'expectedRevision', 'resultRevision',
+          'reversesEntryId', 'createdAt']) &&
+        validEnvelope(receipt) &&
+        receipt.action in ['create', 'adjust', 'edit', 'reverse'] &&
+        receipt.entryId is string && receipt.entryId.matches('[0-9a-f]{32}') &&
+        receipt.expectedRevision is int && receipt.expectedRevision >= -1 &&
+        receipt.resultRevision is int && receipt.resultRevision <= 2147483647 &&
+        receipt.resultRevision == (receipt.action == 'reverse' ? 0 : receipt.expectedRevision + 1) &&
+        (receipt.action == 'edit' ? receipt.entryId != id : receipt.entryId == id) &&
+        (receipt.action == 'reverse'
+          ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
+            receipt.reversesEntryId != id && receipt.expectedRevision >= 0
+          : !receipt.keys().hasAny(['reversesEntryId'])) &&
+        (isNew ? receipt.createdAt == request.time : receipt.createdAt is timestamp);
+    }
+
+    function validEncryptedWalletOp(uid, id, op) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let archPath = archivedWalletPath(uid, op.walletId);
+      return id is string && id.matches('[0-9a-f]{32}') &&
+        !exists(walletOpPath(uid, id)) &&
+        before.schemaVersion == 3 && after.schemaVersion == 3 &&
+        op.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'action', 'walletId', 'expectedRevision',
+          'resultRevision', 'createdAt']) &&
+        validEnvelope(op) &&
+        op.action in ['wallet_add', 'wallet_update', 'wallet_reorder', 'wallet_archive', 'wallet_restore', 'key_rotate'] &&
+        validDigitalWalletId(op.walletId) &&
+        op.expectedRevision == before.revision &&
+        op.resultRevision == before.revision + 1 &&
+        op.resultRevision <= 2147483647 &&
+        op.createdAt == request.time &&
+        after.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'revision', 'lastOperationId', 'updatedAt']) &&
+        validEnvelope(after) &&
+        after.revision == before.revision + 1 &&
+        after.lastOperationId == id &&
+        after.updatedAt == request.time &&
+        after.keyVersion >= before.keyVersion &&
+        (op.action == 'wallet_archive' ? !exists(archPath) && existsAfter(archPath) : true) &&
+        (op.action == 'wallet_restore' ? exists(archPath) && !existsAfter(archPath) : true) &&
+        (op.action == 'key_rotate'
+          ? existsAfter(keyEnvelopePath(uid)) &&
+            getAfter(keyEnvelopePath(uid)).data.activeKeyVersion > get(keyEnvelopePath(uid)).data.activeKeyVersion &&
+            after.keyVersion > before.keyVersion
+          : true);
+    }
+
+    function validEncryptedWalletNext(before, after, id) {
+      return after.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+          'authTag', 'encryptedPayload', 'revision', 'lastOperationId', 'updatedAt']) &&
+        validEnvelope(after) &&
+        after.revision == before.revision + 1 &&
+        after.lastOperationId == id &&
+        after.updatedAt == request.time &&
+        after.keyVersion >= before.keyVersion;
+    }
+
+    function validEncryptedLedgerBase(uid, id, receipt, isNew) {
+      let before = get(walletPath(uid)).data;
+      let after = getAfter(walletPath(uid)).data;
+      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
+      return id is string && id.matches('[0-9a-f]{32}') &&
+        !exists(operationPath(uid, id)) &&
+        before.schemaVersion == 3 &&
+        validEncryptedReceiptSelf(receipt, id, true) &&
+        existsAfter(entryPath(uid, receipt.entryId)) &&
+        existsAfter(walletPath(uid)) &&
+        validEncryptedEntry(entry, isNew) &&
+        entry.lastOperationId == id &&
+        entry.revision == receipt.resultRevision &&
+        validEncryptedWalletNext(before, after, id);
+    }
+
+    function validEncryptedCreateOp(uid, id, receipt) {
+      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
+      return validEncryptedLedgerBase(uid, id, receipt, true) &&
+        !exists(entryPath(uid, id)) &&
+        !entry.keys().hasAny(['reversesEntryId', 'reversedByEntryId']);
+    }
+
+    function validEncryptedEditOp(uid, id, receipt) {
+      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
+      let previous = get(entryPath(uid, receipt.entryId)).data;
+      return validEncryptedLedgerBase(uid, id, receipt, false) &&
+        exists(entryPath(uid, receipt.entryId)) &&
+        previous.schemaVersion == 3 &&
+        !previous.keys().hasAny(['reversedByEntryId']) &&
+        receipt.expectedRevision == previous.revision &&
+        entry.createdAt == previous.createdAt &&
+        !entry.keys().hasAny(['reversesEntryId', 'reversedByEntryId']);
+    }
+
+    function validEncryptedReverseOp(uid, id, receipt) {
+      let entry = getAfter(entryPath(uid, receipt.entryId)).data;
+      let origPath = entryPath(uid, receipt.reversesEntryId);
+      let original = get(origPath).data;
+      let marked = getAfter(origPath).data;
+      return validEncryptedLedgerBase(uid, id, receipt, true) &&
+        !exists(entryPath(uid, id)) &&
+        exists(origPath) &&
+        original.schemaVersion == 3 &&
+        original.revision == receipt.expectedRevision &&
+        !original.keys().hasAny(['reversedByEntryId']) &&
+        marked.diff(original).affectedKeys().hasOnly(['reversedByEntryId']) &&
+        marked.reversedByEntryId == id &&
+        entry.reversesEntryId == receipt.reversesEntryId &&
+        entry.revision == 0;
     }
 
     function validOccurrenceBase(data, id) {
@@ -598,75 +848,255 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isOwner(uid);
-      allow create: if isOwner(uid) && notDeleting(uid) && newProfile(request.resource.data) &&
-        !exists(walletPath(uid)) && openingWallet(getAfter(walletPath(uid)).data);
-      allow update: if isOwner(uid) && notDeleting(uid) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'nickname', 'updatedAt']) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'nickname']) &&
-        validProfileName(request.resource.data.username) &&
-        validProfileName(request.resource.data.nickname) &&
-        request.resource.data.updatedAt == request.time;
-      allow delete: if isOwner(uid) && isDeleting(uid) && !exists(walletPath(uid));
+      allow create: if isOwner(uid) && !isDeleting(uid) && !exists(walletPath(uid)) && (
+        (!isMigrationLocked(uid) && newProfile(request.resource.data) && openingWallet(getAfter(walletPath(uid)).data)) ||
+        (validEncryptedProfile(request.resource.data) &&
+          openingEncryptedWallet(getAfter(walletPath(uid)).data) &&
+          existsAfter(keyEnvelopePath(uid)))
+      );
+      allow update: if isOwner(uid) && !isDeleting(uid) && (
+        (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'nickname', 'updatedAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(['username', 'nickname']) &&
+          validProfileName(request.resource.data.username) &&
+          validProfileName(request.resource.data.nickname) &&
+          request.resource.data.updatedAt == request.time) ||
+        (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+          validEncryptedProfile(request.resource.data) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          getAfter(walletPath(uid)).data.schemaVersion == 3) ||
+        (resource.data.schemaVersion == 3 &&
+          validEncryptedProfile(request.resource.data) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.keyVersion >= resource.data.keyVersion)
+      );
+      allow delete: if isOwner(uid) && isDeleting(uid) && !existsAfter(walletPath(uid));
 
-      match /accountMeta/{docId} {
-        allow get: if isOwner(uid) && docId == 'deletion';
-        allow create: if isOwner(uid) && docId == 'deletion' &&
-          request.resource.data.keys().hasOnly(['schemaVersion', 'status', 'requestedAt', 'updatedAt']) &&
+      match /accountMeta/deletion {
+        allow get: if isOwner(uid);
+        allow create: if isOwner(uid) && recentAuth() &&
           request.resource.data.schemaVersion == 1 &&
-          request.resource.data.status == 'pending' &&
           request.resource.data.requestedAt == request.time &&
-          request.resource.data.updatedAt == request.time;
-        allow delete: if isOwner(uid) && docId == 'deletion' &&
-          !exists(profilePath(uid)) && !exists(walletPath(uid));
+          ((request.resource.data.status == 'deleting' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'status', 'requestedAt'])) ||
+           (request.resource.data.status == 'pending' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'status', 'requestedAt', 'updatedAt']) &&
+            request.resource.data.updatedAt == request.time));
+        allow update: if false;
+        allow delete: if isOwner(uid) && recentAuth() &&
+          !exists(profilePath(uid)) &&
+          !exists(walletPath(uid));
+      }
+
+      function validPassphraseFields(data) {
+        return (!data.keys().hasAny(['passphraseKdf', 'passphraseSlots']) ||
+          (data.keys().hasAll(['passphraseKdf', 'passphraseSlots']) &&
+            data.passphraseKdf is map &&
+            data.passphraseKdf.keys().hasOnly(['alg', 'm', 't', 'p']) &&
+            data.passphraseKdf.alg == 'argon2id' &&
+            data.passphraseKdf.m is int && data.passphraseKdf.m >= 1024 && data.passphraseKdf.m <= 65536 &&
+            data.passphraseKdf.t is int && data.passphraseKdf.t >= 1 && data.passphraseKdf.t <= 16 &&
+            data.passphraseKdf.p is int && data.passphraseKdf.p >= 1 && data.passphraseKdf.p <= 8 &&
+            data.passphraseSlots is map &&
+            data.passphraseSlots.size() >= 1 &&
+            data.passphraseSlots.size() <= 50));
+      }
+
+      match /encryption/{docId} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && !isDeleting(uid) && (
+          (docId == 'keyEnvelope' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'passphraseKdf',
+              'passphraseSlots', 'updatedAt']) &&
+            request.resource.data.keys().hasAll(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.encryptionVersion == 1 &&
+            request.resource.data.activeKeyVersion is int &&
+            request.resource.data.activeKeyVersion >= 1 &&
+            request.resource.data.recoveryKeyId is string &&
+            request.resource.data.recoveryKeyId.matches('[0-9a-f]{16}') &&
+            request.resource.data.slots is map &&
+            request.resource.data.slots.size() >= 1 &&
+            request.resource.data.slots.size() <= 50 &&
+            validPassphraseFields(request.resource.data) &&
+            request.resource.data.updatedAt == request.time) ||
+          (docId == 'migration' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'state', 'fromWalletSchema', 'migratedDocs', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.state == 'locking' &&
+            request.resource.data.fromWalletSchema in [1, 2] &&
+            request.resource.data.migratedDocs == 0 &&
+            request.resource.data.updatedAt == request.time &&
+            get(profilePath(uid)).data.schemaVersion == 1 &&
+            (exists(keyEnvelopePath(uid)) || existsAfter(keyEnvelopePath(uid))))
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && (
+          (docId == 'keyEnvelope' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'passphraseKdf',
+              'passphraseSlots', 'updatedAt']) &&
+            request.resource.data.keys().hasAll(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.encryptionVersion == 1 &&
+            request.resource.data.activeKeyVersion is int &&
+            request.resource.data.activeKeyVersion >= resource.data.activeKeyVersion &&
+            request.resource.data.recoveryKeyId is string &&
+            request.resource.data.recoveryKeyId.matches('[0-9a-f]{16}') &&
+            request.resource.data.slots is map &&
+            request.resource.data.slots.size() >= 1 &&
+            request.resource.data.slots.size() <= 50 &&
+            validPassphraseFields(request.resource.data) &&
+            request.resource.data.updatedAt == request.time) ||
+          (docId == 'migration' &&
+            resource.data.state != 'complete' &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'state', 'fromWalletSchema', 'migratedDocs', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.fromWalletSchema == resource.data.fromWalletSchema &&
+            request.resource.data.state in ['locking', 'migrating', 'verifying', 'complete'] &&
+            request.resource.data.updatedAt == request.time &&
+            (request.resource.data.state == 'complete'
+              ? getAfter(profilePath(uid)).data.schemaVersion == 3 &&
+                getAfter(walletPath(uid)).data.schemaVersion == 3
+              : true))
+        );
+        allow delete: if isOwner(uid) && isDeleting(uid);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          validDeviceDoc(request.resource.data, deviceId) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.lastSeenAt == request.time;
+        allow update: if isOwner(uid) && !isDeleting(uid) &&
+          validDeviceDoc(request.resource.data, deviceId) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (resource.data.status == 'revoked' ? request.resource.data.status == 'revoked' : true);
+        allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /wallets/current {
         allow get: if isOwner(uid);
-        allow create: if isOwner(uid) && notDeleting(uid) && openingWallet(request.resource.data) &&
-          !exists(profilePath(uid)) && newProfile(getAfter(profilePath(uid)).data);
-        allow update: if isOwner(uid) && notDeleting(uid) &&
-          'lastOperationId' in request.resource.data &&
-          (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
-           hasFreshWalletOp(uid, request.resource.data.lastOperationId));
+        allow create: if isOwner(uid) && !isDeleting(uid) && !exists(profilePath(uid)) && (
+          (!isMigrationLocked(uid) && openingWallet(request.resource.data) && newProfile(getAfter(profilePath(uid)).data)) ||
+          (openingEncryptedWallet(request.resource.data) && validEncryptedProfile(getAfter(profilePath(uid)).data) && existsAfter(keyEnvelopePath(uid)))
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && (
+          (resource.data.schemaVersion in [1, 2] &&
+            request.resource.data.schemaVersion in [1, 2] &&
+            !isMigrationLocked(uid) &&
+            'lastOperationId' in request.resource.data &&
+            (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
+             hasFreshWalletOp(uid, request.resource.data.lastOperationId))) ||
+          (resource.data.schemaVersion in [1, 2] &&
+            request.resource.data.schemaVersion == 3 &&
+            isMigrationLocked(uid) &&
+            getAfter(migrationLockPath(uid)).data.state == 'complete' &&
+            getAfter(profilePath(uid)).data.schemaVersion == 3 &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+              'authTag', 'encryptedPayload', 'revision', 'lastOperationId', 'updatedAt']) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.revision == resource.data.revision &&
+            request.resource.data.lastOperationId == resource.data.lastOperationId &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            request.resource.data.schemaVersion == 3 &&
+            'lastOperationId' in request.resource.data &&
+            (hasFreshOperation(uid, request.resource.data.lastOperationId) ||
+             hasFreshWalletOp(uid, request.resource.data.lastOperationId)))
+        );
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /archivedWallets/{walletId} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && validDigitalWalletId(walletId) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && validDigitalWalletId(walletId) &&
           'lastOperationId' in request.resource.data &&
           hasFreshWalletOp(uid, request.resource.data.lastOperationId) &&
           getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.action == 'wallet_archive' &&
-          getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.wallet == walletId;
+          ((get(walletPath(uid)).data.schemaVersion != 3 && !isMigrationLocked(uid) &&
+            getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.wallet == walletId) ||
+           (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'lastOperationId', 'archivedAt']) &&
+            request.resource.data.archivedAt == request.time &&
+            getAfter(walletOpPath(uid, request.resource.data.lastOperationId)).data.walletId == walletId));
+        allow update: if isOwner(uid) && !isDeleting(uid) && validDigitalWalletId(walletId) &&
+          validEnvelope(request.resource.data) &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+            'nonce', 'authTag', 'encryptedPayload', 'lastOperationId', 'archivedAt']) &&
+          (resource.data.keys().hasAny(['schemaVersion']) && resource.data.schemaVersion == 3
+            ? request.resource.data.keyVersion >= resource.data.keyVersion &&
+              request.resource.data.lastOperationId == resource.data.lastOperationId
+            : isMigrationLocked(uid) && request.resource.data.lastOperationId == resource.data.lastOperationId);
         allow delete: if isOwner(uid) && (isDeleting(uid) ||
-          (notDeleting(uid) && validDigitalWalletId(walletId) &&
-          existsAfter(walletPath(uid)) &&
-          'lastOperationId' in getAfter(walletPath(uid)).data &&
-          hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
-          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
-          getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId));
+          (validDigitalWalletId(walletId) &&
+            existsAfter(walletPath(uid)) &&
+            'lastOperationId' in getAfter(walletPath(uid)).data &&
+            hasFreshWalletOp(uid, getAfter(walletPath(uid)).data.lastOperationId) &&
+            getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.action == 'wallet_restore' &&
+            ((get(walletPath(uid)).data.schemaVersion != 3 && !isMigrationLocked(uid) &&
+              getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.wallet == walletId) ||
+             (get(walletPath(uid)).data.schemaVersion == 3 &&
+              getAfter(walletOpPath(uid, getAfter(walletPath(uid)).data.lastOperationId)).data.walletId == walletId))));
       }
 
       match /transactions/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) &&
-          'lastOperationId' in request.resource.data &&
-          validEntrySelf(request.resource.data, true) &&
-          ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
-            getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id) ||
-           (request.resource.data.lastOperationId == id &&
-            hasFreshWalletOp(uid, id) &&
-            getAfter(walletOpPath(uid, id)).data.action == 'wallet_add' &&
-            getAfter(walletOpPath(uid, id)).data.amountPaise > 0));
-        allow update: if isOwner(uid) && notDeleting(uid) && !resource.data.keys().hasAny(['reversedByEntryId']) &&
+        allow create: if isOwner(uid) && !isDeleting(uid) && 'lastOperationId' in request.resource.data && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion in [1, 2] &&
+            validEntrySelf(request.resource.data, true) &&
+            ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id) ||
+             (request.resource.data.lastOperationId == id &&
+              hasFreshWalletOp(uid, id) &&
+              getAfter(walletOpPath(uid, id)).data.action == 'wallet_add' &&
+              getAfter(walletOpPath(uid, id)).data.amountPaise > 0))) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEncryptedEntry(request.resource.data, true) &&
+            ((hasFreshOperation(uid, request.resource.data.lastOperationId) &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id) ||
+             (request.resource.data.lastOperationId == id &&
+              hasFreshWalletOp(uid, id) &&
+              getAfter(walletOpPath(uid, id)).data.action == 'wallet_add')))
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) &&
+          resource.data.schemaVersion != 3 && isMigrationLocked(uid) &&
+          validEncryptedEntry(request.resource.data, false) &&
+          request.resource.data.revision == resource.data.revision &&
+          request.resource.data.lastOperationId == resource.data.lastOperationId &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow update: if isOwner(uid) && !isDeleting(uid) &&
+          resource.data.schemaVersion in [1, 2] && !isMigrationLocked(uid) &&
+          !resource.data.keys().hasAny(['reversedByEntryId']) &&
           (request.resource.data.keys().hasAny(['reversedByEntryId'])
             ? hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
               getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
               getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.reversesEntryId == id
             : 'lastOperationId' in request.resource.data &&
               validEntrySelf(request.resource.data, false) &&
+              hasFreshOperation(uid, request.resource.data.lastOperationId) &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.action == 'edit' &&
+              getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id);
+        allow update: if isOwner(uid) && !isDeleting(uid) &&
+          resource.data.schemaVersion == 3 &&
+          !resource.data.keys().hasAny(['reversedByEntryId']) &&
+          (request.resource.data.keys().hasAny(['reversedByEntryId'])
+            ? hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
+              getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
+              getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.reversesEntryId == id
+            : 'lastOperationId' in request.resource.data &&
+              validEncryptedEntry(request.resource.data, false) &&
+              request.resource.data.createdAt == resource.data.createdAt &&
+              request.resource.data.keyVersion >= resource.data.keyVersion &&
               hasFreshOperation(uid, request.resource.data.lastOperationId) &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.action == 'edit' &&
               getAfter(operationPath(uid, request.resource.data.lastOperationId)).data.entryId == id);
@@ -677,9 +1107,33 @@ service cloud.firestore {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          !request.resource.data.keys().hasAny(['schemaVersion']) &&
+          !isMigrationLocked(uid) &&
+          'action' in request.resource.data &&
           request.resource.data.action in ['create', 'adjust', 'edit', 'reverse'] &&
           validLedgerOp(uid, id, request.resource.data);
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          request.resource.data.get('schemaVersion', 0) == 3 &&
+          'action' in request.resource.data &&
+          request.resource.data.action in ['create', 'adjust'] &&
+          validEncryptedCreateOp(uid, id, request.resource.data);
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          request.resource.data.get('schemaVersion', 0) == 3 &&
+          request.resource.data.get('action', '') == 'edit' &&
+          validEncryptedEditOp(uid, id, request.resource.data);
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          request.resource.data.get('schemaVersion', 0) == 3 &&
+          request.resource.data.get('action', '') == 'reverse' &&
+          validEncryptedReverseOp(uid, id, request.resource.data);
+        allow update: if isOwner(uid) && !isDeleting(uid) && isMigrationLocked(uid) &&
+          !resource.data.keys().hasAny(['schemaVersion']) &&
+          validEncryptedReceiptSelf(request.resource.data, id, false) &&
+          request.resource.data.action == resource.data.action &&
+          request.resource.data.entryId == resource.data.entryId &&
+          request.resource.data.expectedRevision == resource.data.expectedRevision &&
+          request.resource.data.resultRevision == resource.data.resultRevision &&
+          request.resource.data.createdAt == resource.data.createdAt;
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
@@ -687,7 +1141,10 @@ service cloud.firestore {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int &&
           request.query.limit >= 1 && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && 'action' in request.resource.data &&
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          !request.resource.data.keys().hasAny(['schemaVersion']) &&
+          !isMigrationLocked(uid) &&
+          'action' in request.resource.data &&
           (request.resource.data.action == 'migrate_v2'
             ? validMigrateV2Op(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_add'
@@ -700,84 +1157,268 @@ service cloud.firestore {
             ? validWalletArchiveOp(uid, id, request.resource.data)
             : request.resource.data.action == 'wallet_restore' &&
               validWalletRestoreOp(uid, id, request.resource.data));
+        allow create: if isOwner(uid) && !isDeleting(uid) &&
+          request.resource.data.get('schemaVersion', 0) == 3 &&
+          'action' in request.resource.data &&
+          validEncryptedWalletOp(uid, id, request.resource.data);
+        allow update: if isOwner(uid) && !isDeleting(uid) && isMigrationLocked(uid) &&
+          !resource.data.keys().hasAny(['schemaVersion']) &&
+          validEnvelope(request.resource.data) &&
+          request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
+            'authTag', 'encryptedPayload', 'action', 'walletId', 'expectedRevision',
+            'resultRevision', 'createdAt']) &&
+          request.resource.data.action == resource.data.action &&
+          request.resource.data.expectedRevision == resource.data.expectedRevision &&
+          request.resource.data.resultRevision == resource.data.resultRevision &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(uid) && isDeleting(uid);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
+        allow create: if isOwner(uid) && !isDeleting(uid) && validCategoryId(categoryId) && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion != 3 &&
+            validCategoryDoc(request.resource.data, categoryId) &&
+            request.resource.data.createdAt == request.time) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time)
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && validCategoryId(categoryId) && (
+          (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+            validCategoryDoc(request.resource.data, categoryId) &&
+            request.resource.data.kind == resource.data.kind &&
+            request.resource.data.isDefault == resource.data.isDefault &&
+            request.resource.data.createdAt == resource.data.createdAt) ||
+          (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.keyVersion >= resource.data.keyVersion &&
+            request.resource.data.updatedAt == request.time)
+        );
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /reminders/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && validReminderDoc(request.resource.data, id) &&
-          request.resource.data.createdAt == request.time;
-        allow update: if isOwner(uid) && notDeleting(uid) && validReminderDoc(request.resource.data, id) &&
-          request.resource.data.createdAt == resource.data.createdAt;
+        allow create: if isOwner(uid) && !isDeleting(uid) && id.matches('rm_[0-9a-f]{24}') && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion != 3 &&
+            validReminderDoc(request.resource.data, id) &&
+            request.resource.data.createdAt == request.time) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time)
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && id.matches('rm_[0-9a-f]{24}') && (
+          (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+            validReminderDoc(request.resource.data, id) &&
+            request.resource.data.createdAt == resource.data.createdAt) ||
+          (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'createdAt', 'updatedAt']) &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.keyVersion >= resource.data.keyVersion &&
+            request.resource.data.updatedAt == request.time)
+        );
         allow delete: if isOwner(uid);
       }
 
       match /reminderOccurrences/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && validOccurrenceMutation(uid, null, request.resource.data, id);
-        allow update: if isOwner(uid) && notDeleting(uid) && validOccurrenceMutation(uid, resource.data, request.resource.data, id);
+        allow create: if isOwner(uid) && !isDeleting(uid) && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion != 3 &&
+            validOccurrenceMutation(uid, null, request.resource.data, id)) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'reminderId', 'state', 'entryId',
+              'operationId', 'reversedByEntryId', 'createdAt', 'updatedAt']) &&
+            request.resource.data.reminderId is string &&
+            request.resource.data.reminderId.matches('rm_[0-9a-f]{24}') &&
+            request.resource.data.state in ['snoozed', 'skipped', 'recorded'] &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time &&
+            (request.resource.data.state == 'recorded'
+              ? request.resource.data.entryId == request.resource.data.operationId &&
+                hasFreshOperation(uid, request.resource.data.operationId)
+              : !request.resource.data.keys().hasAny(['entryId', 'operationId', 'reversedByEntryId'])))
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && (
+          (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+            validOccurrenceMutation(uid, resource.data, request.resource.data, id)) ||
+          (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.reminderId == resource.data.reminderId &&
+            request.resource.data.state == resource.data.state &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            (resource.data.state == 'recorded'
+              ? !resource.data.keys().hasAny(['reversedByEntryId']) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversedByEntryId', 'updatedAt']) &&
+                hasFreshOperation(uid, request.resource.data.reversedByEntryId) &&
+                getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.action == 'reverse' &&
+                getAfter(operationPath(uid, request.resource.data.reversedByEntryId)).data.reversesEntryId == resource.data.entryId
+              : resource.data.state != 'skipped' &&
+                validEnvelope(request.resource.data) &&
+                request.resource.data.reminderId == resource.data.reminderId &&
+                request.resource.data.createdAt == resource.data.createdAt &&
+                request.resource.data.keyVersion >= resource.data.keyVersion &&
+                request.resource.data.state in ['snoozed', 'skipped', 'recorded'] &&
+                request.resource.data.updatedAt == request.time &&
+                (request.resource.data.state == 'recorded'
+                  ? request.resource.data.entryId == request.resource.data.operationId &&
+                    hasFreshOperation(uid, request.resource.data.operationId)
+                  : !request.resource.data.keys().hasAny(['entryId', 'operationId', 'reversedByEntryId']))))
+        );
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debts/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
-          request.resource.data.keys().hasOnly(['schemaVersion', 'borrowerName', 'amountLentPaise',
-            'repaidPaise', 'sourceWalletId', 'sourceWalletNameSnapshot', 'lentAt',
-            'expectedRepaymentDay', 'note', 'reminderEnabled', 'reminderTimeMinutes',
-            'entryId', 'cancelled', 'createdAt', 'updatedAt']) &&
-          request.resource.data.schemaVersion == 1 &&
-          request.resource.data.borrowerName is string &&
-          request.resource.data.borrowerName.size() >= 1 &&
-          request.resource.data.borrowerName.size() <= 60 &&
-          validAmount(request.resource.data.amountLentPaise, 1) &&
-          request.resource.data.repaidPaise == 0 &&
-          request.resource.data.cancelled == false &&
-          validWalletId(request.resource.data.sourceWalletId) &&
-          request.resource.data.entryId is string &&
-          request.resource.data.entryId.matches('[0-9a-f]{32}') &&
-          existsAfter(entryPath(uid, request.resource.data.entryId)) &&
-          request.resource.data.createdAt == request.time &&
-          request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && notDeleting(uid) && id.matches('db_[0-9a-f]{24}') &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'borrowerName', 'expectedRepaymentDay', 'note', 'reminderEnabled',
-            'reminderTimeMinutes', 'repaidPaise', 'cancelled', 'updatedAt'
-          ]) &&
-          request.resource.data.borrowerName is string &&
-          request.resource.data.borrowerName.size() >= 1 &&
-          request.resource.data.borrowerName.size() <= 60 &&
-          request.resource.data.repaidPaise is int &&
-          request.resource.data.repaidPaise >= 0 &&
-          request.resource.data.repaidPaise <= resource.data.amountLentPaise &&
-          request.resource.data.cancelled is bool &&
-          request.resource.data.updatedAt == request.time;
+        allow create: if isOwner(uid) && !isDeleting(uid) && id.matches('db_[0-9a-f]{24}') && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion != 3 &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'borrowerName', 'amountLentPaise',
+              'repaidPaise', 'sourceWalletId', 'sourceWalletNameSnapshot', 'lentAt',
+              'expectedRepaymentDay', 'note', 'reminderEnabled', 'reminderTimeMinutes',
+              'entryId', 'cancelled', 'createdAt', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.borrowerName is string &&
+            request.resource.data.borrowerName.size() >= 1 &&
+            request.resource.data.borrowerName.size() <= 60 &&
+            validAmount(request.resource.data.amountLentPaise, 1) &&
+            request.resource.data.repaidPaise == 0 &&
+            request.resource.data.cancelled == false &&
+            validWalletId(request.resource.data.sourceWalletId) &&
+            request.resource.data.entryId is string &&
+            request.resource.data.entryId.matches('[0-9a-f]{32}') &&
+            existsAfter(entryPath(uid, request.resource.data.entryId)) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'lentYm', 'entryId', 'createdAt', 'updatedAt']) &&
+            request.resource.data.lentYm is int &&
+            request.resource.data.lentYm >= 100001 &&
+            request.resource.data.lentYm <= 999912 &&
+            request.resource.data.entryId is string &&
+            request.resource.data.entryId.matches('[0-9a-f]{32}') &&
+            existsAfter(entryPath(uid, request.resource.data.entryId)) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time)
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && id.matches('db_[0-9a-f]{24}') && (
+          (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'borrowerName', 'expectedRepaymentDay', 'note', 'reminderEnabled',
+              'reminderTimeMinutes', 'repaidPaise', 'cancelled', 'updatedAt'
+            ]) &&
+            request.resource.data.borrowerName is string &&
+            request.resource.data.borrowerName.size() >= 1 &&
+            request.resource.data.borrowerName.size() <= 60 &&
+            request.resource.data.repaidPaise is int &&
+            request.resource.data.repaidPaise >= 0 &&
+            request.resource.data.repaidPaise <= resource.data.amountLentPaise &&
+            request.resource.data.cancelled is bool &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'lentYm', 'entryId', 'createdAt', 'updatedAt']) &&
+            request.resource.data.entryId == resource.data.entryId &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'lentYm', 'entryId', 'createdAt', 'updatedAt']) &&
+            request.resource.data.lentYm == resource.data.lentYm &&
+            request.resource.data.entryId == resource.data.entryId &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.keyVersion >= resource.data.keyVersion &&
+            request.resource.data.updatedAt == request.time)
+        );
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
 
       match /debtRepayments/{id} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
-        allow create: if isOwner(uid) && notDeleting(uid) && id.matches('[0-9a-f]{32}') &&
-          request.resource.data.keys().hasOnly(['schemaVersion', 'debtId', 'amountPaise',
-            'walletId', 'walletNameSnapshot', 'note', 'occurredAt', 'reversed',
-            'createdAt', 'updatedAt']) &&
-          request.resource.data.schemaVersion == 1 &&
-          request.resource.data.debtId is string &&
-          request.resource.data.debtId.matches('db_[0-9a-f]{24}') &&
-          validAmount(request.resource.data.amountPaise, 1) &&
-          validWalletId(request.resource.data.walletId) &&
-          request.resource.data.reversed == false &&
-          existsAfter(entryPath(uid, id)) &&
-          request.resource.data.createdAt == request.time &&
-          request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(uid) && notDeleting(uid) && id.matches('[0-9a-f]{32}') &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed', 'updatedAt']) &&
-          request.resource.data.reversed == true &&
-          request.resource.data.updatedAt == request.time;
+        allow create: if isOwner(uid) && !isDeleting(uid) && id.matches('[0-9a-f]{32}') && (
+          (!isMigrationLocked(uid) && get(walletPath(uid)).data.schemaVersion != 3 &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'debtId', 'amountPaise',
+              'walletId', 'walletNameSnapshot', 'note', 'occurredAt', 'reversed',
+              'createdAt', 'updatedAt']) &&
+            request.resource.data.schemaVersion == 1 &&
+            request.resource.data.debtId is string &&
+            request.resource.data.debtId.matches('db_[0-9a-f]{24}') &&
+            validAmount(request.resource.data.amountPaise, 1) &&
+            validWalletId(request.resource.data.walletId) &&
+            request.resource.data.reversed == false &&
+            existsAfter(entryPath(uid, id)) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time) ||
+          (get(walletPath(uid)).data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'debtId', 'occurredYm', 'createdAt', 'updatedAt']) &&
+            request.resource.data.debtId is string &&
+            request.resource.data.debtId.matches('db_[0-9a-f]{24}') &&
+            request.resource.data.occurredYm is int &&
+            request.resource.data.occurredYm >= 100001 &&
+            request.resource.data.occurredYm <= 999912 &&
+            existsAfter(entryPath(uid, id)) &&
+            request.resource.data.createdAt == request.time &&
+            request.resource.data.updatedAt == request.time)
+        );
+        allow update: if isOwner(uid) && !isDeleting(uid) && id.matches('[0-9a-f]{32}') && (
+          (resource.data.schemaVersion == 1 && !isMigrationLocked(uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed', 'updatedAt']) &&
+            request.resource.data.reversed == true &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 1 && isMigrationLocked(uid) &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'debtId', 'occurredYm', 'createdAt', 'updatedAt']) &&
+            request.resource.data.debtId == resource.data.debtId &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.updatedAt == request.time) ||
+          (resource.data.schemaVersion == 3 &&
+            validEnvelope(request.resource.data) &&
+            request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion',
+              'nonce', 'authTag', 'encryptedPayload', 'debtId', 'occurredYm', 'createdAt', 'updatedAt']) &&
+            request.resource.data.debtId == resource.data.debtId &&
+            request.resource.data.occurredYm == resource.data.occurredYm &&
+            request.resource.data.createdAt == resource.data.createdAt &&
+            request.resource.data.keyVersion >= resource.data.keyVersion &&
+            request.resource.data.updatedAt == request.time)
+        );
         allow delete: if isOwner(uid) && isDeleting(uid);
       }
     }

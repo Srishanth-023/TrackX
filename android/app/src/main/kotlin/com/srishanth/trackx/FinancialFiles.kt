@@ -1,6 +1,9 @@
 package com.srishanth.trackx
 
 import android.app.Activity
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -28,11 +31,13 @@ internal class FinancialFiles(private val activity: Activity) {
         val headerLength = magic.size + SALT_BYTES + NONCE_BYTES
     }
 
-    private data class Pending(val result: MethodChannel.Result, val writing: Boolean)
+    private data class Pending(val result: MethodChannel.Result, val writing: Boolean, val pdf: Boolean = false)
     private var destination: Uri? = null
+    @Volatile private var savedReport: Uri? = null
     private var pending: Pending? = null
     private val io = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
+    private val statementReader = StatementPdfClient(activity, io)
 
     fun register(messenger: BinaryMessenger) {
         MethodChannel(messenger, "trackx/financial-files").setMethodCallHandler { call, result ->
@@ -60,10 +65,46 @@ internal class FinancialFiles(private val activity: Activity) {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                 }, Pending(result, false))
+                "choosePdf" -> {
+                    if (!StatementPdfService.supported()) {
+                        result.error("unsupported", "PDF text import requires Android 15 or a compatible Android PDF system extension.", null)
+                    } else pick(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/pdf"
+                    }, Pending(result, false, pdf = true))
+                }
+                "extractPdf" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val password = call.argument<String>("password")
+                    if (!StatementPdfService.supported()) {
+                        result.error("unsupported", "PDF text import requires Android 15 or a compatible Android PDF system extension.", null)
+                    } else if (bytes == null || bytes.size !in 5..MAX_PAYLOAD ||
+                        !bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray()) ||
+                        (password != null && password.length > 256)) {
+                        result.error("invalid", "Choose a valid PDF of at most 16 MiB.", null)
+                    } else statementReader.extract(bytes, password, result)
+                }
+                "shareSavedPdf" -> {
+                    val uri = savedReport
+                    savedReport = null
+                    if (uri == null) result.success(false)
+                    else try {
+                        activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }, "Share TrackX report"))
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.error("share", "Open the saved PDF in Files to share it.", null)
+                    }
+                }
                 "chooseDestination" -> {
+                    savedReport = null
                     destination = null
                     val format = call.argument<String>("format")
                     val mime = when (format) {
+                        "pdf" -> "application/pdf"
                         "csv" -> "text/csv"
                         "json" -> "application/json"
                         "txbk" -> "application/octet-stream"
@@ -72,11 +113,13 @@ internal class FinancialFiles(private val activity: Activity) {
                     if (mime == null) {
                         result.error("invalid", "This file could not be saved.", null)
                     } else {
-                        val basename = if (format == "txbk") "backup" else "transactions"
+                        val requestedName = call.argument<String>("basename")
+                            ?.takeIf { Regex("""^[a-z0-9_-]{3,40}$""").matches(it) }
+                        val basename = requestedName ?: if (format == "txbk") "backup" else "transactions"
                         pick(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = mime
-                            putExtra(Intent.EXTRA_TITLE, "TrackX-$basename.$format")
+                            putExtra(Intent.EXTRA_TITLE, "TrackX-$basename-${SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())}.$format")
                         }, Pending(result, true))
                     }
                 }
@@ -95,6 +138,7 @@ internal class FinancialFiles(private val activity: Activity) {
                         run(result, "TrackX could not verify the saved file. The destination may contain an incomplete copy.") {
                             requireNotNull(activity.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
                             check(MessageDigest.isEqual(bytes, read(uri)))
+                            if (bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray())) savedReport = uri
                             true
                         }
                     }
@@ -136,7 +180,7 @@ internal class FinancialFiles(private val activity: Activity) {
             destination = uri
             request.result.success(true)
         } else {
-            run(request.result, "This backup could not be opened or exceeds the size limit.") { read(uri) }
+            run(request.result, if (request.pdf) "The PDF could not be opened or exceeds the size limit." else "This backup could not be opened or exceeds the size limit.") { read(uri) }
         }
         return true
     }
@@ -200,6 +244,8 @@ internal class FinancialFiles(private val activity: Activity) {
         pending?.result?.success(null)
         pending = null
         destination = null
+        savedReport = null
+        statementReader.close()
         io.shutdown()
     }
 }

@@ -325,14 +325,16 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
     required String subtitle,
   }) async {
     try {
-      final map = await _channel
-          .invokeMapMethod<Object?, Object?>('authenticateBiometrics', {
-            'scope': scope,
-            'uid': uid,
-            'enabling': enabling,
-            'title': title,
-            'subtitle': subtitle,
-          });
+      final map = await _channel.invokeMapMethod<Object?, Object?>(
+        'authenticateBiometrics',
+        {
+          'scope': scope,
+          'uid': uid,
+          'enabling': enabling,
+          'title': title,
+          'subtitle': subtitle,
+        },
+      );
       return BiometricPromptOutcome.fromWire(map?['status'] as String?);
     } on PlatformException {
       return BiometricPromptOutcome.unavailable;
@@ -857,6 +859,13 @@ class AppSecurityController extends ChangeNotifier {
     _biometricInFlight = false;
     notifyListeners();
     await repository.applyWindowPrivacy(secured: false);
+  }
+
+  Future<void> clearAccountSecurity(String scope, String uid) async {
+    if (_scope == scope && _uid == uid) {
+      await unbindAccount();
+    }
+    await repository.clearScope(scope, uid);
   }
 
   void onLifecycleState(AppLifecycleState lifecycleState) {

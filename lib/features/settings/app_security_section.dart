@@ -15,6 +15,8 @@ class AppSecuritySection extends StatefulWidget {
     this.email,
     this.onSignOut,
     this.onFeatureTutorial,
+    this.onOpenE2ee,
+    this.e2eeStatusLabel,
   });
 
   final AppSecurityController controller;
@@ -23,6 +25,8 @@ class AppSecuritySection extends StatefulWidget {
   final Future<void> Function()? onSignOut;
   final Future<void> Function(BuildContext, FeatureTutorialId)?
   onFeatureTutorial;
+  final VoidCallback? onOpenE2ee;
+  final String? e2eeStatusLabel;
 
   @override
   State<AppSecuritySection> createState() => _AppSecuritySectionState();
@@ -146,8 +150,7 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
           context,
           onSavePin: widget.controller.setupPinAndUnlock,
           title: 'Create fallback PIN',
-          subtitle:
-              'Set up a 6-digit PIN as a fallback before enabling biometric unlock.',
+          subtitle: 'Set up a 6-digit PIN as a fallback before enabling biometric unlock.',
           confirmSubtitle: 'Re-enter your fallback 6-digit PIN to confirm.',
         );
         if (!createdPin || !mounted) return;
@@ -233,9 +236,7 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
       final state = widget.controller.state;
       if (state.appLockEnabled) {
         final verified = await _verifyExisting(
-          hide
-              ? 'Confirm your identity to hide app previews.'
-              : 'Confirm your identity before showing app previews in recent apps.',
+          hide ? 'Confirm your identity to hide app previews.' : 'Confirm your identity before showing app previews in recent apps.',
         );
         if (!verified) return;
       }
@@ -319,6 +320,18 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
             value: state.hideAppPreview,
             onChanged: _busy ? null : _toggleHideAppPreview,
           ),
+          if (widget.onOpenE2ee case final openE2ee?)
+            ListTile(
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('Data protection'),
+              subtitle: Text(
+                widget.e2eeStatusLabel ??
+                    'Encryption status, recovery options & authorized devices',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              enabled: !_busy,
+              onTap: _busy ? null : openE2ee,
+            ),
           if (state.appLockEnabled)
             ListTile(
               leading: const Icon(Icons.phonelink_lock_outlined),
