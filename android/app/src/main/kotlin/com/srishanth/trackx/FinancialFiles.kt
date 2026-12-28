@@ -113,7 +113,9 @@ internal class FinancialFiles(private val activity: Activity) {
                     if (mime == null) {
                         result.error("invalid", "This file could not be saved.", null)
                     } else {
-                        val basename = if (format == "txbk") "backup" else "transactions"
+                        val requestedName = call.argument<String>("basename")
+                            ?.takeIf { Regex("""^[a-z0-9_-]{3,40}$""").matches(it) }
+                        val basename = requestedName ?: if (format == "txbk") "backup" else "transactions"
                         pick(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = mime

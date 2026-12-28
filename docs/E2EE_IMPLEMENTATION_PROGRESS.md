@@ -11,9 +11,9 @@
 |---|---|---|---|
 | **01** | Existing architecture audit & sensitive-data inventory | **Completed** | [ENCRYPTION_DATA_INVENTORY.md](ENCRYPTION_DATA_INVENTORY.md) — mapped all 11 Firestore collections, Android native stores, Keystore usages, and `TrackXCustomReminders` plaintext gap |
 | **02** | Threat modelling & cryptographic architecture approval | **Completed (Approved)** | [E2EE_THREAT_MODEL.md](E2EE_THREAT_MODEL.md), [E2EE_ARCHITECTURE.md](E2EE_ARCHITECTURE.md) — Owner approved all 6 architecture & trade-off decisions |
-| **03** | Core encryption engine & authenticated document format | **In Progress** | AES-256-GCM, HKDF-SHA-256, 256-bit Crockford Base32 checksummed Recovery Key, canonical AAD, wire codecs, NIST/RFC test vectors |
-| **04** | Secure key storage & recovery mechanism | Pending | `AndroidKeyStore` device key store, CSPRNG 256-bit recovery key, Recovery Kit, memory cleanup |
-| **05** | Encrypted financial engine | Pending | Schema v3 `FirebaseLedgerRepository`, updated `firestore.rules` & Rules tests |
+| **03** | Core encryption engine & authenticated document format | **Completed** | `lib/core/e2ee/e2ee_crypto.dart`, `e2ee_document_codec.dart`, `test/core/e2ee/e2ee_crypto_test.dart` (NIST SP 800-38D + RFC 5869 + adversarial checks passed) |
+| **04** | Secure key storage & recovery mechanism | **Completed** | `TrackXE2eeKeyStore.kt`, `MainActivity.kt`, `e2ee_session.dart`, `e2ee_key_storage_android.dart`, `e2ee_recovery_kit.dart`, `KEY_MANAGEMENT.md`, `ENCRYPTED_FIRESTORE_SCHEMA.md` |
+| **05** | Encrypted financial engine | **In Progress** | Schema v3 `FirebaseLedgerRepository`, `firebase_wallet_codec.dart`, `firebase_account_setup_repository.dart`, `firestore.rules` |
 | **06** | Multi-device key authorization & synchronization | Pending | New-device gate, device registry, revocation & key rotation |
 | **07** | Analytics, categories, debt & reporting compatibility | Pending | Encrypted `FirebaseCategoryRepository`, `FirebaseDebtRepository`, PDF import & report compatibility |
 | **08** | Notifications, backups & account deletion compatibility | Pending | Seal `TrackXCustomReminders` with Keystore, generic lockscreen alerts, key-less account deletion |
