@@ -15,6 +15,20 @@
       ]
     },
     {
+      "collectionGroup": "reminderOccurrences",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "reminderId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "debtRepayments",
       "queryScope": "COLLECTION",
       "fields": [
@@ -24,6 +38,20 @@
         },
         {
           "fieldPath": "occurredAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "debtRepayments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "debtId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "occurredYm",
           "order": "DESCENDING"
         }
       ]

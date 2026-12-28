@@ -1406,3 +1406,239 @@ test('legacy production deletion marker remains resumable with recent authentica
   await assertSucceeds(deleteDoc(doc(fresh, 'users/' + uid)));
   await assertSucceeds(deleteDoc(marker));
 });
+
+function fakeEnvelope({ keyVersion = 1, schemaVersion = 3, payload = 'ZW5jcnlwdGVkX3BheWxvYWQ=' } = {}) {
+  return {
+    schemaVersion,
+    encryptionVersion: 1,
+    keyVersion,
+    nonce: 'AAAAAAAAAAAAAAAA', // 16 base64 chars (12 bytes)
+    authTag: 'AAAAAAAAAAAAAAAAAAAAAA==', // 24 base64 chars (16 bytes)
+    encryptedPayload: payload,
+  };
+}
+
+function bootstrapEncrypted(firestore, uid, deviceId = 'dv_' + 'a1'.repeat(12)) {
+  const batch = writeBatch(firestore);
+  batch.set(doc(firestore, `users/${uid}`), {
+    ...fakeEnvelope(),
+    encryptionState: 'active',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(),
+    revision: 0,
+    lastOperationId: '',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': { keyVersion: 1, salt: 'c2FsdF8xNl9ieXRlcw==', envelope: {} } },
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestore, `users/${uid}/devices/${deviceId}`), {
+    schemaVersion: 1,
+    deviceId,
+    encryptionVersion: 1,
+    keyVersion: 1,
+    nonce: 'AAAAAAAAAAAAAAAA',
+    authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+    encryptedPayload: 'ZGV2aWNl',
+    status: 'active',
+    createdAt: serverTimestamp(),
+    lastSeenAt: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
+test('e2ee account onboarding rejects plaintext leakage, missing envelope, and permits atomic v3 setup', async () => {
+  const uid = 'e2ee-onboarding';
+  const db = environment.authenticatedContext(uid).firestore();
+
+  // Missing keyEnvelope must fail.
+  const noEnv = writeBatch(db);
+  noEnv.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  noEnv.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: '', updatedAt: serverTimestamp(),
+  });
+  await assertFails(noEnv.commit());
+
+  // Plaintext cashPaise in v3 wallet must fail.
+  const badPlain = writeBatch(db);
+  badPlain.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  badPlain.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), cashPaise: 0, revision: 0, lastOperationId: '', updatedAt: serverTimestamp(),
+  });
+  badPlain.set(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1, encryptionVersion: 1, activeKeyVersion: 1, recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} }, updatedAt: serverTimestamp(),
+  });
+  await assertFails(badPlain.commit());
+
+  await assertSucceeds(bootstrapEncrypted(db, uid));
+});
+
+test('e2ee ledger enforces atomic coupling, replay prevention, write-once reversal, and blocks legacy v1/v2 downgrade', async () => {
+  const uid = 'e2ee-ledger-owner';
+  const otherUid = 'e2ee-other-owner';
+  const db = environment.authenticatedContext(uid).firestore();
+  const otherDb = environment.authenticatedContext(otherUid).firestore();
+  await assertSucceeds(bootstrapEncrypted(db, uid));
+
+  const walletRef = doc(db, `users/${uid}/wallets/current`);
+  const op1 = 'aa'.repeat(16);
+  const entry1Ref = doc(db, `users/${uid}/transactions/${op1}`);
+  const op1Ref = doc(db, `users/${uid}/operations/${op1}`);
+
+  // Cross-user read/write blocked.
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/wallets/current`)));
+  await assertFails(getDocFromServer(doc(otherDb, `users/${uid}/encryption/keyEnvelope`)));
+
+  // Legacy plaintext v1/v2 transaction create MUST fail on v3 account.
+  await assertFails(writeLedger(writeBatch(db), ledgerDocuments(db, uid, 701)).commit());
+
+  // Wallet downgrade schemaVersion 3 -> 2 MUST fail.
+  const downgradeOpId = 'bb'.repeat(16);
+  const downgradeBatch = writeBatch(db);
+  downgradeBatch.update(walletRef, {
+    cashPaise: 100, digitalPaise: 0, revision: 1, lastOperationId: downgradeOpId, schemaVersion: 2, updatedAt: serverTimestamp(),
+  });
+  await assertFails(downgradeBatch.commit());
+
+  // Valid v3 atomic ledger commit succeeds.
+  const validCreate = writeBatch(db);
+  validCreate.update(walletRef, { ...fakeEnvelope(), revision: 1, lastOperationId: op1, updatedAt: serverTimestamp() });
+  validCreate.set(entry1Ref, {
+    ...fakeEnvelope(), revision: 0, lastOperationId: op1, occurredYm: 202612,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  validCreate.set(op1Ref, {
+    ...fakeEnvelope(), action: 'create', entryId: op1, expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(validCreate.commit());
+
+  // Replay of op1 with new revision MUST fail.
+  const replay = writeBatch(db);
+  replay.update(walletRef, { ...fakeEnvelope(), revision: 2, lastOperationId: op1, updatedAt: serverTimestamp() });
+  replay.set(entry1Ref, {
+    ...fakeEnvelope(), revision: 1, lastOperationId: op1, occurredYm: 202612,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  replay.set(op1Ref, {
+    ...fakeEnvelope(), action: 'create', entryId: op1, expectedRevision: -1, resultRevision: 0, createdAt: serverTimestamp(),
+  });
+  await assertFails(replay.commit());
+
+  // Tampered nonce length fails envelope rule.
+  const badNonceId = 'cc'.repeat(16);
+  const badNonceBatch = writeBatch(db);
+  badNonceBatch.update(walletRef, { ...fakeEnvelope(), nonce: 'short', revision: 2, lastOperationId: badNonceId, updatedAt: serverTimestamp() });
+  await assertFails(badNonceBatch.commit());
+
+  // Valid reversal marks original entry write-once and creates reversal entry.
+  const revId = 'dd'.repeat(16);
+  const revBatch = writeBatch(db);
+  revBatch.update(walletRef, { ...fakeEnvelope(), revision: 2, lastOperationId: revId, updatedAt: serverTimestamp() });
+  revBatch.update(entry1Ref, { reversedByEntryId: revId });
+  revBatch.set(doc(db, `users/${uid}/transactions/${revId}`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: revId, occurredYm: 202612,
+    reversesEntryId: op1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  revBatch.set(doc(db, `users/${uid}/operations/${revId}`), {
+    ...fakeEnvelope(), action: 'reverse', entryId: revId, expectedRevision: 0, resultRevision: 0,
+    reversesEntryId: op1, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(revBatch.commit());
+
+  // Reversing an already-reversed entry MUST fail.
+  const rev2Id = 'ee'.repeat(16);
+  const rev2Batch = writeBatch(db);
+  rev2Batch.update(walletRef, { ...fakeEnvelope(), revision: 3, lastOperationId: rev2Id, updatedAt: serverTimestamp() });
+  rev2Batch.update(entry1Ref, { reversedByEntryId: rev2Id });
+  rev2Batch.set(doc(db, `users/${uid}/transactions/${rev2Id}`), {
+    ...fakeEnvelope(), revision: 0, lastOperationId: rev2Id, occurredYm: 202612,
+    reversesEntryId: op1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  rev2Batch.set(doc(db, `users/${uid}/operations/${rev2Id}`), {
+    ...fakeEnvelope(), action: 'reverse', entryId: rev2Id, expectedRevision: 0, resultRevision: 0,
+    reversesEntryId: op1, createdAt: serverTimestamp(),
+  });
+  await assertFails(rev2Batch.commit());
+});
+
+test('migration lock blocks legacy APK writes while permitting encrypted v3 batch conversion and keyless deletion', async () => {
+  const uid = 'migration-lock-owner';
+  const db = environment.authenticatedContext(uid, {
+    auth_time: Math.floor(Date.now() / 1000),
+  }).firestore();
+  await assertSucceeds(bootstrap(db, uid));
+
+  const seed = ledgerDocuments(db, uid, 801, {
+    kind: 'credit', name: 'cash', amount: 1000, cash: 1000, digital: 0, revision: 1,
+  });
+  await assertSucceeds(writeLedger(writeBatch(db), seed).commit());
+
+  // Create keyEnvelope + migration lock atomically.
+  const lockBatch = writeBatch(db);
+  lockBatch.set(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1, encryptionVersion: 1, activeKeyVersion: 1, recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} }, updatedAt: serverTimestamp(),
+  });
+  lockBatch.set(doc(db, `users/${uid}/encryption/migration`), {
+    schemaVersion: 1, state: 'locking', fromWalletSchema: 1, migratedDocs: 0, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(lockBatch.commit());
+
+  // Legacy plaintext v1 write MUST immediately be blocked once locked!
+  const legacyWrite = ledgerDocuments(db, uid, 802, {
+    kind: 'credit', name: 'cash', amount: 500, cash: 1500, digital: 0, revision: 2,
+  });
+  await assertFails(writeLedger(writeBatch(db), legacyWrite).commit());
+
+  // Rewriting existing plaintext transaction into encrypted v3 succeeds during migration.
+  const existingTx = (await getDocFromServer(seed.entry)).data();
+  await assertSucceeds(setDoc(seed.entry, {
+    ...fakeEnvelope(),
+    revision: existingTx.revision,
+    lastOperationId: existingTx.lastOperationId,
+    occurredYm: 202402,
+    createdAt: existingTx.createdAt,
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Complete activation atomically on root profile + wallet + migration doc.
+  const existingProfile = (await getDocFromServer(doc(db, `users/${uid}`))).data();
+  const completeBatch = writeBatch(db);
+  completeBatch.set(doc(db, `users/${uid}`), {
+    ...fakeEnvelope(), encryptionState: 'active', createdAt: existingProfile.createdAt, updatedAt: serverTimestamp(),
+  });
+  completeBatch.set(doc(db, `users/${uid}/wallets/current`), {
+    ...fakeEnvelope(), revision: 1, lastOperationId: seed.id, updatedAt: serverTimestamp(),
+  });
+  completeBatch.update(doc(db, `users/${uid}/encryption/migration`), {
+    schemaVersion: 1, state: 'complete', fromWalletSchema: 1, migratedDocs: 1, updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(completeBatch.commit());
+
+  // Keyless account deletion removes encrypted subcollections + envelopes cleanly.
+  await assertSucceeds(setDoc(doc(db, `users/${uid}/accountMeta/deletion`), {
+    schemaVersion: 1, status: 'deleting', requestedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(deleteDoc(seed.entry));
+  await assertSucceeds(deleteDoc(seed.operation));
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/encryption/keyEnvelope`)));
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/encryption/migration`)));
+  const rootBatch = writeBatch(db);
+  rootBatch.delete(doc(db, `users/${uid}/wallets/current`));
+  rootBatch.delete(doc(db, `users/${uid}`));
+  await assertSucceeds(rootBatch.commit());
+  await assertSucceeds(deleteDoc(doc(db, `users/${uid}/accountMeta/deletion`)));
+});

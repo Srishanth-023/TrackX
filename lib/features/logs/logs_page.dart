@@ -323,7 +323,11 @@ class _LogsPageState extends State<LogsPage> {
         for (final entry in page.entries) {
           known.putIfAbsent(entry.id, () => entry);
         }
-        _entries = known.values.toList(growable: false);
+        _entries = known.values.toList(growable: false)
+          ..sort((a, b) {
+            final t = b.occurredAt.compareTo(a.occurredAt);
+            return t != 0 ? t : b.id.compareTo(a.id);
+          });
         _rebuildVisible(entriesChanged: true);
         _next = page.next;
         _loaded = true;

@@ -184,7 +184,7 @@ class FinancialExport {
             )
           : jsonEncode({
               'format': 'trackx-report',
-              'version': walletState.schemaVersion == 2 ? 2 : 1,
+              'version': walletState.schemaVersion >= 2 ? 2 : 1,
               'appVersion': appVersion,
               'exportedAt': DateTime.now().toUtc().toIso8601String(),
               'currency': 'INR',
@@ -195,7 +195,7 @@ class FinancialExport {
                 'walletId': ?walletId,
                 'categoryId': ?categoryId,
               },
-              if (walletState.schemaVersion == 2)
+              if (walletState.schemaVersion >= 2)
                 'wallets': [
                   for (final w in walletState.allKnownSummaries)
                     {
@@ -242,7 +242,7 @@ class FinancialExport {
         : await reminderRepo.fetchOccurrences();
     await _confirmUnchanged(before);
     final isV2 =
-        walletState.schemaVersion == 2 ||
+        walletState.schemaVersion >= 2 ||
         reminderDefs.isNotEmpty ||
         reminderOccs.isNotEmpty ||
         categoryList.any(
@@ -252,7 +252,7 @@ class FinancialExport {
       jsonEncode({
         'format': 'trackx-backup',
         'version': isV2 ? 2 : 1,
-        'ledgerSchema': walletState.schemaVersion,
+        'ledgerSchema': walletState.schemaVersion >= 2 ? 2 : 1,
         'appVersion': appVersion,
         'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'currency': 'INR',
