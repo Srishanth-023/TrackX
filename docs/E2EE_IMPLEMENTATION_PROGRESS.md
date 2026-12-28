@@ -10,8 +10,8 @@
 | Phase | Deliverable | Status | Notes / Artifacts |
 |---|---|---|---|
 | **01** | Existing architecture audit & sensitive-data inventory | **Completed** | [ENCRYPTION_DATA_INVENTORY.md](ENCRYPTION_DATA_INVENTORY.md) — mapped all 11 Firestore collections, Android native stores, Keystore usages, and `TrackXCustomReminders` plaintext gap |
-| **02** | Threat modelling & cryptographic architecture approval | **Awaiting Owner Sign-Off** | [E2EE_THREAT_MODEL.md](E2EE_THREAT_MODEL.md), [E2EE_ARCHITECTURE.md](E2EE_ARCHITECTURE.md) — 6 key architecture decisions submitted for approval before schema/rules changes |
-| **03** | Core encryption engine & authenticated document format | Pending Phase 02 approval | AES-256-GCM, HKDF-SHA-256, canonical AAD, wire codecs, NIST/RFC test vectors |
+| **02** | Threat modelling & cryptographic architecture approval | **Completed (Approved)** | [E2EE_THREAT_MODEL.md](E2EE_THREAT_MODEL.md), [E2EE_ARCHITECTURE.md](E2EE_ARCHITECTURE.md) — Owner approved all 6 architecture & trade-off decisions |
+| **03** | Core encryption engine & authenticated document format | **In Progress** | AES-256-GCM, HKDF-SHA-256, 256-bit Crockford Base32 checksummed Recovery Key, canonical AAD, wire codecs, NIST/RFC test vectors |
 | **04** | Secure key storage & recovery mechanism | Pending | `AndroidKeyStore` device key store, CSPRNG 256-bit recovery key, Recovery Kit, memory cleanup |
 | **05** | Encrypted financial engine | Pending | Schema v3 `FirebaseLedgerRepository`, updated `firestore.rules` & Rules tests |
 | **06** | Multi-device key authorization & synchronization | Pending | New-device gate, device registry, revocation & key rotation |
@@ -30,9 +30,9 @@
 
 | # | Decision Area | Status | Chosen Option |
 |---|---|---|---|
-| D-E2EE-01 | Visible synchronization metadata (`occurredAt` / `lentAt`) | Pending | — |
-| D-E2EE-02 | E2EE financial validation architecture (Rules + Client AEAD/Ledger) | Pending | — |
-| D-E2EE-03 | Recovery key design (256-bit key vs optional Argon2id passphrase) | Pending | — |
-| D-E2EE-04 | Onboarding confirmation strictness | Pending | — |
-| D-E2EE-05 | Multi-device key authorization flow | Pending | — |
-| D-E2EE-06 | Legacy APK compatibility & migration activation timing | Pending | — |
+| D-E2EE-01 | Visible synchronization metadata (`occurredYm` / `lentYm` buckets) | **Approved** | Coarse `YYYYMM` month buckets in Firestore; exact timestamps encrypted inside AEAD payload |
+| D-E2EE-02 | E2EE financial validation architecture (Rules + Client AEAD/Ledger) | **Approved** | Structural/replay/atomic Rules + client AEAD & ledger verification (server plaintext arithmetic loss documented) |
+| D-E2EE-03 | Recovery key design | **Approved** | 256-bit CSPRNG Recovery Key with checksummed encoding + offline Recovery Kit PDF |
+| D-E2EE-04 | Onboarding confirmation strictness | **Approved** | Verify 2–3 recovery segments before completing encryption setup |
+| D-E2EE-05 | Multi-device key authorization flow | **Approved** | Recovery key authorization + Authorized Devices registry, revocation & key rotation (QR transfer deferred) |
+| D-E2EE-06 | Legacy APK compatibility & migration activation timing | **Approved** | Temporary `v1`/`v2` coexistence; opt-in migration first, mandatory later; zero plaintext fallback once migrated |

@@ -1,50 +1,59 @@
-# TrackX — End-to-End Encryption Architecture (Proposed Specification)
+# TrackX — End-to-End Encryption Architecture
 
-**Status:** Draft for Owner Approval (Phases 01–02 Deliverable)  
-**Target Schema:** Firestore Schema `v3` (E2EE) alongside `v1`/`v2` compatibility for un-migrated accounts during rollout.
+**Status:** Phase 02 Architecture Approved by Owner (`feature/end-to-end-encryption`)  
+**Target Schema:** Firestore Schema `v3` (E2EE) alongside temporary `v1`/`v2` coexistence for un-migrated accounts during opt-in rollout.
 
 ---
 
-## 1. Cryptographic Stack Selection
+## 1. Approved Owner Architectural Decisions
+
+| ID | Decision Area | Approved Choice |
+|---|---|---|
+| **D-E2EE-01** | Visible sync metadata | **Coarse `YYYYMM` (`occurredYm` / `lentYm`) month buckets** in Firestore; **exact timestamps encrypted** inside AES-256-GCM payloads; client performs exact window filtering and chronological sorting locally after decryption |
+| **D-E2EE-02** | Financial validation model | Server-enforced **ownership, anti-downgrade, atomic multi-doc coupling, monotonic revisions, single-use `operationId` replay prevention, write-once reversal locks, and payload bounds** + client-enforced **AEAD AAD integrity, integer-paise checks, and ledger reconciliation**. Server plaintext arithmetic validation loss is explicitly documented |
+| **D-E2EE-03** | Recovery key design | Locally generated **256-bit CSPRNG Recovery Key** with **checksummed encoding** (14×4 Crockford Base32 groups including a 24-bit SHA-256 checksum) + **offline printable/QR Recovery Kit PDF**; never uploaded to Firebase |
+| **D-E2EE-04** | Encryption onboarding | Require **verifying 2–3 recovery segments** plus explicit zero-knowledge loss disclosure before activating an encrypted account |
+| **D-E2EE-05** | Multi-device authorization | **Recovery key authorization** on new devices + `users/{uid}/devices/{deviceId}` **authorized-device registry, revocation, and MEK key rotation** (QR pairing deferred until core E2EE is verified) |
+| **D-E2EE-06** | Migration & legacy compatibility | Temporary **`v1`/`v2` coexistence**, starting with **opt-in migration**; once migrated (or locked for migration), **legacy APK financial writes and plaintext fallback are permanently blocked** by Security Rules |
+
+---
+
+## 2. Cryptographic Stack Selection
 
 All primitives rely on peer-reviewed, maintained libraries without custom cryptography or paid backend APIs:
 
 | Function | Selection | Standard / Parameterization |
 |---|---|---|
-| Symmetric AEAD Encryption | **AES-256-GCM** (`cryptography` package) | 256-bit key, 96-bit CSPRNG nonce (`Random.secure()`), 128-bit authentication tag, canonical AAD |
-| Key Derivation & Domain Separation | **HKDF-SHA-256** (`cryptography` package) | RFC 5869 Extract-and-Expand with explicit domain context labels (`trackx.e2ee.v1.*`) |
-| Optional Recovery Passphrase KDF | **Argon2id** (`cryptography` package) | Memory-hard key derivation (e.g. OWASP >= 19 MiB / 2–3 iterations, tuned for Android isolate) only if user chooses an optional secondary passphrase |
-| Trusted Device Key Exchange (if enabled) | **X25519** + HKDF-SHA-256 (`cryptography` package) | Ephemeral ECDH session key + Short Authentication String (SAS) confirmation between devices |
+| Symmetric AEAD Encryption | **AES-256-GCM** (`cryptography` `2.9.0`) | 256-bit key, 96-bit CSPRNG nonce (`Random.secure()`), 128-bit authentication tag, canonical AAD |
+| Key Derivation & Domain Separation | **HKDF-SHA-256** (`cryptography` `2.9.0`) | RFC 5869 Extract-and-Expand with explicit domain context labels (`trackx.e2ee.v1.*`) |
 | Local Key Sealing (Android) | **Android Keystore (`AndroidKeyStore`)** | AES-256-GCM wrapping key (`trackx-e2ee-device-seal-v1`) in `noBackupFilesDir` + `AtomicFile` + `allowBackup="false"` |
-| Local Key Sealing (Future iOS) | Platform interface `DeviceKeyStorage` | Apple Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` or biometric ACL) — canonical wire format is platform-agnostic |
+| Local Key Sealing (Future iOS) | Platform interface `DeviceKeyStorage` | Apple Keychain compatible — canonical wire format is platform-agnostic |
+
+> **Deferred Mechanisms (D-E2EE-03, D-E2EE-05):** User-chosen secondary Argon2id passphrases and ephemeral X25519 QR trusted-device pairing are deferred until the core Recovery Key + Keyring architecture is independently verified.
 
 ---
 
-## 2. Envelope Key Hierarchy
+## 3. Envelope Key Hierarchy
 
 ```text
-  [ Primary Recovery Key: 256-bit CSPRNG Entropy ]        [ Optional Recovery Passphrase ]
-                         |                                               |
-            HKDF-SHA-256 (salt + info)                        Argon2id (salt, params)
-                         v                                               v
-         [ Recovery Key Encryption Key (KEK_rec) ]       [ Passphrase KEK (KEK_pass) ]
-                         |                                               |
-             AES-256-GCM Wrap + AAD                           AES-256-GCM Wrap + AAD
-                         +-----------------------+-----------------------+
-                                                 |
-                                                 v
-                         [ Encrypted User Master Key (MEK_256) ]
-                           Stored in Firestore: users/{uid}/encryption/keyEnvelope
-                           Decrypted MEK stored locally sealed by Android Keystore
-                                                 |
-                   HKDF-SHA-256(ikm: MEK, salt: keyVersionSalt, info: context)
-                                                 |
-         +---------------+---------------+-------+-------+---------------+---------------+
-         v               v               v               v               v               v
-   [ DEK_profile ] [ DEK_wallets ] [ DEK_ledger ]  [ DEK_cats ]    [ DEK_debts ]   [ DEK_rem ]
-     users/{uid}   wallets/current  transactions   categories       debts/          reminders/
-                   archivedWallets  operations                     debtRepayments  occurrences
-                                    walletOps
+  [ Primary Recovery Key: 256-bit CSPRNG Entropy ]
+   (14x4 Crockford Base32 groups w/ 24-bit SHA-256 checksum)
+                         |
+            HKDF-SHA-256 (salt + info)
+                         v
+         [ Recovery Key Encryption Key (KEK_rec) ]
+                         |
+             AES-256-GCM Wrap + AAD
+                         v
+         [ Encrypted User Master Key (MEK_256) ]
+           Stored in Firestore: users/{uid}/encryption/keyEnvelope
+           Decrypted MEK stored locally sealed by Android Keystore
+                         |
+           HKDF-SHA-256(ikm: MEK, salt: keyVersionSalt, info: context)
+                         |
+    +------------+-------+-------+------------+------------+------------+
+    v            v               v            v            v            v
+[DEK_profile] [DEK_wallets] [DEK_ledger] [DEK_cats]  [DEK_debts] [DEK_rem]
 ```
 
 ### Key Properties
@@ -67,30 +76,30 @@ This binds every ciphertext to:
 
 ---
 
-## 3. Versioned Firestore Schema (`schemaVersion: 3`) — Proposed
+## 3. Approved Firestore Document Layouts (`schemaVersion: 3`)
 
-Pending owner sign-off on **Visible Metadata** (Section 4), encrypted Firestore documents keep only the minimum fields required by Firestore Rules, indexing, and atomic concurrency:
-
+### 3.1 Transaction Document (`users/{uid}/transactions/{id}`)
 ```json
-// Example: users/{uid}/transactions/{id} (schemaVersion: 3)
 {
   "schemaVersion": 3,
   "encryptionVersion": 1,
   "keyVersion": 1,
   "revision": 0,
   "lastOperationId": "9f2c...32hex...",
-  "occurredAt": "<Timestamp — IF approved for bounded date-range pagination>",
-  "reversesEntryId": "<32hex — present ONLY on reversals, write-once link>",
-  "reversedByEntryId": "<32hex — added write-once upon reversal>",
+  "occurredYm": 202612,
+  "reversesEntryId": "<32hex — optional write-once reversal target>",
+  "reversedByEntryId": "<32hex — optional write-once reversal marker>",
   "createdAt": "<ServerTimestamp>",
   "updatedAt": "<ServerTimestamp>",
-  "nonce": "<16-char / 12-byte base64>",
-  "authTag": "<24-char / 16-byte base64>",
-  "encryptedPayload": "<base64 JSON: kind, wallet, destination, snapshots, categoryId/Name, reminderId/Key, debtId, amountPaise, adjustmentDirection, note, occurredAt>"
+  "nonce": "<base64 12B>",
+  "authTag": "<base64 16B>",
+  "encryptedPayload": "<base64 AES-256-GCM ciphertext: kind, wallet, destination, snapshots, categoryId, categoryNameSnapshot, reminderId, reminderOccurrenceKey, debtId, amountPaise, adjustmentDirection, note, occurredAtMillis>"
 }
 ```
 
-And on `users/{uid}/wallets/current`:
+> **Pagination Note for Coarse `occurredYm` Buckets:** To guarantee exact newest-first ordering even when a single month has >100 transactions, Logs fetches complete month buckets in bounded `limit(100)` document-ID pages (using `.where('occurredYm', '<', cursorYm).orderBy('occurredYm', desc).limit(1)` to skip empty months in 1 read), decrypts the month in memory/isolate, sorts strictly by decrypted `(occurredAt, id)` descending, and serves pages locally. Analytics queries `[startYm, endYm]` covering the IST reporting window in bounded `limit(100)` pages, decrypts, and filters strictly against `[window.start, window.end)`.
+
+### 3.2 Wallet State (`users/{uid}/wallets/current`)
 ```json
 {
   "schemaVersion": 3,
@@ -99,55 +108,26 @@ And on `users/{uid}/wallets/current`:
   "revision": 42,
   "lastOperationId": "<32hex>",
   "updatedAt": "<ServerTimestamp>",
-  "nonce": "<12-byte base64>",
-  "authTag": "<16-byte base64>",
-  "encryptedPayload": "<base64 JSON: cashPaise, digitalPaise, activeDigitalIds, digitalWallets map>"
+  "nonce": "<base64 12B>",
+  "authTag": "<base64 16B>",
+  "encryptedPayload": "<base64 JSON: cashPaise, digitalPaise, activeDigitalIds, digitalWallets[{id, name, balancePaise, icon, color, createdAtMs, updatedAtMs}]>"
 }
 ```
-Notice that on `wallets/current` and `transactions` / `operations`, **zero financial amounts (`cashPaise`, `digitalPaise`, `amountPaise`), zero wallet names, zero category names/IDs, zero notes, zero borrower names, and zero profile names** remain in plaintext in Firestore.
+Notice that **zero monetary balances, wallet names, amounts, notes, categories, borrower names, exact transaction timestamps, or profile names** remain in plaintext in Firestore.
 
 ---
 
-## 4. Critical Trade-Offs Requiring Owner Approval
+## 4. Confirmed Security Trade-Offs & Operating Constraints
 
-Before modifying `firestore.rules`, adding `cryptography`, or building schema v3 migration code, please confirm these 6 design decisions:
-
-### Decision 1 — Visible Synchronization Metadata (`occurredAt` & Query Timestamps)
-- **Context:** TrackX currently uses `occurredAt` (on `transactions`, `debtRepayments`) and `lentAt` (on `debts`) with `orderBy(..., descending: true)` + `where('occurredAt', >= start, < end)` + `limit(100)` for Spark-compatible bounded queries in Analytics and Logs.
-- **Option A (Recommended):** Keep `occurredAt` (and `lentAt` / `archivedAt`) as Firestore `Timestamp` query fields while also storing exact `occurredAt` inside authenticated `encryptedPayload` (so tampering fails AEAD). **Trade-off:** Server admin sees *when* a user recorded activity, preserving O(window) Spark read costs and stateless paging.
-- **Option B (Coarse Month Bucket):** Store only `bucketYm` (e.g., `202612`) for Firestore indexing; keep exact timestamp encrypted. **Trade-off:** Reading 1 day or 1 week reads the whole month; cross-month pagination needs composite bucket cursors.
-- **Option C (Full Timestamp Encryption):** Encrypt all timestamps completely. **Trade-off:** Requires downloading ALL transactions on every cold device login and maintaining an encrypted local query index, risking Spark quota exhaustion on large accounts.
-
-### Decision 2 — Financial Validation Architecture under Encryption
-- **Context:** Firestore Security Rules currently inspect plaintext numbers (`cashAfter == cashBefore + delta`). Under E2EE, Rules **cannot** compute arithmetic over AES-GCM ciphertext without paid server compute or ZK proofs.
-- **Proposed Model (Recommended):**
-  - **Firestore Rules still enforce:** `isOwner(uid)`, `!isDeleting(uid)`, `schemaVersion >= 3` monotonicity (anti-downgrade), valid AEAD envelope structure + byte bounds (`<= 16 KiB` / doc), monotonic `revision == before.revision + 1`, unique single-use 32-hex `operationId` (`!exists(operation)`), coupled atomic batch/transaction writes (`wallet` + `transaction` + `operation`), write-once `reversedByEntryId`, and account deletion locks.
-  - **Authorized Client enforces:** AEAD tag/AAD verification, integer-paise overflow/domain checks, balance calculation, and ledger reconciliation.
-- **Disclosed Trade-off:** Protects completely against admins, third parties, stolen Auth tokens, replay, and ciphertext tampering; does **not** stop a malicious *key-holding* user from forging inconsistent balances on their own account via a modified client.
-
-### Decision 3 — Recovery Key Format & Optional Passphrase
-- **Option A (Recommended):** **256-bit Recovery Key encoded as 24-word mnemonic OR 8×4 Crockford Base32 groups with check digit** + downloadable offline Recovery Kit PDF/QR (never uploaded to Firebase), derived directly via HKDF-SHA-256. No weak-password vulnerability.
-- **Option B:** Same 256-bit Recovery Key **plus** an optional user-chosen Recovery Passphrase (wrapped via Argon2id memory-hard KDF in a second key slot).
-
-### Decision 4 — Encryption Onboarding Confirmation
-- **Option A (Recommended):** New accounts generate MEK + Recovery Key locally, display the zero-knowledge warning, offer Copy / Save Recovery Kit PDF, and require verifying **2–3 prompted segments/words** from their Recovery Key before activating `users/{uid}` (cannot silently skip or downgrade to plaintext).
-- **Option B:** Display Recovery Key + single checkbox confirmation *"I have saved my recovery key"* (faster onboarding, slightly higher user-error risk).
-
-### Decision 5 — Multi-Device Authorization
-- **Option A (Recommended):** Support **both** (1) **Recovery Key import** on any new device AND (2) **Trusted-Device Key Transfer** (existing unlocked device approves a new device via ephemeral X25519 QR/SAS verification without retyping the Recovery Key), backed by `users/{uid}/devices/{deviceId}` with Settings -> Authorized Devices inspection & revocation + MEK rotation.
-- **Option B:** **Recovery Key import only** on new devices (no ephemeral pairing protocol, still maintains device list / revocation audit).
-
-### Decision 6 — Existing User Migration & Legacy APK Compatibility
-- **Context:** Existing `main` Play Store test APK only understands plaintext Schema v1/v2. Deploying E2EE-only rules immediately would break un-upgraded `main` testers.
-- **Proposed Sequencing (Recommended):**
-  1. Keep `v1/v2` rules functional for accounts where `encryptionState` is absent (`schemaVersion in [1, 2]`).
-  2. Add `v3` E2EE rules + strict lock: once an account enters `migrating` / `active` (`schemaVersion >= 3`), Rules permanently block any `v1/v2` write or schema downgrade.
-  3. Roll out to new users & beta opt-in first (Settings banner + guided migration wizard) after owner approval, before making migration mandatory or deploying Rules to production Firebase (`trackx-23`).
+- **Rules Arithmetic Validation:** Firestore Rules cannot inspect inside AES-256-GCM ciphertext to assert `after.cashPaise == before.cashPaise + delta`. Rules continue enforcing ownership, schema monotonicity (`schemaVersion >= 3`), revision monotonicity (`revision == before.revision + 1`), single-use 32-hex `operationId` (`!exists(operation)`), atomic multi-doc coupling, write-once reversal marking, and payload size caps, while arithmetic/balance reconciliation and AEAD tag/AAD verification happen on authorized user devices.
+- **Malicious Key-Holding Client:** A malicious user who possesses their own valid decryption keys could craft syntactically valid ciphertext with forged internal balances on their own account; admins and attackers without the user's key cannot decrypt or forge valid ciphertext.
+- **Device Revocation Limit:** Revoking a device entry under `users/{uid}/devices/{deviceId}` and rotating the `MEK` to `keyVersion + 1` blocks future decryption of newly encrypted keys/records by that device, **but cannot remotely erase key material or plaintext copies the previously authorized device already obtained while trusted**.
+- **Rollout Sequencing:** Legacy (`v1`/`v2`) and encrypted (`v3`) accounts temporarily coexist during beta/opt-in migration; once an account locks or activates `v3`, legacy APK financial writes and plaintext fallback are permanently blocked by Security Rules.
 
 ---
 
 ## 5. Performance & Spark Quota Impact Estimate
 
 - **Ciphertext Expansion:** `+28 bytes` (12B nonce + 16B tag) + Base64 overhead (`~1.33x`) + JSON keys -> typical transaction doc moves from `~350 B` to `~700 B`, well under Firestore's 1 MiB document cap and well within Spark's 1 GiB free storage.
-- **Firestore Reads / Writes:** With approved `occurredAt` sync metadata, read counts remain **identical** to `dev` (`1` wallet read + `<= 100`/page queries). Only key envelope lookup adds **1 read on login/unlock**.
-- **Crypto CPU Cost:** AES-256-GCM + HKDF on mobile takes `< 0.5 ms` per record in Dart/native; batch decryption of 100 records takes `< 25–40 ms` (or runs in `compute()` isolate for 1,000+ Analytics/Backup entries without UI jank).
+- **Firestore Reads / Writes:** Coarse `occurredYm` queries bound Analytics reads to covering months; Logs discovers non-empty months with 1 read (`limit(1)`) and fetches bounded pages (`limit(100)`). Only key envelope + device check adds 2 small reads on unlock.
+- **Crypto CPU Cost:** AES-256-GCM + HKDF in Dart takes `< 1 ms` per record; batch decryption runs efficiently in memory or isolates without blocking UI frames.
