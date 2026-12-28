@@ -126,13 +126,35 @@ void main() {
       analyticsWatch.stop();
       expect(trend, isNotEmpty);
 
+      final argonWrapWatch = Stopwatch()..start();
+      final passSlot = await crypto.wrapMekWithPassphrase(
+        passphrase: 'trackx-benchmark-passphrase-2026',
+        masterKey: mek,
+        uid: 'uid_perf_bench',
+        keyVersion: 1,
+      );
+      argonWrapWatch.stop();
+
+      final argonUnwrapWatch = Stopwatch()..start();
+      final recoveredMek = await crypto.unwrapMekWithPassphrase(
+        passphrase: 'trackx-benchmark-passphrase-2026',
+        slot: passSlot,
+        uid: 'uid_perf_bench',
+        params: const PassphraseKdfParams(),
+      );
+      argonUnwrapWatch.stop();
+      expect(recoveredMek, mek);
+      zeroBytes(recoveredMek);
+
       debugPrint(
         'E2EE_BENCHMARK firstEncryptUs=${firstWatch.elapsedMicroseconds} '
         'encrypt500Ms=${encryptWatch.elapsedMilliseconds} '
         'decrypt500Ms=${decryptWatch.elapsedMilliseconds} '
         'plaintextBytes=$plaintextBytes encryptedBytes=$encryptedBytes '
         'expansionBytes=${encryptedBytes - plaintextBytes} '
-        'analytics5kMs=${analyticsWatch.elapsedMilliseconds}',
+        'analytics5kMs=${analyticsWatch.elapsedMilliseconds} '
+        'argon2idWrapMs=${argonWrapWatch.elapsedMilliseconds} '
+        'argon2idUnwrapMs=${argonUnwrapWatch.elapsedMilliseconds}',
       );
 
       expect(encryptWatch.elapsedMilliseconds, lessThan(15000));

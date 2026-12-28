@@ -490,8 +490,12 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                         home: (session, home) {
                           Future<void> signOutAction() async {
                             await widget.recoveryStore?.clearUiState();
-                            await dependencies.e2ee?.clearCurrentAccount();
+                            dependencies.e2ee?.lock();
                             await onboarding.sessions.signOut();
+                          }
+
+                          Future<void> clearLocalKeysAction() async {
+                            await dependencies.e2ee?.clearCurrentAccount();
                           }
 
                           Widget buildShell() => _LedgerRecoveryGate(
@@ -536,6 +540,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                               initialTabIndex: restoredUi?.tabIndex,
                               initialReportPeriod: restoredUi?.reportPeriod,
                               signOut: signOutAction,
+                              clearLocalKeys: clearLocalKeysAction,
                               readProfile: () =>
                                   onboarding.accounts.readProfile(session.uid!),
                               saveProfile: (previous, draft) => onboarding

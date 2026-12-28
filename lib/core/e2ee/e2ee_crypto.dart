@@ -445,6 +445,60 @@ class WrappedMekSlot {
   }
 }
 
+class PassphraseKdfParams {
+  const PassphraseKdfParams({
+    this.algorithm = 'argon2id',
+    this.memoryKiB = defaultMemoryKiB,
+    this.iterations = defaultIterations,
+    this.parallelism = defaultParallelism,
+  });
+
+  static const int minPassphraseLength = 12;
+  static const int defaultMemoryKiB = 19456;
+  static const int defaultIterations = 2;
+  static const int defaultParallelism = 2;
+
+  final String algorithm;
+  final int memoryKiB;
+  final int iterations;
+  final int parallelism;
+
+  Map<String, Object?> toJson() => {
+    'alg': algorithm,
+    'm': memoryKiB,
+    't': iterations,
+    'p': parallelism,
+  };
+
+  factory PassphraseKdfParams.fromJson(Map<String, dynamic> map) {
+    final alg = map['alg'];
+    final m = map['m'];
+    final t = map['t'];
+    final p = map['p'];
+    if (alg != 'argon2id' ||
+        m is! int ||
+        m < 1024 ||
+        m > 65536 ||
+        t is! int ||
+        t < 1 ||
+        t > 16 ||
+        p is! int ||
+        p < 1 ||
+        p > 8) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidFormat,
+        'Stored passphrase KDF parameters are unsupported.',
+      );
+    }
+    return PassphraseKdfParams(
+      algorithm: alg as String,
+      memoryKiB: m,
+      iterations: t,
+      parallelism: p,
+    );
+  }
+}
+
 class KeyEnvelopeDocument {
   const KeyEnvelopeDocument({
     required this.schemaVersion,
@@ -452,6 +506,8 @@ class KeyEnvelopeDocument {
     required this.activeKeyVersion,
     required this.recoveryKeyId,
     required this.slots,
+    this.passphraseKdf,
+    this.passphraseSlots,
   });
 
   final int schemaVersion;
@@ -459,6 +515,13 @@ class KeyEnvelopeDocument {
   final int activeKeyVersion;
   final String recoveryKeyId;
   final Map<int, WrappedMekSlot> slots;
+  final PassphraseKdfParams? passphraseKdf;
+  final Map<int, WrappedMekSlot>? passphraseSlots;
+
+  bool get hasPassphraseRecovery =>
+      passphraseKdf != null &&
+      passphraseSlots != null &&
+      passphraseSlots!.containsKey(activeKeyVersion);
 
   Map<String, Object?> toFirestoreMap() => {
     'schemaVersion': schemaVersion,
@@ -469,28 +532,19 @@ class KeyEnvelopeDocument {
       for (final entry in slots.entries)
         entry.key.toString(): entry.value.toJson(),
     },
+    if (passphraseKdf != null && passphraseSlots != null) ...{
+      'passphraseKdf': passphraseKdf!.toJson(),
+      'passphraseSlots': {
+        for (final entry in passphraseSlots!.entries)
+          entry.key.toString(): entry.value.toJson(),
+      },
+    },
   };
 
-  factory KeyEnvelopeDocument.fromFirestoreMap(Map<String, dynamic> map) {
-    final schema = map['schemaVersion'];
-    final ev = map['encryptionVersion'];
-    final active = map['activeKeyVersion'];
-    final keyId = map['recoveryKeyId'];
-    final rawSlots = map['slots'];
-    if (schema is! int ||
-        schema != 1 ||
-        ev is! int ||
-        ev != e2eeEncryptionVersion ||
-        active is! int ||
-        active < 1 ||
-        keyId is! String ||
-        !RegExp(r'^[0-9a-f]{16}$').hasMatch(keyId) ||
-        rawSlots is! Map<String, dynamic>) {
-      throw const E2eeFailure(
-        E2eeFailureCode.invalidFormat,
-        'Stored encryption key envelope is invalid.',
-      );
-    }
+  static Map<int, WrappedMekSlot> _parseSlotMap(
+    Map<String, dynamic> rawSlots,
+    int active,
+  ) {
     final parsed = <int, WrappedMekSlot>{};
     for (final entry in rawSlots.entries) {
       final keyNum = int.tryParse(entry.key);
@@ -516,12 +570,55 @@ class KeyEnvelopeDocument {
         'Active key slot is missing from envelope.',
       );
     }
+    return Map.unmodifiable(parsed);
+  }
+
+  factory KeyEnvelopeDocument.fromFirestoreMap(Map<String, dynamic> map) {
+    final schema = map['schemaVersion'];
+    final ev = map['encryptionVersion'];
+    final active = map['activeKeyVersion'];
+    final keyId = map['recoveryKeyId'];
+    final rawSlots = map['slots'];
+    if (schema is! int ||
+        schema != 1 ||
+        ev is! int ||
+        ev != e2eeEncryptionVersion ||
+        active is! int ||
+        active < 1 ||
+        keyId is! String ||
+        !RegExp(r'^[0-9a-f]{16}$').hasMatch(keyId) ||
+        rawSlots is! Map<String, dynamic>) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidFormat,
+        'Stored encryption key envelope is invalid.',
+      );
+    }
+    final parsed = _parseSlotMap(rawSlots, active);
+
+    PassphraseKdfParams? passParams;
+    Map<int, WrappedMekSlot>? passSlots;
+    final rawPassKdf = map['passphraseKdf'];
+    final rawPassSlots = map['passphraseSlots'];
+    if (rawPassKdf != null || rawPassSlots != null) {
+      if (rawPassKdf is! Map<String, dynamic> ||
+          rawPassSlots is! Map<String, dynamic>) {
+        throw const E2eeFailure(
+          E2eeFailureCode.invalidFormat,
+          'Stored passphrase recovery fields are malformed.',
+        );
+      }
+      passParams = PassphraseKdfParams.fromJson(rawPassKdf);
+      passSlots = _parseSlotMap(rawPassSlots, active);
+    }
+
     return KeyEnvelopeDocument(
       schemaVersion: schema,
       encryptionVersion: ev,
       activeKeyVersion: active,
       recoveryKeyId: keyId,
-      slots: Map.unmodifiable(parsed),
+      slots: parsed,
+      passphraseKdf: passParams,
+      passphraseSlots: passSlots,
     );
   }
 }
@@ -830,6 +927,144 @@ class E2eeCryptoEngine {
       );
       _requireKey32(mek, 'unwrapped master key');
       return mek;
+    } finally {
+      zeroBytes(kek);
+    }
+  }
+
+  Future<Uint8List> derivePassphraseKek({
+    required String passphrase,
+    required Uint8List salt,
+    required String uid,
+    required int keyVersion,
+    required PassphraseKdfParams params,
+  }) async {
+    if (salt.length != e2eeSaltBytes) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidFormat,
+        'Salt length must be 16 bytes.',
+      );
+    }
+    final passBytes = Uint8List.fromList(utf8.encode(passphrase));
+    if (passBytes.isEmpty) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidKey,
+        'Enter a recovery passphrase.',
+      );
+    }
+    final argon2id = Argon2id(
+      parallelism: params.parallelism,
+      memory: params.memoryKiB,
+      iterations: params.iterations,
+      hashLength: e2eeKeyBytes,
+    );
+    Uint8List? stretchedBytes;
+    try {
+      final stretched = await argon2id.deriveKey(
+        secretKey: SecretKeyData(passBytes),
+        nonce: salt,
+      );
+      stretchedBytes = Uint8List.fromList(await stretched.extractBytes());
+      final derived = await _hkdf.deriveKey(
+        secretKey: SecretKeyData(stretchedBytes),
+        nonce: salt,
+        info: utf8.encode(
+          'trackx.e2ee.v1.kek.passphrase|u:${uid.length}:$uid|k:$keyVersion',
+        ),
+      );
+      return Uint8List.fromList(await derived.extractBytes());
+    } finally {
+      zeroBytes(passBytes);
+      zeroBytes(stretchedBytes);
+    }
+  }
+
+  Future<WrappedMekSlot> wrapMekWithPassphrase({
+    required String passphrase,
+    required Uint8List masterKey,
+    required String uid,
+    required int keyVersion,
+    PassphraseKdfParams params = const PassphraseKdfParams(),
+  }) async {
+    if (passphrase.trim().length < PassphraseKdfParams.minPassphraseLength) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidFormat,
+        'Recovery passphrase must be at least ${PassphraseKdfParams.minPassphraseLength} characters.',
+      );
+    }
+    _requireKey32(masterKey, 'master key');
+    final salt = randomBytes(e2eeSaltBytes);
+    final kek = await derivePassphraseKek(
+      passphrase: passphrase,
+      salt: salt,
+      uid: uid,
+      keyVersion: keyVersion,
+      params: params,
+    );
+    try {
+      final aad = buildAad(
+        uid: uid,
+        recordType: E2eeRecordType.keyEnvelope,
+        docId: 'keyEnvelope',
+        schemaVersion: 1,
+        encryptionVersion: e2eeEncryptionVersion,
+        keyVersion: keyVersion,
+        binding: 'slot:pass:$keyVersion',
+      );
+      final envelope = await encryptBytes(
+        key: kek,
+        plaintext: masterKey,
+        aad: aad,
+        keyVersion: keyVersion,
+      );
+      return WrappedMekSlot(
+        keyVersion: keyVersion,
+        saltBase64: base64Encode(salt),
+        envelope: envelope,
+      );
+    } finally {
+      zeroBytes(kek);
+    }
+  }
+
+  Future<Uint8List> unwrapMekWithPassphrase({
+    required String passphrase,
+    required WrappedMekSlot slot,
+    required String uid,
+    required PassphraseKdfParams params,
+  }) async {
+    final kek = await derivePassphraseKek(
+      passphrase: passphrase,
+      salt: slot.saltBytes,
+      uid: uid,
+      keyVersion: slot.keyVersion,
+      params: params,
+    );
+    try {
+      final aad = buildAad(
+        uid: uid,
+        recordType: E2eeRecordType.keyEnvelope,
+        docId: 'keyEnvelope',
+        schemaVersion: 1,
+        encryptionVersion: slot.envelope.encryptionVersion,
+        keyVersion: slot.keyVersion,
+        binding: 'slot:pass:${slot.keyVersion}',
+      );
+      final mek = await decryptBytes(
+        key: kek,
+        envelope: slot.envelope,
+        aad: aad,
+      );
+      _requireKey32(mek, 'unwrapped master key');
+      return mek;
+    } on E2eeFailure catch (error) {
+      if (error.code == E2eeFailureCode.authenticationFailed) {
+        throw const E2eeFailure(
+          E2eeFailureCode.invalidKey,
+          'Incorrect recovery passphrase for this account.',
+        );
+      }
+      rethrow;
     } finally {
       zeroBytes(kek);
     }

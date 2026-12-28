@@ -15,6 +15,10 @@
 | **D-E2EE-04** | Encryption onboarding | Require **verifying 2–3 recovery segments** plus explicit zero-knowledge loss disclosure before activating an encrypted account |
 | **D-E2EE-05** | Multi-device authorization | **Recovery key authorization** on new devices + `users/{uid}/devices/{deviceId}` **authorized-device registry, revocation, and MEK key rotation** (QR pairing deferred until core E2EE is verified) |
 | **D-E2EE-06** | Migration & legacy compatibility | Temporary **`v1`/`v2` coexistence**, starting with **opt-in migration**; once migrated (or locked for migration), **legacy APK financial writes and plaintext fallback are permanently blocked** by Security Rules |
+| **D-E2EE-07** | Transparent auto-init & recovery backup | Newly registered accounts **automatically** initialize 256-bit MEK + 256-bit Recovery Key and `schemaVersion: 3` on sign-up and route **straight to Home** (`SessionGate`), keeping a device-local Keystore-sealed copy of the recovery key until the user confirms offline backup (non-blocking Home/Settings banner) |
+| **D-E2EE-08** | Optional Argon2id passphrase | Users may optionally configure a **`>= 12`-character Recovery Passphrase** wrapped with **Argon2id** (`m=19456 KiB`, `t=2`, `p=2`) + HKDF-SHA-256 into `keyEnvelope.passphraseSlots` alongside primary Recovery Key slots |
+| **D-E2EE-09** | Same-device Sign Out vs Clear Local Data | Ordinary **Sign out** scrubs in-memory keys (`lock()`) while keeping `(scope, uid)`-bound Android Keystore keys sealed so returning on the same authorized device restores transparently; **Clear Local Data**, account deletion, and server revocation wipe sealed keys cleanly (with an explicit recovery backup warning before Clear Local Data) |
+| **D-E2EE-10** | Conditional legacy migration | Existing `v1`/`v2` plaintext accounts defer irreversible migration safely until independent recovery (verified Recovery Key / Recovery Kit) is established, preventing permanent data loss from premature unbacked-up migration |
 
 ---
 
@@ -29,7 +33,9 @@ All primitives rely on peer-reviewed, maintained libraries without custom crypto
 | Local Key Sealing (Android) | **Android Keystore (`AndroidKeyStore`)** | AES-256-GCM wrapping key (`trackx-e2ee-device-seal-v1`) in `noBackupFilesDir` + `AtomicFile` + `allowBackup="false"` |
 | Local Key Sealing (Future iOS) | Platform interface `DeviceKeyStorage` | Apple Keychain compatible — canonical wire format is platform-agnostic |
 
-> **Deferred Mechanisms (D-E2EE-03, D-E2EE-05):** User-chosen secondary Argon2id passphrases and ephemeral X25519 QR trusted-device pairing are deferred until the core Recovery Key + Keyring architecture is independently verified.
+| **Argon2id Optional Passphrase Wrap** | **Argon2id** (`cryptography` `2.9.0`) + **HKDF-SHA-256** | Optional user-chosen passphrase (`>= 12` chars), `memory: 19456 KiB`, `iterations: 2`, `parallelism: 2`, 16B random salt |
+
+> **Deferred Mechanisms (D-E2EE-05):** Ephemeral X25519 QR trusted-device pairing remains deferred; multi-device unlock uses the 256-bit Recovery Key or optional Argon2id Recovery Passphrase.
 
 ---
 

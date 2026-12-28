@@ -1614,6 +1614,28 @@ test('migration lock blocks legacy APK writes while permitting encrypted v3 batc
     updatedAt: serverTimestamp(),
   }));
 
+  // Valid Argon2id passphrase recovery update on keyEnvelope succeeds; invalid KDF fails.
+  await assertSucceeds(setDoc(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} },
+    passphraseKdf: { alg: 'argon2id', m: 19456, t: 2, p: 2 },
+    passphraseSlots: { '1': {} },
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(db, `users/${uid}/encryption/keyEnvelope`), {
+    schemaVersion: 1,
+    encryptionVersion: 1,
+    activeKeyVersion: 1,
+    recoveryKeyId: '0123456789abcdef',
+    slots: { '1': {} },
+    passphraseKdf: { alg: 'md5', m: 19456, t: 2, p: 2 },
+    passphraseSlots: { '1': {} },
+    updatedAt: serverTimestamp(),
+  }));
+
   // Complete activation atomically on root profile + wallet + migration doc.
   const existingProfile = (await getDocFromServer(doc(db, `users/${uid}`))).data();
   const completeBatch = writeBatch(db);

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/e2ee/e2ee_crypto.dart';
+import '../../core/e2ee/e2ee_recovery_kit.dart';
 import '../../core/e2ee/e2ee_session.dart';
 import '../../core/reporting_time.dart';
 import '../../data/e2ee_migration.dart';
@@ -12,6 +14,8 @@ import '../security/app_security.dart';
 import '../security/e2ee_onboarding_page.dart';
 import '../security/pin_flow_page.dart';
 
+/// Settings screen for TrackX Data Protection (encryption status, recovery
+/// key & optional Argon2id passphrase options, and authorized device control).
 class E2eeSettingsPage extends StatefulWidget {
   const E2eeSettingsPage({
     super.key,
@@ -79,6 +83,13 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     }
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<bool> _verifyLocalSecurity(String subtitle) async {
     final security = widget.security;
     if (security == null || !security.state.appLockEnabled) return true;
@@ -107,10 +118,10 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
           builder: (routeCtx) => E2eeOnboardingPage(
             uid: widget.uid,
             email: widget.email,
-            title: 'Enable End-to-End Encryption',
+            title: 'Protect your existing history',
             subtitle:
-                'Generate your recovery key and encrypt all existing balances, transactions, debts, categories, and reminders.',
-            confirmButtonLabel: 'Encrypt account now',
+                'Verify your recovery key before TrackX encrypts your existing balances, transactions, debts, categories, and reminders.',
+            confirmButtonLabel: 'Save & encrypt account',
             onCancel: () => Navigator.of(routeCtx).pop(),
             onComplete: (result) async {
               Navigator.of(routeCtx).pop();
@@ -125,7 +136,7 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     await _executeMigration(null);
   }
 
-  Future<void> _executeMigration(dynamic entropy) async {
+  Future<void> _executeMigration(Uint8List? entropy) async {
     final migrator = widget.migrationCoordinator;
     if (migrator == null) return;
     setState(() {
@@ -134,7 +145,7 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
       _migrationProgress = const E2eeMigrationProgress(
         stage: MigrationStage.locking,
         migratedDocs: 0,
-        detail: 'Preparing encrypted migration…',
+        detail: 'Preparing automatic account encryption…',
       );
     });
     try {
@@ -144,16 +155,9 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
           if (mounted) setState(() => _migrationProgress = progress);
         },
       );
+      await widget.session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
       widget.onEncryptionChanged?.call();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'End-to-End Encryption is now active for this account.',
-            ),
-          ),
-        );
-      }
+      _showSnack('Automatic data protection is now active.');
       await _load();
     } on Exception catch (error) {
       if (mounted) {
@@ -169,10 +173,105 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     }
   }
 
+  Future<void> _viewOrSavePendingRecoveryKey() async {
+    final key = widget.session.pendingRecoveryKey;
+    if (_busy || key == null) return;
+    final verified = await _verifyLocalSecurity(
+      'Confirm identity before viewing your recovery key.',
+    );
+    if (!verified || !mounted) return;
+
+    final groups = RecoveryKeyCodec.groups(key);
+    final action = await showFinanceSheet<String>(
+      context: context,
+      builder: (sheetCtx) => FinanceSheet(
+        title: 'Your 256-bit recovery key',
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Store this key safely offline. TrackX cannot recover your encrypted financial data without an authorized device or recovery backup.',
+            ),
+            const SizedBox(height: TrackXSpace.m),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < groups.length; i++)
+                  Chip(
+                    label: Text(
+                      '${(i + 1).toString().padLeft(2, '0')}. ${groups[i]}',
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: key));
+              _showSnack('Recovery key copied to clipboard.');
+            },
+            icon: const Icon(Icons.copy_outlined, size: 18),
+            label: const Text('Copy'),
+          ),
+          TextButton.icon(
+            onPressed: () => Navigator.of(sheetCtx).pop('pdf'),
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('Save PDF'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(sheetCtx).pop('saved'),
+            child: const Text('I saved it offline'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'pdf') {
+      await _savePendingRecoveryKitPdf(key);
+    } else if (action == 'saved') {
+      await widget.session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
+      widget.onEncryptionChanged?.call();
+      _showSnack('Recovery backup confirmed.');
+      setState(() {});
+    }
+  }
+
+  Future<void> _savePendingRecoveryKitPdf(String key) async {
+    setState(() => _busy = true);
+    try {
+      final written = await saveRecoveryKitPdfToDevice(
+        uid: widget.uid,
+        email: widget.email,
+        formattedKey: key,
+      );
+      if (!mounted) return;
+      if (written) {
+        await widget.session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
+        widget.onEncryptionChanged?.call();
+        _showSnack('Recovery Kit PDF saved offline.');
+        setState(() {});
+      }
+    } on PlatformException catch (error) {
+      _showSnack(error.message ?? 'Could not save Recovery Kit PDF.');
+    } on Exception {
+      _showSnack('Could not generate Recovery Kit PDF.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _regenerateRecoveryKey() async {
     if (_busy) return;
     final verified = await _verifyLocalSecurity(
-      'Confirm identity before generating a new recovery key.',
+      'Confirm identity before creating a new recovery key.',
     );
     if (!verified || !mounted) return;
 
@@ -181,7 +280,7 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
         builder: (routeCtx) => E2eeOnboardingPage(
           uid: widget.uid,
           email: widget.email,
-          title: 'Rotate recovery key',
+          title: 'Replace recovery key',
           subtitle:
               'Your previous recovery key will permanently stop working once this new key is confirmed.',
           confirmButtonLabel: 'Replace recovery key',
@@ -190,21 +289,161 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
             await widget.e2eeRepository.regenerateRecoveryKey(
               result.formattedRecoveryKey,
             );
+            widget.onEncryptionChanged?.call();
             if (routeCtx.mounted) Navigator.of(routeCtx).pop();
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Recovery key updated. Old recovery keys can no longer unlock this account.',
-                  ),
-                ),
-              );
-              await _load();
-            }
+            _showSnack(
+              'Recovery key updated. Old recovery keys can no longer unlock this account.',
+            );
+            await _load();
           },
         ),
       ),
     );
+  }
+
+  Future<void> _configurePassphrase() async {
+    if (_busy) return;
+    final verified = await _verifyLocalSecurity(
+      'Confirm identity before configuring your recovery passphrase.',
+    );
+    if (!verified || !mounted) return;
+
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? sheetError;
+
+    final chosen = await showFinanceSheet<String>(
+      context: context,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => FinanceSheet(
+          title: _status?.hasPassphraseRecovery == true
+              ? 'Update recovery passphrase'
+              : 'Set recovery passphrase',
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Add an optional passphrase (at least ${PassphraseKdfParams.minPassphraseLength} characters) to authorize new devices alongside your 256-bit recovery key.\n\nImportant: Choose a strong, unique passphrase. Weak passphrases can be guessed offline if encrypted key metadata is exposed.',
+              ),
+              const SizedBox(height: TrackXSpace.m),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  labelText: 'Recovery passphrase',
+                  hintText: 'At least 12 characters',
+                ),
+              ),
+              const SizedBox(height: TrackXSpace.m),
+              TextField(
+                controller: confirmCtrl,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  labelText: 'Confirm passphrase',
+                ),
+              ),
+              if (sheetError != null) ...[
+                const SizedBox(height: TrackXSpace.s),
+                Text(
+                  sheetError!,
+                  style: TextStyle(
+                    color: Theme.of(sheetCtx).colorScheme.error,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(sheetCtx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final first = passCtrl.text;
+                final second = confirmCtrl.text;
+                if (first.trim().length <
+                    PassphraseKdfParams.minPassphraseLength) {
+                  setSheetState(
+                    () => sheetError =
+                        'Use at least ${PassphraseKdfParams.minPassphraseLength} characters.',
+                  );
+                  return;
+                }
+                if (first != second) {
+                  setSheetState(() => sheetError = 'Passphrases do not match.');
+                  return;
+                }
+                Navigator.of(sheetCtx).pop(first);
+              },
+              child: const Text('Save passphrase'),
+            ),
+          ],
+        ),
+      ),
+    );
+    passCtrl.dispose();
+    confirmCtrl.dispose();
+    if (chosen == null || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await widget.e2eeRepository.configureRecoveryPassphrase(chosen);
+      widget.onEncryptionChanged?.call();
+      _showSnack('Recovery passphrase saved.');
+      await _load();
+    } on E2eeFailure catch (failure) {
+      _showSnack(failure.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removePassphrase() async {
+    if (_busy) return;
+    final verified = await _verifyLocalSecurity(
+      'Confirm identity before removing your recovery passphrase.',
+    );
+    if (!verified || !mounted) return;
+
+    final confirmed = await showFinanceSheet<bool>(
+      context: context,
+      builder: (sheetCtx) => FinanceSheet(
+        title: 'Remove recovery passphrase?',
+        body: const Text(
+          'Your 256-bit recovery key will still work for new-device recovery. Ensure you have saved your recovery key offline before removing your passphrase.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(sheetCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(sheetCtx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await widget.e2eeRepository.removeRecoveryPassphrase();
+      widget.onEncryptionChanged?.call();
+      _showSnack('Recovery passphrase removed.');
+      await _load();
+    } on E2eeFailure catch (failure) {
+      _showSnack(failure.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _revokeDevice(AuthorizedDeviceInfo device) async {
@@ -215,15 +454,18 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     if (!verified || !mounted) return;
 
     final keyCtrl = TextEditingController();
-    final confirmedKey = await showFinanceSheet<String>(
+    final passCtrl = TextEditingController();
+    final hasPass = _status?.hasPassphraseRecovery == true;
+    final result = await showFinanceSheet<({String key, String pass})>(
       context: context,
       builder: (sheetCtx) => FinanceSheet(
         title: 'Revoke ${device.label}?',
         body: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'TrackX will mark this device revoked and rotate your Master Encryption Key (MEK) so future records and rotated envelopes cannot be decrypted by it.\n\nImportant: Revoking a device cannot erase encryption keys or plaintext copies that the device already obtained while trusted.',
+              'TrackX will mark this device revoked and rotate your encryption key so future records cannot be decrypted by it.\n\nImportant: Revoking a device cannot erase keys or decrypted copies that device already obtained while authorized.',
             ),
             const SizedBox(height: TrackXSpace.m),
             TextFormField(
@@ -237,6 +479,19 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                 hintText: '14-group recovery key',
               ),
             ),
+            if (hasPass) ...[
+              const SizedBox(height: TrackXSpace.m),
+              TextFormField(
+                controller: passCtrl,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  labelText: 'Recovery passphrase (optional to keep)',
+                  hintText: 'Leave blank to remove passphrase after rotation',
+                ),
+              ),
+            ],
           ],
         ),
         actions: [
@@ -245,36 +500,30 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(sheetCtx).pop(keyCtrl.text.trim()),
+            onPressed: () => Navigator.of(
+              sheetCtx,
+            ).pop((key: keyCtrl.text.trim(), pass: passCtrl.text)),
             child: const Text('Revoke & rotate key'),
           ),
         ],
       ),
     );
     keyCtrl.dispose();
-    if (confirmedKey == null || confirmedKey.isEmpty || !mounted) return;
+    passCtrl.dispose();
+    if (result == null || result.key.isEmpty || !mounted) return;
 
     setState(() => _busy = true);
     try {
-      final newEpoch = await widget.e2eeRepository.revokeDeviceAndRotateKey(
+      await widget.e2eeRepository.revokeDeviceAndRotateKey(
         targetDeviceId: device.deviceId,
-        formattedRecoveryKey: confirmedKey,
+        formattedRecoveryKey: result.key,
+        recoveryPassphrase: result.pass.trim().isEmpty ? null : result.pass,
       );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${device.label} revoked. Active encryption rotated to key v$newEpoch.',
-          ),
-        ),
-      );
+      widget.onEncryptionChanged?.call();
+      _showSnack('${device.label} revoked and encryption keys rotated.');
       await _load();
     } on E2eeFailure catch (failure) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(failure.message)));
-      }
+      _showSnack(failure.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -285,9 +534,11 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     final colors = Theme.of(context).colorScheme;
     final status = _status;
     final currentDeviceId = widget.session.keyring?.deviceId;
+    final pendingKey = widget.session.pendingRecoveryKey;
+    final hasPassphrase = status?.hasPassphraseRecovery == true;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('End-to-End Encryption')),
+      appBar: AppBar(title: const Text('Data protection')),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -320,6 +571,8 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                     ),
                     const SizedBox(height: TrackXSpace.l),
                   ],
+                  const FinanceHeading('Encryption status'),
+                  const SizedBox(height: TrackXSpace.s),
                   FinancePanel(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,8 +582,8 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                             Icon(
                               status?.mode ==
                                       AccountEncryptionMode.encryptedActive
-                                  ? Icons.enhanced_encryption_outlined
-                                  : Icons.lock_open_outlined,
+                                  ? Icons.verified_user_outlined
+                                  : Icons.shield_outlined,
                               color:
                                   status?.mode ==
                                       AccountEncryptionMode.encryptedActive
@@ -339,22 +592,24 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                             ),
                             const SizedBox(width: TrackXSpace.s),
                             Expanded(
-                              child: Text(switch (status?.mode) {
-                                AccountEncryptionMode.encryptedActive =>
-                                  'Active · AES-256-GCM (Key v${status?.activeKeyVersion ?? 1})',
-                                AccountEncryptionMode.migrating =>
-                                  'Encryption migration paused (${status?.migrationState ?? "in progress"})',
-                                _ =>
-                                  'Standard cloud storage (Not yet encrypted)',
-                              }, style: Theme.of(context).textTheme.titleMedium),
+                              child: Text(
+                                switch (status?.mode) {
+                                  AccountEncryptionMode.encryptedActive =>
+                                    'Protected automatically',
+                                  AccountEncryptionMode.migrating =>
+                                    'Automatic encryption paused',
+                                  _ => 'Upgrade available for existing history',
+                                },
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: TrackXSpace.s),
                         Text(
                           status?.mode == AccountEncryptionMode.encryptedActive
-                              ? 'Your balances, wallets, transaction amounts, notes, categories, debts, reminders, and profile names are encrypted on your device before syncing to Firestore. TrackX administrators cannot decrypt them.'
-                              : 'Upgrade this account to encrypt all existing and future financial data with a 256-bit key controlled only by you.',
+                              ? 'Your balances, wallets, transaction amounts, notes, categories, debts, reminders, and profile names are encrypted on your device before syncing to the cloud.'
+                              : 'Set up and verify a recovery backup before TrackX automatically encrypts your existing financial records.',
                         ),
                         if (status?.mode !=
                                 AccountEncryptionMode.encryptedActive &&
@@ -365,8 +620,8 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                             icon: const Icon(Icons.lock_outline),
                             label: Text(
                               status?.mode == AccountEncryptionMode.migrating
-                                  ? 'Resume encryption migration'
-                                  : 'Encrypt account data',
+                                  ? 'Resume encryption'
+                                  : 'Set up recovery & encrypt',
                             ),
                           ),
                         ],
@@ -376,29 +631,77 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                   const SizedBox(height: TrackXSpace.l),
                   if (status?.mode ==
                       AccountEncryptionMode.encryptedActive) ...[
-                    const FinanceHeading('Recovery key'),
+                    const FinanceHeading('Recovery options'),
                     const SizedBox(height: TrackXSpace.s),
+                    if (pendingKey != null) ...[
+                      FinanceBanner(
+                        icon: Icons.warning_amber_rounded,
+                        color: colors.tertiary,
+                        child: const Text(
+                          'Save your recovery key or set a passphrase below. Losing this phone without a backup may permanently lock your encrypted financial data.',
+                        ),
+                      ),
+                      const SizedBox(height: TrackXSpace.s),
+                    ],
                     FinancePanel(
                       padding: EdgeInsets.zero,
                       child: Column(
                         children: [
-                          ListTile(
-                            leading: const Icon(Icons.vpn_key_outlined),
-                            title: const Text('Recovery key identifier'),
-                            subtitle: Text(
-                              status?.recoveryKeyId ?? 'Verified offline key',
+                          if (pendingKey != null) ...[
+                            ListTile(
+                              leading: const Icon(Icons.vpn_key_outlined),
+                              title: const Text('Back up 256-bit recovery key'),
+                              subtitle: const Text(
+                                'View key, save offline Recovery Kit PDF, or confirm saved',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              enabled: !_busy,
+                              onTap: _busy
+                                  ? null
+                                  : _viewOrSavePendingRecoveryKey,
                             ),
-                          ),
-                          const Divider(height: 1),
+                            const Divider(height: 1),
+                          ] else ...[
+                            ListTile(
+                              leading: const Icon(Icons.vpn_key_outlined),
+                              title: const Text('Primary recovery key'),
+                              subtitle: const Text(
+                                'Verified offline · Required when signing in on a new device without a passphrase',
+                              ),
+                            ),
+                            const Divider(height: 1),
+                          ],
                           ListTile(
                             leading: const Icon(Icons.autorenew_outlined),
-                            title: const Text('Regenerate recovery key'),
+                            title: const Text('Replace recovery key'),
                             subtitle: const Text(
-                              'Re-wrap master keys under a new 256-bit recovery key and invalidate the previous one',
+                              'Generate a new 256-bit recovery key and invalidate previous keys',
                             ),
                             trailing: const Icon(Icons.chevron_right),
                             enabled: !_busy && widget.session.isUnlocked,
                             onTap: _busy ? null : _regenerateRecoveryKey,
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(Icons.password_outlined),
+                            title: Text(
+                              hasPassphrase
+                                  ? 'Recovery passphrase active'
+                                  : 'Set recovery passphrase (optional)',
+                            ),
+                            subtitle: Text(
+                              hasPassphrase
+                                  ? 'Works on new devices alongside your 256-bit recovery key'
+                                  : 'Create a strong 12+ character passphrase for new-device recovery',
+                            ),
+                            trailing: hasPassphrase
+                                ? TextButton(
+                                    onPressed: _busy ? null : _removePassphrase,
+                                    child: const Text('Remove'),
+                                  )
+                                : const Icon(Icons.chevron_right),
+                            enabled: !_busy && widget.session.isUnlocked,
+                            onTap: _busy ? null : _configurePassphrase,
                           ),
                         ],
                       ),
@@ -433,8 +736,8 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                                     ),
                                     subtitle: Text(
                                       dev.revoked
-                                          ? 'Revoked · ${dev.revokedAt != null ? reportingDateLabel(dev.revokedAt!) : ""}'
-                                          : 'Active · Key epoch v${dev.keyVersion}',
+                                          ? 'Revoked${dev.revokedAt != null ? ' · ${reportingDateLabel(dev.revokedAt!)}' : ''}'
+                                          : 'Authorized device',
                                     ),
                                     trailing:
                                         !dev.revoked &&
@@ -453,19 +756,15 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                     ),
                     const SizedBox(height: TrackXSpace.l),
                   ],
-                  const FinanceHeading('Key recovery & privacy disclosures'),
+                  const FinanceHeading('Privacy & recovery guarantees'),
                   const SizedBox(height: TrackXSpace.s),
                   FinancePanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: const [
-                        Text(
-                          '• Zero-knowledge guarantee: TrackX cannot recover your encrypted financial data if you lose access to all authorized devices and your recovery information.\n'
-                          '• What stays visible: Your Firebase Authentication email/UID, document counts, and coarse YYYYMM month buckets used for Spark-bounded paging remain readable by the server.\n'
-                          '• Device revocation: Revoking a device rotates your active key for future records, but cannot remotely erase key material or plaintext copies that device already obtained.\n'
-                          '• Exported files: Ordinary PDF, CSV, and JSON report exports are readable without your encryption key once saved outside TrackX.',
-                        ),
-                      ],
+                    child: const Text(
+                      '• Zero-knowledge storage: TrackX cannot recover your encrypted financial data if you lose access to all authorized devices and your recovery credentials.\n'
+                      '• Password reset: Resetting your Firebase login password only updates sign-in access and never resets or unlocks encryption keys.\n'
+                      '• Sync metadata: Your account UID/email, document counts, and coarse YYYYMM month buckets used for Spark-bounded paging remain readable to the server.\n'
+                      '• Device revocation: Revoking a device rotates future keys, but cannot remotely erase keys or copies that device already obtained.\n'
+                      '• Exports: Ordinary PDF, CSV, and JSON report exports are readable without your recovery key once saved outside TrackX.',
                     ),
                   ),
                 ],

@@ -9,11 +9,17 @@ class DeviceKeyRecord {
     required this.deviceId,
     required this.activeKeyVersion,
     required this.masterKeysByVersion,
+    this.recoveryBackedUp = true,
+    this.pendingRecoveryKey,
+    this.passphraseConfigured = false,
   });
 
   final String deviceId;
   final int activeKeyVersion;
   final Map<int, Uint8List> masterKeysByVersion;
+  final bool recoveryBackedUp;
+  final String? pendingRecoveryKey;
+  final bool passphraseConfigured;
 
   void zeroAll() {
     for (final bytes in masterKeysByVersion.values) {
@@ -25,6 +31,10 @@ class DeviceKeyRecord {
     'v': 1,
     'deviceId': deviceId,
     'activeKeyVersion': activeKeyVersion,
+    'recoveryBackedUp': recoveryBackedUp,
+    if (pendingRecoveryKey != null && pendingRecoveryKey!.isNotEmpty)
+      'pendingRecoveryKey': pendingRecoveryKey,
+    if (passphraseConfigured) 'passphraseConfigured': true,
     'keys': {
       for (final entry in masterKeysByVersion.entries)
         entry.key.toString(): base64Encode(entry.value),
@@ -42,6 +52,9 @@ class DeviceKeyRecord {
     final deviceId = decoded['deviceId'];
     final active = decoded['activeKeyVersion'];
     final keysMap = decoded['keys'];
+    final backedUp = decoded['recoveryBackedUp'];
+    final pendingKey = decoded['pendingRecoveryKey'];
+    final passConfigured = decoded['passphraseConfigured'];
     if (deviceId is! String ||
         !RegExp(r'^dv_[0-9a-f]{24}$').hasMatch(deviceId) ||
         active is! int ||
@@ -85,6 +98,11 @@ class DeviceKeyRecord {
       deviceId: deviceId,
       activeKeyVersion: active,
       masterKeysByVersion: parsed,
+      recoveryBackedUp: backedUp is bool ? backedUp : true,
+      pendingRecoveryKey: pendingKey is String && pendingKey.isNotEmpty
+          ? pendingKey
+          : null,
+      passphraseConfigured: passConfigured == true,
     );
   }
 }
@@ -286,12 +304,20 @@ class E2eeSessionController extends ChangeNotifier {
   String? _uid;
   E2eeKeyring? _keyring;
   bool _hasDeviceKeys = false;
+  bool _recoveryBackedUp = true;
+  String? _pendingRecoveryKey;
+  bool _passphraseConfigured = false;
 
   String? get scope => _scope;
   String? get uid => _uid;
   E2eeKeyring? get keyring => _keyring;
   bool get hasDeviceKeys => _hasDeviceKeys;
   bool get isUnlocked => _keyring != null;
+  bool get recoveryBackedUp => _recoveryBackedUp;
+  String? get pendingRecoveryKey => _pendingRecoveryKey;
+  bool get passphraseConfigured => _passphraseConfigured;
+  bool get hasPendingRecoveryBackup =>
+      isUnlocked && !_recoveryBackedUp && !_passphraseConfigured;
 
   Future<void> bindAccount(
     String scope,
@@ -310,6 +336,9 @@ class E2eeSessionController extends ChangeNotifier {
       return;
     }
     _hasDeviceKeys = stored != null;
+    _recoveryBackedUp = stored?.recoveryBackedUp ?? true;
+    _pendingRecoveryKey = stored?.pendingRecoveryKey;
+    _passphraseConfigured = stored?.passphraseConfigured ?? false;
     if (stored != null && unlock) {
       _keyring = E2eeKeyring(
         uid: uid,
@@ -335,6 +364,9 @@ class E2eeSessionController extends ChangeNotifier {
       return;
     }
     _hasDeviceKeys = stored != null;
+    _recoveryBackedUp = stored?.recoveryBackedUp ?? true;
+    _pendingRecoveryKey = stored?.pendingRecoveryKey;
+    _passphraseConfigured = stored?.passphraseConfigured ?? false;
     if (stored != null) {
       _keyring = E2eeKeyring(
         uid: uid,
@@ -352,6 +384,7 @@ class E2eeSessionController extends ChangeNotifier {
     if (_keyring != null) {
       _keyring!.dispose();
       _keyring = null;
+      _pendingRecoveryKey = null;
       notifyListeners();
     }
   }
@@ -359,10 +392,27 @@ class E2eeSessionController extends ChangeNotifier {
   Future<void> saveUnlockedKeyring(
     String scope,
     String uid,
-    E2eeKeyring keyring,
-  ) async {
+    E2eeKeyring keyring, {
+    bool? recoveryBackedUp,
+    String? pendingRecoveryKey,
+    bool clearPendingRecoveryKey = false,
+    bool? passphraseConfigured,
+  }) async {
     final wasUnbound = _scope == null && _uid == null;
-    final record = keyring.exportDeviceRecord();
+    final nextBackedUp = recoveryBackedUp ?? _recoveryBackedUp;
+    final nextPendingKey = clearPendingRecoveryKey
+        ? null
+        : (pendingRecoveryKey ?? _pendingRecoveryKey);
+    final nextPassphrase = passphraseConfigured ?? _passphraseConfigured;
+    final base = keyring.exportDeviceRecord();
+    final record = DeviceKeyRecord(
+      deviceId: base.deviceId,
+      activeKeyVersion: base.activeKeyVersion,
+      masterKeysByVersion: base.masterKeysByVersion,
+      recoveryBackedUp: nextBackedUp,
+      pendingRecoveryKey: nextPendingKey,
+      passphraseConfigured: nextPassphrase,
+    );
     try {
       await storage.write(scope, uid, record);
     } finally {
@@ -377,10 +427,43 @@ class E2eeSessionController extends ChangeNotifier {
       }
       _keyring = keyring;
       _hasDeviceKeys = true;
+      _recoveryBackedUp = nextBackedUp;
+      _pendingRecoveryKey = nextPendingKey;
+      _passphraseConfigured = nextPassphrase;
       notifyListeners();
     } else if (!identical(_keyring, keyring)) {
       keyring.dispose();
     }
+  }
+
+  Future<void> markRecoveryBackedUp({
+    bool clearLocalRecoveryCopy = true,
+  }) async {
+    final kr = _keyring;
+    final s = _scope;
+    final u = _uid;
+    if (kr == null || s == null || u == null) return;
+    await saveUnlockedKeyring(
+      s,
+      u,
+      kr,
+      recoveryBackedUp: true,
+      clearPendingRecoveryKey: clearLocalRecoveryCopy,
+    );
+  }
+
+  Future<void> setPassphraseConfigured(bool configured) async {
+    final kr = _keyring;
+    final s = _scope;
+    final u = _uid;
+    if (kr == null || s == null || u == null) return;
+    await saveUnlockedKeyring(
+      s,
+      u,
+      kr,
+      recoveryBackedUp: _recoveryBackedUp || configured,
+      passphraseConfigured: configured,
+    );
   }
 
   Future<void> clearCurrentAccount() async {
@@ -388,6 +471,9 @@ class E2eeSessionController extends ChangeNotifier {
     final uid = _uid;
     lock();
     _hasDeviceKeys = false;
+    _recoveryBackedUp = true;
+    _pendingRecoveryKey = null;
+    _passphraseConfigured = false;
     _scope = null;
     _uid = null;
     if (scope != null && uid != null) {
@@ -400,6 +486,9 @@ class E2eeSessionController extends ChangeNotifier {
     if (_scope == scope && _uid == uid) {
       lock();
       _hasDeviceKeys = false;
+      _recoveryBackedUp = true;
+      _pendingRecoveryKey = null;
+      _passphraseConfigured = false;
       _scope = null;
       _uid = null;
     }

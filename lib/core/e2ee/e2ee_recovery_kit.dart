@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -244,4 +244,38 @@ Future<Uint8List> generateRecoveryKitPdf(RecoveryKitData data) async {
   );
 
   return doc.save();
+}
+
+/// Generates an A4 Recovery Kit PDF for [formattedKey] and saves it via TrackX's
+/// native file-destination channel (`trackx/files`). Returns `true` if written.
+Future<bool> saveRecoveryKitPdfToDevice({
+  required String uid,
+  required String? email,
+  required String formattedKey,
+}) async {
+  final entropy = RecoveryKeyCodec.decode(formattedKey);
+  String keyId;
+  try {
+    keyId = await E2eeCryptoEngine().deriveRecoveryKeyId(
+      recoveryEntropy: entropy,
+      uid: uid,
+    );
+  } finally {
+    zeroBytes(entropy);
+  }
+  final assets = await loadRecoveryKitAssets(
+    recoveryKeyFormatted: formattedKey,
+    recoveryKeyId: keyId,
+    accountEmail: email,
+    uid: uid,
+  );
+  final pdfBytes = await generateRecoveryKitPdf(assets);
+  const files = MethodChannel('trackx/financial-files');
+  final chosen = await files.invokeMethod<bool>('chooseDestination', {
+    'format': 'pdf',
+    'basename': 'recovery-kit',
+  });
+  if (chosen != true) return false;
+  return await files.invokeMethod<bool>('writeSelected', {'bytes': pdfBytes}) ==
+      true;
 }

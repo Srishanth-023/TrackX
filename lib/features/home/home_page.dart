@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
+import '../../core/e2ee/e2ee_crypto.dart';
 import '../../core/firestore_requests.dart';
 import '../../app/trackx_brand.dart';
 import '../../app/trackx_header.dart';
@@ -73,6 +74,7 @@ class HomePage extends StatefulWidget {
     this.onTutorialSnackBarChanged,
     this.defaultWalletId,
     this.visibilityScope,
+    this.protectionBanner,
   });
 
   final HomeViewModel viewModel;
@@ -100,6 +102,7 @@ class HomePage extends StatefulWidget {
   final ValueChanged<bool>? onTutorialSnackBarChanged;
   final String? defaultWalletId;
   final ({String scope, String uid})? visibilityScope;
+  final Widget? protectionBanner;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -591,9 +594,12 @@ class _HomePageState extends State<HomePage> {
                     ],
                     if (snapshot.hasError) ...[
                       FinanceState(
-                        icon: Icons.cloud_off_outlined,
+                        icon: snapshot.error is E2eeFailure
+                            ? Icons.lock_outline
+                            : Icons.cloud_off_outlined,
                         title: switch (snapshot.error) {
-                          FirestoreFailure(:final message) => message,
+                          FirestoreFailure(:final message) ||
+                          E2eeFailure(:final message) => message,
                           _ => 'Balances are unavailable.',
                         },
                         detail: balance == null
@@ -629,6 +635,10 @@ class _HomePageState extends State<HomePage> {
                           onVisibilityChanged: _toggleVisibility,
                         ),
                       ),
+                      if (widget.protectionBanner case final banner?) ...[
+                        const SizedBox(height: TrackXSpace.m),
+                        banner,
+                      ],
                       const SizedBox(height: TrackXSpace.l),
                       Column(
                         key: widget.tutorialKeyFor?.call(

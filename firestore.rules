@@ -888,12 +888,29 @@ service cloud.firestore {
           !exists(walletPath(uid));
       }
 
+      function validPassphraseFields(data) {
+        return (!data.keys().hasAny(['passphraseKdf', 'passphraseSlots']) ||
+          (data.keys().hasAll(['passphraseKdf', 'passphraseSlots']) &&
+            data.passphraseKdf is map &&
+            data.passphraseKdf.keys().hasOnly(['alg', 'm', 't', 'p']) &&
+            data.passphraseKdf.alg == 'argon2id' &&
+            data.passphraseKdf.m is int && data.passphraseKdf.m >= 1024 && data.passphraseKdf.m <= 65536 &&
+            data.passphraseKdf.t is int && data.passphraseKdf.t >= 1 && data.passphraseKdf.t <= 16 &&
+            data.passphraseKdf.p is int && data.passphraseKdf.p >= 1 && data.passphraseKdf.p <= 8 &&
+            data.passphraseSlots is map &&
+            data.passphraseSlots.size() >= 1 &&
+            data.passphraseSlots.size() <= 50));
+      }
+
       match /encryption/{docId} {
         allow get: if isOwner(uid);
         allow list: if isOwner(uid) && request.query.limit is int && request.query.limit <= 100;
         allow create: if isOwner(uid) && !isDeleting(uid) && (
           (docId == 'keyEnvelope' &&
             request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'passphraseKdf',
+              'passphraseSlots', 'updatedAt']) &&
+            request.resource.data.keys().hasAll(['schemaVersion', 'encryptionVersion',
               'activeKeyVersion', 'recoveryKeyId', 'slots', 'updatedAt']) &&
             request.resource.data.schemaVersion == 1 &&
             request.resource.data.encryptionVersion == 1 &&
@@ -904,6 +921,7 @@ service cloud.firestore {
             request.resource.data.slots is map &&
             request.resource.data.slots.size() >= 1 &&
             request.resource.data.slots.size() <= 50 &&
+            validPassphraseFields(request.resource.data) &&
             request.resource.data.updatedAt == request.time) ||
           (docId == 'migration' &&
             request.resource.data.keys().hasOnly(['schemaVersion', 'state', 'fromWalletSchema', 'migratedDocs', 'updatedAt']) &&
@@ -918,6 +936,9 @@ service cloud.firestore {
         allow update: if isOwner(uid) && !isDeleting(uid) && (
           (docId == 'keyEnvelope' &&
             request.resource.data.keys().hasOnly(['schemaVersion', 'encryptionVersion',
+              'activeKeyVersion', 'recoveryKeyId', 'slots', 'passphraseKdf',
+              'passphraseSlots', 'updatedAt']) &&
+            request.resource.data.keys().hasAll(['schemaVersion', 'encryptionVersion',
               'activeKeyVersion', 'recoveryKeyId', 'slots', 'updatedAt']) &&
             request.resource.data.schemaVersion == 1 &&
             request.resource.data.encryptionVersion == 1 &&
@@ -928,6 +949,7 @@ service cloud.firestore {
             request.resource.data.slots is map &&
             request.resource.data.slots.size() >= 1 &&
             request.resource.data.slots.size() <= 50 &&
+            validPassphraseFields(request.resource.data) &&
             request.resource.data.updatedAt == request.time) ||
           (docId == 'migration' &&
             resource.data.state != 'complete' &&

@@ -325,11 +325,11 @@ class _AppSecuritySectionState extends State<AppSecuritySection> {
           ),
           if (widget.onOpenE2ee case final openE2ee?)
             ListTile(
-              leading: const Icon(Icons.enhanced_encryption_outlined),
-              title: const Text('End-to-End Encryption'),
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('Data protection'),
               subtitle: Text(
                 widget.e2eeStatusLabel ??
-                    'Encryption status, recovery key & authorized devices',
+                    'Encryption status, recovery options & authorized devices',
               ),
               trailing: const Icon(Icons.chevron_right),
               enabled: !_busy,

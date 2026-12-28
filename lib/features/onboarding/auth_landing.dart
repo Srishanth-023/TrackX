@@ -187,7 +187,7 @@ class _AuthLandingState extends State<AuthLanding> {
         'Reset password',
         mockReset
             ? 'Set a new password for a mock account on this device.'
-            : 'Enter the email address you use for TrackX.',
+            : 'Enter your email address. Resetting your sign-in password will not reset or replace your encryption recovery keys.',
       ),
     };
     final (buttonLabel, loadingLabel) = switch (_mode) {

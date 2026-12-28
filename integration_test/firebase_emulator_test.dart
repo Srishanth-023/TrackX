@@ -169,36 +169,6 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<String> completeE2eeOnboarding() async {
-      await waitFor(find.text('Your 256-bit recovery key (14 groups)'));
-      final groups = List<String>.filled(14, '');
-      final pattern = RegExp(r'^(\d{2})\.\s+([0-9A-Z]{4})$');
-      for (final widget in tester.widgetList<Text>(find.byType(Text))) {
-        final match = pattern.firstMatch(widget.data ?? '');
-        if (match == null) continue;
-        final idx = int.parse(match.group(1)!) - 1;
-        if (idx >= 0 && idx < 14) {
-          groups[idx] = match.group(2)!;
-        }
-      }
-      expect(groups.every((g) => g.length == 4), isTrue);
-      final formatted = groups.join('-');
-      await submit('I saved my recovery key');
-      for (var n = 1; n <= 14; n++) {
-        final field = find.widgetWithText(TextFormField, 'Group #$n');
-        if (field.evaluate().isNotEmpty) {
-          await tester.ensureVisible(field);
-          await tester.enterText(field, groups[n - 1]);
-        }
-      }
-      final ack = find.byType(CheckboxListTile);
-      await tester.ensureVisible(ack);
-      await tester.tap(ack);
-      await tester.pumpAndSettle();
-      await submit('Activate encryption');
-      return formatted;
-    }
-
     Future<void> unlockDeviceIfPrompted(String recoveryKey) async {
       final deadline = DateTime.now().add(const Duration(seconds: 20));
       while (DateTime.now().isBefore(deadline)) {
@@ -220,7 +190,6 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Create account');
-    final recoveryKey = await completeE2eeOnboarding();
     for (var i = 0; i < 3; i++) {
       final skip = find.widgetWithText(TextButton, 'Skip for now');
       if (skip.evaluate().isEmpty) break;
@@ -236,6 +205,10 @@ void main() {
     );
     await e2eeSession.bindAccount('emulator', uid);
     expect(e2eeSession.isUnlocked, isTrue);
+    expect(e2eeSession.hasPendingRecoveryBackup, isTrue);
+    final recoveryKey = e2eeSession.pendingRecoveryKey!;
+    expect(recoveryKey, isNotEmpty);
+    await waitFor(find.text('Save a recovery backup'));
 
     final repository = FirebaseAccountSetupRepository(
       firestore,
@@ -315,8 +288,8 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
-    await unlockDeviceIfPrompted(recoveryKey);
     await waitFor(find.textContaining(', Sam'));
+    expect(find.text('Authorize this device'), findsNothing);
     expect(auth.currentUser?.uid, uid);
     if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
       await tester.tap(find.byTooltip('Show balances'));
@@ -523,6 +496,8 @@ void main() {
 
     await tapSetting('Clear Local Data');
     await capture('confirmation');
+    expect(find.textContaining('Recovery warning:'), findsOneWidget);
+    expect(find.text('Back up first'), findsOneWidget);
     await submit('Clear and sign out');
     await waitFor(find.text('Forgot password?'));
     expect(auth.currentUser, isNull);

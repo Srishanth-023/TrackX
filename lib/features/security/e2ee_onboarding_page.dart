@@ -54,8 +54,6 @@ class E2eeOnboardingPage extends StatefulWidget {
 }
 
 class _E2eeOnboardingPageState extends State<E2eeOnboardingPage> {
-  static const _files = MethodChannel('trackx/financial-files');
-
   late final Uint8List _entropy = widget.entropyOverride != null
       ? Uint8List.fromList(widget.entropyOverride!)
       : RecoveryKeyCodec.generateEntropy();
@@ -118,26 +116,12 @@ class _E2eeOnboardingPageState extends State<E2eeOnboardingPage> {
       _error = null;
     });
     try {
-      final keyId = await E2eeCryptoEngine().deriveRecoveryKeyId(
-        recoveryEntropy: _entropy,
+      final written = await saveRecoveryKitPdfToDevice(
         uid: widget.uid,
+        email: widget.email,
+        formattedKey: _formattedKey,
       );
-      final assets = await loadRecoveryKitAssets(
-        recoveryKeyFormatted: _formattedKey,
-        recoveryKeyId: keyId,
-        accountEmail: widget.email,
-        uid: widget.uid,
-      );
-      final pdfBytes = await generateRecoveryKitPdf(assets);
-      final chosen = await _files.invokeMethod<bool>('chooseDestination', {
-        'format': 'pdf',
-        'basename': 'recovery-kit',
-      });
-      if (chosen != true) return;
-      final written = await _files.invokeMethod<bool>('writeSelected', {
-        'bytes': pdfBytes,
-      });
-      if (written == true && mounted) {
+      if (written && mounted) {
         setState(() => _kitSaved = true);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Offline Recovery Kit PDF saved.')),

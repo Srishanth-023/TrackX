@@ -22,12 +22,14 @@ class E2eeAccountStatus {
     this.activeKeyVersion,
     this.recoveryKeyId,
     this.migrationState,
+    this.hasPassphraseRecovery = false,
   });
 
   final AccountEncryptionMode mode;
   final int? activeKeyVersion;
   final String? recoveryKeyId;
   final String? migrationState;
+  final bool hasPassphraseRecovery;
 
   bool get isEncrypted =>
       mode == AccountEncryptionMode.encryptedActive ||
@@ -105,6 +107,7 @@ class FirebaseE2eeRepository {
         activeKeyVersion: envDoc?.activeKeyVersion,
         recoveryKeyId: envDoc?.recoveryKeyId,
         migrationState: migState,
+        hasPassphraseRecovery: envDoc?.hasPassphraseRecovery == true,
       );
     }
     if (profileSchema == e2eeSchemaVersion ||
@@ -122,6 +125,7 @@ class FirebaseE2eeRepository {
         activeKeyVersion: envDoc.activeKeyVersion,
         recoveryKeyId: envDoc.recoveryKeyId,
         migrationState: migState,
+        hasPassphraseRecovery: envDoc.hasPassphraseRecovery,
       );
     }
     return const E2eeAccountStatus(mode: AccountEncryptionMode.legacyPlaintext);
@@ -134,23 +138,35 @@ class FirebaseE2eeRepository {
     return KeyEnvelopeDocument.fromFirestoreMap(data);
   });
 
-  /// Builds an initial [KeyEnvelopeDocument] and [E2eeKeyring] for onboarding or
-  /// migration using a freshly generated and user-verified recovery key.
-  Future<({KeyEnvelopeDocument envelope, E2eeKeyring keyring})>
+  /// Builds an initial [KeyEnvelopeDocument], [E2eeKeyring], and formatted
+  /// 256-bit recovery key. When [recoveryEntropy] is omitted, fresh CSPRNG
+  /// recovery entropy is generated automatically on-device.
+  Future<
+    ({
+      KeyEnvelopeDocument envelope,
+      E2eeKeyring keyring,
+      String formattedRecoveryKey,
+    })
+  >
   prepareNewKeyMaterial({
-    required Uint8List recoveryEntropy,
+    Uint8List? recoveryEntropy,
     String? existingDeviceId,
   }) async {
+    final ownedEntropy = recoveryEntropy == null
+        ? RecoveryKeyCodec.generateEntropy()
+        : null;
+    final effectiveEntropy = recoveryEntropy ?? ownedEntropy!;
     final mek = _crypto.generateMasterKey();
     try {
+      final formatted = RecoveryKeyCodec.encode(effectiveEntropy);
       final slot = await _crypto.wrapMekWithRecoveryKey(
-        recoveryEntropy: recoveryEntropy,
+        recoveryEntropy: effectiveEntropy,
         masterKey: mek,
         uid: uid,
         keyVersion: 1,
       );
       final keyId = await _crypto.deriveRecoveryKeyId(
-        recoveryEntropy: recoveryEntropy,
+        recoveryEntropy: effectiveEntropy,
         uid: uid,
       );
       final envelope = KeyEnvelopeDocument(
@@ -168,15 +184,18 @@ class FirebaseE2eeRepository {
         masterKeysByVersion: {1: mek},
         crypto: _crypto,
       );
-      return (envelope: envelope, keyring: keyring);
+      return (
+        envelope: envelope,
+        keyring: keyring,
+        formattedRecoveryKey: formatted,
+      );
     } finally {
       zeroBytes(mek);
+      zeroBytes(ownedEntropy);
     }
   }
 
-  /// Authorizes the current device for an already-encrypted account using its
-  /// recovery key, registers the device under `users/{uid}/devices/{deviceId}`,
-  /// and persists the sealed keyring locally.
+  /// Authorizes the current device using the primary 256-bit Recovery Key.
   Future<E2eeKeyring> authorizeWithRecoveryKey(
     String formattedRecoveryKey, {
     required String deviceLabel,
@@ -208,45 +227,112 @@ class FirebaseE2eeRepository {
           uid: uid,
         );
       }
-      final deviceId = session.keyring?.deviceId ?? newDeviceId(_crypto);
-      final keyring = E2eeKeyring(
-        uid: uid,
-        deviceId: deviceId,
-        activeKeyVersion: env.activeKeyVersion,
-        masterKeysByVersion: unwrapped,
-        crypto: _crypto,
+      return await _registerAuthorizedDevice(
+        env: env,
+        unwrappedKeys: unwrapped,
+        deviceLabel: deviceLabel,
       );
-      final encryptedDevice = await _codec.encryptDocument(
-        keyring: keyring,
-        domain: E2eeDomain.devices,
-        recordType: E2eeRecordType.device,
-        docId: deviceId,
-        payload: {
-          'label': deviceLabel.trim().isEmpty
-              ? 'Android device'
-              : deviceLabel.trim(),
-        },
-        binding: 'device',
-        schemaVersion: 1,
-      );
-      await _requests.run(() async {
-        final now = FieldValue.serverTimestamp();
-        await _devicesRef.doc(deviceId).set({
-          ...encryptedDevice,
-          'deviceId': deviceId,
-          'status': 'active',
-          'createdAt': now,
-          'lastSeenAt': now,
-        });
-      });
-      await session.saveUnlockedKeyring(scope, uid, keyring);
-      return keyring;
     } finally {
       zeroBytes(entropy);
       for (final k in unwrapped.values) {
         zeroBytes(k);
       }
     }
+  }
+
+  /// Authorizes the current device using an optional Argon2id Recovery
+  /// Passphrase configured on this account.
+  Future<E2eeKeyring> authorizeWithRecoveryPassphrase(
+    String passphrase, {
+    required String deviceLabel,
+  }) async {
+    if (passphrase.trim().isEmpty) {
+      throw const E2eeFailure(
+        E2eeFailureCode.invalidKey,
+        'Enter your recovery passphrase.',
+      );
+    }
+    final unwrapped = <int, Uint8List>{};
+    try {
+      final env = await fetchKeyEnvelope();
+      if (env == null) {
+        throw const E2eeFailure(
+          E2eeFailureCode.missingKey,
+          'Encryption key envelope could not be found for this account.',
+        );
+      }
+      if (!env.hasPassphraseRecovery) {
+        throw const E2eeFailure(
+          E2eeFailureCode.missingKey,
+          'No recovery passphrase is set for this account. Use your 14-group recovery key instead.',
+        );
+      }
+      final params = env.passphraseKdf!;
+      for (final entry in env.passphraseSlots!.entries) {
+        unwrapped[entry.key] = await _crypto.unwrapMekWithPassphrase(
+          passphrase: passphrase,
+          slot: entry.value,
+          uid: uid,
+          params: params,
+        );
+      }
+      return await _registerAuthorizedDevice(
+        env: env,
+        unwrappedKeys: unwrapped,
+        deviceLabel: deviceLabel,
+      );
+    } finally {
+      for (final k in unwrapped.values) {
+        zeroBytes(k);
+      }
+    }
+  }
+
+  Future<E2eeKeyring> _registerAuthorizedDevice({
+    required KeyEnvelopeDocument env,
+    required Map<int, Uint8List> unwrappedKeys,
+    required String deviceLabel,
+  }) async {
+    final deviceId = session.keyring?.deviceId ?? newDeviceId(_crypto);
+    final keyring = E2eeKeyring(
+      uid: uid,
+      deviceId: deviceId,
+      activeKeyVersion: env.activeKeyVersion,
+      masterKeysByVersion: unwrappedKeys,
+      crypto: _crypto,
+    );
+    final encryptedDevice = await _codec.encryptDocument(
+      keyring: keyring,
+      domain: E2eeDomain.devices,
+      recordType: E2eeRecordType.device,
+      docId: deviceId,
+      payload: {
+        'label': deviceLabel.trim().isEmpty
+            ? 'Android device'
+            : deviceLabel.trim(),
+      },
+      binding: 'device',
+      schemaVersion: 1,
+    );
+    await _requests.run(() async {
+      final now = FieldValue.serverTimestamp();
+      await _devicesRef.doc(deviceId).set({
+        ...encryptedDevice,
+        'deviceId': deviceId,
+        'status': 'active',
+        'createdAt': now,
+        'lastSeenAt': now,
+      });
+    });
+    await session.saveUnlockedKeyring(
+      scope,
+      uid,
+      keyring,
+      recoveryBackedUp: true,
+      clearPendingRecoveryKey: true,
+      passphraseConfigured: env.hasPassphraseRecovery,
+    );
+    return keyring;
   }
 
   /// Checks whether this device still holds an active device record and latest
@@ -311,11 +397,13 @@ class FirebaseE2eeRepository {
 
   /// Generates a brand-new 256-bit recovery key for an already unlocked account,
   /// re-wrapping all key epochs `1..activeKeyVersion` atomically so the old
-  /// recovery key can no longer unwrap any slot.
+  /// recovery key can no longer unwrap any slot while preserving any configured
+  /// recovery passphrase slots.
   Future<void> regenerateRecoveryKey(String newFormattedRecoveryKey) async {
     final keyring = _requireUnlockedKeyring();
     final newEntropy = RecoveryKeyCodec.decode(newFormattedRecoveryKey);
     try {
+      final currentEnv = await fetchKeyEnvelope();
       final newKeyId = await _crypto.deriveRecoveryKeyId(
         recoveryEntropy: newEntropy,
         uid: uid,
@@ -335,6 +423,8 @@ class FirebaseE2eeRepository {
         activeKeyVersion: keyring.activeKeyVersion,
         recoveryKeyId: newKeyId,
         slots: newSlots,
+        passphraseKdf: currentEnv?.passphraseKdf,
+        passphraseSlots: currentEnv?.passphraseSlots,
       );
       await _requests.run(
         () => _envelopeRef.set({
@@ -342,9 +432,77 @@ class FirebaseE2eeRepository {
           'updatedAt': FieldValue.serverTimestamp(),
         }),
       );
+      await session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
     } finally {
       zeroBytes(newEntropy);
     }
+  }
+
+  /// Adds or updates an optional Argon2id recovery passphrase slot on the
+  /// account key envelope, wrapping all key epochs `1..activeKeyVersion`.
+  Future<void> configureRecoveryPassphrase(String passphrase) async {
+    final keyring = _requireUnlockedKeyring();
+    final env = await fetchKeyEnvelope();
+    if (env == null) {
+      throw const E2eeFailure(
+        E2eeFailureCode.missingKey,
+        'Encryption key envelope could not be found for this account.',
+      );
+    }
+    const params = PassphraseKdfParams();
+    final passSlots = <int, WrappedMekSlot>{};
+    for (final version in keyring.availableKeyVersions) {
+      passSlots[version] = await _crypto.wrapMekWithPassphrase(
+        passphrase: passphrase,
+        masterKey: keyring.masterKeyFor(version),
+        uid: uid,
+        keyVersion: version,
+        params: params,
+      );
+    }
+    final nextEnv = KeyEnvelopeDocument(
+      schemaVersion: 1,
+      encryptionVersion: env.encryptionVersion,
+      activeKeyVersion: env.activeKeyVersion,
+      recoveryKeyId: env.recoveryKeyId,
+      slots: env.slots,
+      passphraseKdf: params,
+      passphraseSlots: passSlots,
+    );
+    await _requests.run(
+      () => _envelopeRef.set({
+        ...nextEnv.toFirestoreMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+    );
+    await session.setPassphraseConfigured(true);
+  }
+
+  /// Removes the optional Argon2id recovery passphrase while preserving the
+  /// primary 256-bit recovery key slots.
+  Future<void> removeRecoveryPassphrase() async {
+    _requireUnlockedKeyring();
+    final env = await fetchKeyEnvelope();
+    if (env == null) {
+      throw const E2eeFailure(
+        E2eeFailureCode.missingKey,
+        'Encryption key envelope could not be found for this account.',
+      );
+    }
+    final nextEnv = KeyEnvelopeDocument(
+      schemaVersion: 1,
+      encryptionVersion: env.encryptionVersion,
+      activeKeyVersion: env.activeKeyVersion,
+      recoveryKeyId: env.recoveryKeyId,
+      slots: env.slots,
+    );
+    await _requests.run(
+      () => _envelopeRef.set({
+        ...nextEnv.toFirestoreMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+    );
+    await session.setPassphraseConfigured(false);
   }
 
   /// Revokes a target device, creates a new MEK epoch (`keyVersion + 1`)
@@ -355,6 +513,7 @@ class FirebaseE2eeRepository {
   Future<int> revokeDeviceAndRotateKey({
     required String targetDeviceId,
     required String formattedRecoveryKey,
+    String? recoveryPassphrase,
   }) async {
     final keyring = _requireUnlockedKeyring();
     if (targetDeviceId == keyring.deviceId) {
@@ -391,12 +550,40 @@ class FirebaseE2eeRepository {
         keyVersion: nextVersion,
       );
       final updatedSlots = {...env.slots, nextVersion: newSlot};
+
+      PassphraseKdfParams? nextPassKdf;
+      Map<int, WrappedMekSlot>? nextPassSlots;
+      if (env.hasPassphraseRecovery &&
+          recoveryPassphrase != null &&
+          recoveryPassphrase.trim().isNotEmpty) {
+        final verifiedPassKey = await _crypto.unwrapMekWithPassphrase(
+          passphrase: recoveryPassphrase,
+          slot: env.passphraseSlots![env.activeKeyVersion]!,
+          uid: uid,
+          params: env.passphraseKdf!,
+        );
+        zeroBytes(verifiedPassKey);
+        nextPassKdf = env.passphraseKdf;
+        nextPassSlots = {
+          ...env.passphraseSlots!,
+          nextVersion: await _crypto.wrapMekWithPassphrase(
+            passphrase: recoveryPassphrase,
+            masterKey: newMek,
+            uid: uid,
+            keyVersion: nextVersion,
+            params: env.passphraseKdf!,
+          ),
+        };
+      }
+
       final nextEnv = KeyEnvelopeDocument(
         schemaVersion: 1,
         encryptionVersion: e2eeEncryptionVersion,
         activeKeyVersion: nextVersion,
         recoveryKeyId: env.recoveryKeyId,
         slots: updatedSlots,
+        passphraseKdf: nextPassKdf,
+        passphraseSlots: nextPassSlots,
       );
 
       // Stage new epoch into a clone keyring to encrypt updated active documents.
@@ -520,7 +707,12 @@ class FirebaseE2eeRepository {
 
       // Re-encrypt smaller active metadata collections under nextVersion cleanly.
       await _reencryptSmallCollections(stagedKeyring);
-      await session.saveUnlockedKeyring(scope, uid, stagedKeyring);
+      await session.saveUnlockedKeyring(
+        scope,
+        uid,
+        stagedKeyring,
+        passphraseConfigured: nextPassSlots != null,
+      );
       return nextVersion;
     } finally {
       zeroBytes(entropy);
