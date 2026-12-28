@@ -10,9 +10,13 @@ import 'package:integration_test/integration_test.dart';
 import 'package:trackx/app/app_dependencies.dart';
 import 'package:trackx/app/app_environment.dart';
 import 'package:trackx/app/trackx_app.dart';
+import 'package:trackx/core/e2ee/e2ee_key_storage_android.dart';
+import 'package:trackx/core/e2ee/e2ee_session.dart';
+import 'package:trackx/data/e2ee_migration.dart';
 import 'package:trackx/data/firebase_account_setup_repository.dart';
 import 'package:trackx/data/firebase_auth_session_repository.dart';
 import 'package:trackx/data/firebase_debt_repository.dart';
+import 'package:trackx/data/firebase_e2ee_repository.dart';
 import 'package:trackx/data/firebase_ledger_repository.dart';
 import 'package:trackx/data/firebase_reminder_repository.dart';
 import 'package:trackx/data/recoverable_ledger.dart';
@@ -165,12 +169,58 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Future<String> completeE2eeOnboarding() async {
+      await waitFor(find.text('Your 256-bit recovery key (14 groups)'));
+      final groups = List<String>.filled(14, '');
+      final pattern = RegExp(r'^(\d{2})\.\s+([0-9A-Z]{4})$');
+      for (final widget in tester.widgetList<Text>(find.byType(Text))) {
+        final match = pattern.firstMatch(widget.data ?? '');
+        if (match == null) continue;
+        final idx = int.parse(match.group(1)!) - 1;
+        if (idx >= 0 && idx < 14) {
+          groups[idx] = match.group(2)!;
+        }
+      }
+      expect(groups.every((g) => g.length == 4), isTrue);
+      final formatted = groups.join('-');
+      await submit('I saved my recovery key');
+      for (var n = 1; n <= 14; n++) {
+        final field = find.widgetWithText(TextFormField, 'Group #$n');
+        if (field.evaluate().isNotEmpty) {
+          await tester.ensureVisible(field);
+          await tester.enterText(field, groups[n - 1]);
+        }
+      }
+      final ack = find.byType(CheckboxListTile);
+      await tester.ensureVisible(ack);
+      await tester.tap(ack);
+      await tester.pumpAndSettle();
+      await submit('Activate encryption');
+      return formatted;
+    }
+
+    Future<void> unlockDeviceIfPrompted(String recoveryKey) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (DateTime.now().isBefore(deadline)) {
+        if (find.text('Authorize this device').evaluate().isNotEmpty) {
+          await fill('256-bit recovery key', recoveryKey);
+          await submit('Unlock encrypted data');
+          break;
+        }
+        if (find.textContaining(', Sam').evaluate().isNotEmpty) {
+          return;
+        }
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+    }
+
     await capture('registration');
     await fill('Username', 'owner');
     await fill('Nickname', 'Sam');
     await fill('Email', email);
     await fill('Password', password);
     await submit('Create account');
+    final recoveryKey = await completeE2eeOnboarding();
     for (var i = 0; i < 3; i++) {
       final skip = find.widgetWithText(TextButton, 'Skip for now');
       if (skip.evaluate().isEmpty) break;
@@ -181,7 +231,16 @@ void main() {
     await capture('home-empty');
 
     final uid = auth.currentUser!.uid;
-    final repository = FirebaseAccountSetupRepository(firestore);
+    final e2eeSession = E2eeSessionController(
+      storage: const AndroidDeviceKeyStorage(),
+    );
+    await e2eeSession.bindAccount('emulator', uid);
+    expect(e2eeSession.isUnlocked, isTrue);
+
+    final repository = FirebaseAccountSetupRepository(
+      firestore,
+      e2ee: e2eeSession,
+    );
     await repository.initialize(uid, ProfileDraft('changed', 'Changed'));
     final profile = firestore.collection('users').doc(uid);
     final data =
@@ -190,8 +249,13 @@ void main() {
                 .doc('current')
                 .get(const GetOptions(source: Source.server)))
             .data();
-    expect(data?['cashPaise'], 0);
-    expect(data?['digitalPaise'], 0);
+    expect(data?['schemaVersion'], 3);
+    expect(data?.containsKey('cashPaise'), isFalse);
+    expect(data?.containsKey('digitalPaise'), isFalse);
+    expect(data?['encryptedPayload'], isA<String>());
+    final initialBalance = await repository.homeFor(uid).wallet.readBalance();
+    expect(initialBalance?.cashPaise, 0);
+    expect(initialBalance?.digitalPaise, 0);
     expect(
       find.text('Add funds with Credit before recording a debit.'),
       findsOneWidget,
@@ -251,6 +315,7 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
+    await unlockDeviceIfPrompted(recoveryKey);
     await waitFor(find.textContaining(', Sam'));
     expect(auth.currentUser?.uid, uid);
     if (find.byTooltip('Show balances').evaluate().isNotEmpty) {
@@ -274,7 +339,7 @@ void main() {
     await waitFor(find.text('Transaction saved.'));
     record('credit-confirmation', creditTimer);
 
-    final ledger = FirebaseLedgerRepository(firestore, uid);
+    final ledger = FirebaseLedgerRepository(firestore, uid, e2ee: e2eeSession);
     await submit('Debit');
     await capture('debit');
     await fill('Amount', '25.50');
@@ -308,8 +373,13 @@ void main() {
                 .doc('current')
                 .get(const GetOptions(source: Source.server)))
             .data();
-    expect(wallet?['cashPaise'], 10000);
+    expect(wallet?['schemaVersion'], 3);
+    expect(wallet?.containsKey('cashPaise'), isFalse);
     expect(wallet?['revision'], 2);
+    expect(
+      (await repository.homeFor(uid).wallet.readBalance())?.cashPaise,
+      10000,
+    );
 
     final editCash = find.byTooltip('Edit Cash balance');
     await tester.ensureVisible(editCash);
@@ -340,7 +410,11 @@ void main() {
                 .get(const GetOptions(source: Source.server)))
             .data();
     expect(after?['revision'], 4);
-    expect(after?['cashPaise'], 11600);
+    expect(after?.containsKey('cashPaise'), isFalse);
+    expect(
+      (await repository.homeFor(uid).wallet.readBalance())?.cashPaise,
+      11600,
+    );
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
     await tester.pumpAndSettle();
@@ -456,7 +530,10 @@ void main() {
     await fill('Email', email);
     await fill('Password', password);
     await submit('Sign in');
+    await unlockDeviceIfPrompted(recoveryKey);
     await waitFor(find.textContaining(', Sam'));
+    e2eeSession.lock();
+    await e2eeSession.bindAccount('emulator', uid);
     expect(auth.currentUser?.uid, uid);
     final retained = (await ledger.fetchPage()).entries.singleWhere(
       (entry) => entry.id == smallCredit.id,
@@ -570,7 +647,12 @@ void main() {
       throwsA(isA<LedgerFailure>()),
     );
     final savedBalance = (await walletPath.get(server)).data();
-    expect(savedBalance?['digitalPaise'], 300);
+    expect(savedBalance?['schemaVersion'], 3);
+    expect(savedBalance?.containsKey('digitalPaise'), isFalse);
+    expect(
+      (await repository.homeFor(uid).wallet.readBalance())?.digitalPaise,
+      300,
+    );
     expect(
       await const AndroidPendingLedgerStore('demo-trackx', 'other-user').read(),
       isNull,
@@ -586,8 +668,21 @@ void main() {
             sessions: FirebaseAuthSessionRepository(auth),
             accounts: repository,
           ),
+          e2ee: e2eeSession,
+          e2eeFor: (u) => FirebaseE2eeRepository(
+            firestore,
+            u,
+            scope: 'emulator',
+            session: e2eeSession,
+          ),
+          e2eeMigrationFor: (u) => E2eeMigrationCoordinator(
+            firestore,
+            u,
+            scope: 'emulator',
+            session: e2eeSession,
+          ),
           ledgerFor: (uid) => RecoverableLedger(
-            FirebaseLedgerRepository(firestore, uid),
+            FirebaseLedgerRepository(firestore, uid, e2ee: e2eeSession),
             AndroidPendingLedgerStore('demo-trackx', uid),
           ),
         ),
@@ -613,16 +708,19 @@ void main() {
     expect(await store.read(), isNull);
     expect((await walletPath.get(server)).data(), savedBalance);
 
-    final beforeTransfer = (await walletPath.get(server)).data()!;
-    final cashBefore = beforeTransfer['cashPaise'] as int;
-    final digitalBefore = beforeTransfer['digitalPaise'] as int;
+    final beforeTransferBal = (await repository
+        .homeFor(uid)
+        .wallet
+        .readBalance())!;
+    final cashBefore = beforeTransferBal.cashPaise;
+    final digitalBefore = beforeTransferBal.digitalPaise;
     final totalBefore = cashBefore + digitalBefore;
 
     Future<void> checkTransferred(int cash, int digital) async {
-      final current = (await walletPath.get(server)).data()!;
-      expect(current['cashPaise'], cash);
-      expect(current['digitalPaise'], digital);
-      expect(current['cashPaise'] + current['digitalPaise'], totalBefore);
+      final current = (await repository.homeFor(uid).wallet.readBalance())!;
+      expect(current.cashPaise, cash);
+      expect(current.digitalPaise, digital);
+      expect(current.totalPaise, totalBefore);
     }
 
     final transferButton = find.ancestor(
@@ -848,7 +946,10 @@ void main() {
         RecoverableLedger(_LostResponse(ledger), store).commit(processFixture),
         throwsA(isA<LedgerFailure>()),
       );
-      expect((await walletPath.get(server)).data()?['digitalPaise'], 350);
+      expect(
+        (await repository.homeFor(uid).wallet.readBalance())?.digitalPaise,
+        350,
+      );
       leaveRecoveryFixture = true;
     }
   });

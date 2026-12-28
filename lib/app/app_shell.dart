@@ -826,6 +826,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                       localCleanup: widget.localCleanup,
                       onAccountDeleted: widget.onAccountDeleted,
+                      uid: widget.uid,
+                      e2ee: widget.dependencies.e2ee,
+                      e2eeRepository: widget.uid == null
+                          ? null
+                          : widget.dependencies.e2eeFor?.call(widget.uid!),
+                      e2eeMigration: widget.uid == null
+                          ? null
+                          : widget.dependencies.e2eeMigrationFor?.call(
+                              widget.uid!,
+                            ),
+                      onEncryptionChanged: _invalidate,
                       onSeedSampleData:
                           !kTrackXTestingStream ||
                               widget.dependencies.seedSampleData == null

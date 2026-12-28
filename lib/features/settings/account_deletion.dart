@@ -89,6 +89,8 @@ const List<String> kAccountDeletionOwnedCollections = <String>[
   'reminderOccurrences',
   'debts',
   'debtRepayments',
+  'devices',
+  'encryption',
 ];
 
 const Map<String, String> kAccountDeletionCollectionLabels = <String, String>{
@@ -101,6 +103,8 @@ const Map<String, String> kAccountDeletionCollectionLabels = <String, String>{
   'reminderOccurrences': 'reminder schedules',
   'debts': 'debt records',
   'debtRepayments': 'repayment records',
+  'devices': 'authorized devices',
+  'encryption': 'encryption envelopes',
 };
 
 enum AccountDeletionStage {

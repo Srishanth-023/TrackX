@@ -652,9 +652,11 @@ class LedgerEntry {
 }
 
 class LedgerCursor {
-  const LedgerCursor(this.occurredAt, this.id);
+  const LedgerCursor(this.occurredAt, this.id, {this.bucketYm, this.docId});
   final DateTime occurredAt;
   final String id;
+  final int? bucketYm;
+  final String? docId;
 }
 
 class LedgerPage {

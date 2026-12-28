@@ -10,9 +10,19 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.abs
 
 internal class TrackXCustomReminders(private val ctx: Context) {
@@ -24,6 +34,10 @@ internal class TrackXCustomReminders(private val ctx: Context) {
         const val ACTION_SKIP = "com.srishanth.trackx.REMINDER_SKIP"
 
         private const val STORE_NAME = "trackx_custom_reminders_v1"
+        private const val SEAL_KEY_ALIAS = "trackx-custom-reminders-seal-v1"
+        private const val IV_SIZE = 12
+        private const val TAG_BITS = 128
+        private val fileLock = Any()
         private const val REQUEST_BASE = 4200
         private const val REQUEST_SPAN = 750
         private const val ONE_HOUR_MS = 3_600_000L
@@ -40,6 +54,125 @@ internal class TrackXCustomReminders(private val ctx: Context) {
 
     private fun itemsKey(ownerKey: String) = "items_$ownerKey"
     private fun actionsKey(ownerKey: String) = "actions_$ownerKey"
+
+    private fun safeFilePart(ownerKey: String): String {
+        require(ownerKey.matches(Regex("[0-9a-f]{64}")))
+        return ownerKey
+    }
+
+    private fun sealedFile(kind: String, ownerKey: String): AtomicFile =
+        AtomicFile(File(ctx.noBackupFilesDir, "trackx-rem-$kind-${safeFilePart(ownerKey)}"))
+
+    private fun sealKey(create: Boolean): SecretKey {
+        val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = keystore.getKey(SEAL_KEY_ALIAS, null)
+        if (existing is SecretKey) return existing
+        check(create) { "Reminder seal key unavailable." }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(
+                    SEAL_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build()
+            )
+            generateKey()
+        }
+    }
+
+    private fun readSealedJson(kind: String, ownerKey: String): JSONArray? = synchronized(fileLock) {
+        val file = sealedFile(kind, ownerKey)
+        val bytes = try {
+            file.readFully()
+        } catch (_: FileNotFoundException) {
+            return@synchronized null
+        } catch (_: Exception) {
+            return@synchronized null
+        }
+        if (bytes.size <= IV_SIZE + 16) return@synchronized null
+        return@synchronized try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                sealKey(create = false),
+                GCMParameterSpec(TAG_BITS, bytes, 0, IV_SIZE)
+            )
+            cipher.updateAAD("rem:$kind:$ownerKey".toByteArray(Charsets.UTF_8))
+            val plain = cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE)
+            try {
+                JSONArray(String(plain, Charsets.UTF_8))
+            } finally {
+                plain.fill(0)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeSealedJson(kind: String, ownerKey: String, array: JSONArray) = synchronized(fileLock) {
+        val data = array.toString().toByteArray(Charsets.UTF_8)
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, sealKey(create = true))
+            cipher.updateAAD("rem:$kind:$ownerKey".toByteArray(Charsets.UTF_8))
+            val sealed = cipher.iv + cipher.doFinal(data)
+            val file = sealedFile(kind, ownerKey)
+            val stream = file.startWrite()
+            try {
+                stream.write(sealed)
+                file.finishWrite(stream)
+            } catch (error: Exception) {
+                file.failWrite(stream)
+                throw error
+            }
+        } finally {
+            data.fill(0)
+        }
+    }
+
+    private fun deleteSealedJson(kind: String, ownerKey: String) = synchronized(fileLock) {
+        sealedFile(kind, ownerKey).delete()
+    }
+
+    private fun loadItems(ownerKey: String): JSONArray {
+        val sealed = readSealedJson("items", ownerKey)
+        if (sealed != null) {
+            if (reminderStore.contains(itemsKey(ownerKey))) {
+                reminderStore.edit().remove(itemsKey(ownerKey)).apply()
+            }
+            return sealed
+        }
+        // Remove any legacy unencrypted reminder blob without falling back to long-term plaintext.
+        val legacy = reminderStore.getString(itemsKey(ownerKey), null)
+        if (legacy != null) {
+            reminderStore.edit().remove(itemsKey(ownerKey)).apply()
+            return try {
+                JSONArray(legacy).also { writeSealedJson("items", ownerKey, it) }
+            } catch (_: Exception) {
+                JSONArray()
+            }
+        }
+        return JSONArray()
+    }
+
+    private fun findReminderItem(
+        ownerKey: String,
+        reminderId: String,
+        occurrenceKey: String,
+    ): JSONObject? {
+        val arr = loadItems(ownerKey)
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("reminderId") == reminderId &&
+                obj.optString("occurrenceKey") == occurrenceKey
+            ) {
+                return obj
+            }
+        }
+        return null
+    }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return
@@ -103,7 +236,8 @@ internal class TrackXCustomReminders(private val ctx: Context) {
             }
             encoded.put(obj)
         }
-        reminderStore.edit().putString(itemsKey(ownerKey), encoded.toString()).apply()
+        writeSealedJson("items", ownerKey, encoded)
+        reminderStore.edit().remove(itemsKey(ownerKey)).apply()
         scheduleAllForOwner(ownerKey)
     }
 
@@ -127,17 +261,24 @@ internal class TrackXCustomReminders(private val ctx: Context) {
             .remove(itemsKey(ownerKey))
             .remove(actionsKey(ownerKey))
             .apply()
+        deleteSealedJson("items", ownerKey)
+        deleteSealedJson("actions", ownerKey)
     }
 
     fun consumeActions(): List<Map<String, Any?>> {
         val ownerKey = owner ?: return emptyList()
-        val raw = reminderStore.getString(actionsKey(ownerKey), null) ?: return emptyList()
-        reminderStore.edit().remove(actionsKey(ownerKey)).apply()
-        val parsed = try {
-            JSONArray(raw)
-        } catch (_: Exception) {
-            return emptyList()
+        val parsed = readSealedJson("actions", ownerKey) ?: run {
+            val legacy = reminderStore.getString(actionsKey(ownerKey), null)
+            reminderStore.edit().remove(actionsKey(ownerKey)).apply()
+            if (legacy == null) return emptyList()
+            try {
+                JSONArray(legacy)
+            } catch (_: Exception) {
+                return emptyList()
+            }
         }
+        deleteSealedJson("actions", ownerKey)
+        reminderStore.edit().remove(actionsKey(ownerKey)).apply()
         val out = ArrayList<Map<String, Any?>>(parsed.length())
         for (i in 0 until parsed.length()) {
             val obj = parsed.optJSONObject(i) ?: continue
@@ -159,12 +300,15 @@ internal class TrackXCustomReminders(private val ctx: Context) {
 
     fun consumeActivityRoute(intent: Intent?): Map<String, Any?>? {
         if (intent?.action != ACTION_RECORD) return null
+        val ownerKey = owner
         val reminderId = intent.getStringExtra("reminderId") ?: return null
         val occurrenceKey = intent.getStringExtra("occurrenceKey") ?: return null
-        val amountPaise = intent.getLongExtra("amountPaise", 0L)
-        val walletId = intent.getStringExtra("walletId") ?: "digital"
-        val note = intent.getStringExtra("note") ?: ""
-        val title = intent.getStringExtra("title") ?: ""
+        val stored = ownerKey?.let { findReminderItem(it, reminderId, occurrenceKey) }
+        val amountPaise = stored?.optLong("amountPaise", 0L) ?: intent.getLongExtra("amountPaise", 0L)
+        val walletId = stored?.optString("walletId")?.takeIf { it.isNotEmpty() }
+            ?: intent.getStringExtra("walletId") ?: "digital"
+        val note = stored?.optString("note") ?: intent.getStringExtra("note") ?: ""
+        val title = stored?.optString("title") ?: intent.getStringExtra("title") ?: ""
         val notifId = intent.getIntExtra("notifId", -1)
         if (notifId > 0) nm.cancel(notifId)
         intent.action = null
@@ -191,13 +335,16 @@ internal class TrackXCustomReminders(private val ctx: Context) {
 
         val reminderId = intent.getStringExtra("reminderId") ?: return
         val occurrenceKey = intent.getStringExtra("occurrenceKey") ?: return
-        val title = intent.getStringExtra("title") ?: "Financial reminder"
-        val walletId = intent.getStringExtra("walletId") ?: "digital"
-        val walletName = intent.getStringExtra("walletName") ?: "Digital"
-        val note = intent.getStringExtra("note") ?: ""
-        val amountPaise = intent.getLongExtra("amountPaise", 0L)
-        val scheduledAtMillis = intent.getLongExtra("scheduledAtMillis", 0L)
-        val snoozeMinutes = intent.getIntExtra("snoozeMinutes", 60)
+        val stored = findReminderItem(ownerKey, reminderId, occurrenceKey)
+        val title = stored?.optString("title")?.takeIf { it.isNotEmpty() } ?: "Financial reminder"
+        val walletId = stored?.optString("walletId")?.takeIf { it.isNotEmpty() } ?: "digital"
+        val walletName = stored?.optString("walletName")?.takeIf { it.isNotEmpty() } ?: "Digital"
+        val note = stored?.optString("note") ?: ""
+        val amountPaise = stored?.optLong("amountPaise", 0L) ?: 0L
+        val scheduledAtMillis = stored?.optLong("scheduledAtMillis", 0L)
+            ?: intent.getLongExtra("scheduledAtMillis", 0L)
+        val snoozeMinutes = stored?.optInt("snoozeMinutes", 60)
+            ?: intent.getIntExtra("snoozeMinutes", 60)
         val isAdvance = intent.getBooleanExtra("isAdvance", false)
 
         val uniqueKey = "$reminderId:$occurrenceKey:$isAdvance"
@@ -205,7 +352,7 @@ internal class TrackXCustomReminders(private val ctx: Context) {
 
         val visibleTitle: String
         val visibleBody: String
-        if (showDetails()) {
+        if (showDetails() && stored != null) {
             visibleTitle = if (isAdvance) "Upcoming · $title" else title
             val notePart = if (note.isNotEmpty()) " · $note" else ""
             visibleBody = "${money(amountPaise)} · $walletName$notePart"
@@ -219,10 +366,6 @@ internal class TrackXCustomReminders(private val ctx: Context) {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("reminderId", reminderId)
             putExtra("occurrenceKey", occurrenceKey)
-            putExtra("amountPaise", amountPaise)
-            putExtra("walletId", walletId)
-            putExtra("note", note.ifEmpty { title })
-            putExtra("title", title)
             putExtra("notifId", notifId)
         }
         val recordPi = PendingIntent.getActivity(
@@ -237,11 +380,7 @@ internal class TrackXCustomReminders(private val ctx: Context) {
             putExtra("owner", ownerKey)
             putExtra("reminderId", reminderId)
             putExtra("occurrenceKey", occurrenceKey)
-            putExtra("title", title)
             putExtra("walletId", walletId)
-            putExtra("walletName", walletName)
-            putExtra("note", note)
-            putExtra("amountPaise", amountPaise)
             putExtra("scheduledAtMillis", scheduledAtMillis)
             putExtra("snoozeMinutes", snoozeMinutes)
             putExtra("notifId", notifId)
@@ -340,11 +479,6 @@ internal class TrackXCustomReminders(private val ctx: Context) {
             putExtra("owner", ownerKey)
             putExtra("reminderId", reminderId)
             putExtra("occurrenceKey", occurrenceKey)
-            putExtra("title", intent.getStringExtra("title") ?: "Financial reminder")
-            putExtra("walletId", walletId)
-            putExtra("walletName", intent.getStringExtra("walletName") ?: "Digital")
-            putExtra("note", intent.getStringExtra("note") ?: "")
-            putExtra("amountPaise", intent.getLongExtra("amountPaise", 0L))
             putExtra("scheduledAtMillis", scheduledAtMillis)
             putExtra("snoozeMinutes", snoozeMinutes)
             putExtra("isAdvance", false)
@@ -382,24 +516,15 @@ internal class TrackXCustomReminders(private val ctx: Context) {
     }
 
     private fun appendPendingAction(ownerKey: String, obj: JSONObject) {
-        val existingRaw = reminderStore.getString(actionsKey(ownerKey), null)
-        val arr = try {
-            if (existingRaw == null) JSONArray() else JSONArray(existingRaw)
-        } catch (_: Exception) {
-            JSONArray()
-        }
+        val arr = readSealedJson("actions", ownerKey) ?: JSONArray()
         arr.put(obj)
-        reminderStore.edit().putString(actionsKey(ownerKey), arr.toString()).apply()
+        writeSealedJson("actions", ownerKey, arr)
+        reminderStore.edit().remove(actionsKey(ownerKey)).apply()
     }
 
     private fun scheduleAllForOwner(ownerKey: String) {
         if (!masterEnabled()) return
-        val raw = reminderStore.getString(itemsKey(ownerKey), null) ?: return
-        val arr = try {
-            JSONArray(raw)
-        } catch (_: Exception) {
-            return
-        }
+        val arr = loadItems(ownerKey)
         val now = System.currentTimeMillis()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -414,11 +539,6 @@ internal class TrackXCustomReminders(private val ctx: Context) {
                 putExtra("owner", ownerKey)
                 putExtra("reminderId", reminderId)
                 putExtra("occurrenceKey", occurrenceKey)
-                putExtra("title", obj.optString("title"))
-                putExtra("walletId", obj.optString("walletId"))
-                putExtra("walletName", obj.optString("walletName"))
-                putExtra("note", obj.optString("note"))
-                putExtra("amountPaise", obj.optLong("amountPaise"))
                 putExtra("scheduledAtMillis", obj.optLong("scheduledAtMillis"))
                 putExtra("snoozeMinutes", obj.optInt("snoozeMinutes", 60))
                 putExtra("isAdvance", isAdvance)
@@ -434,12 +554,7 @@ internal class TrackXCustomReminders(private val ctx: Context) {
     }
 
     private fun cancelStoredAlarms(ownerKey: String) {
-        val raw = reminderStore.getString(itemsKey(ownerKey), null) ?: return
-        val arr = try {
-            JSONArray(raw)
-        } catch (_: Exception) {
-            return
-        }
+        val arr = loadItems(ownerKey)
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val reminderId = obj.optString("reminderId")

@@ -9,7 +9,10 @@ import '../../app/finance_widgets.dart';
 import '../../app/trackx_header.dart';
 import '../../app/trackx_theme.dart';
 import '../../core/app_reliability.dart';
+import '../../core/e2ee/e2ee_session.dart';
 import '../../core/firestore_requests.dart';
+import '../../data/e2ee_migration.dart';
+import '../../data/firebase_e2ee_repository.dart';
 import '../../data/mock_faults.dart';
 import '../categories/categories.dart';
 import '../categories/manage_categories_page.dart';
@@ -30,6 +33,7 @@ import 'app_security_section.dart';
 import 'app_updates.dart';
 import 'app_updates_section.dart';
 import 'delete_account_page.dart';
+import 'e2ee_settings_page.dart';
 import 'financial_export.dart';
 import 'financial_export_page.dart';
 import 'legal_support_pages.dart';
@@ -78,6 +82,11 @@ class SettingsPage extends StatefulWidget {
     this.accountDeletion,
     this.localCleanup,
     this.onAccountDeleted,
+    this.uid,
+    this.e2ee,
+    this.e2eeRepository,
+    this.e2eeMigration,
+    this.onEncryptionChanged,
   });
 
   final bool active;
@@ -120,6 +129,11 @@ class SettingsPage extends StatefulWidget {
   final AccountDeletionRepository? accountDeletion;
   final LocalAccountCleanup? localCleanup;
   final VoidCallback? onAccountDeleted;
+  final String? uid;
+  final E2eeSessionController? e2ee;
+  final FirebaseE2eeRepository? e2eeRepository;
+  final E2eeMigrationCoordinator? e2eeMigration;
+  final VoidCallback? onEncryptionChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -701,6 +715,28 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _openE2eeSettings() async {
+    final uid = widget.uid;
+    final repo = widget.e2eeRepository;
+    final session = widget.e2ee;
+    if (uid == null || repo == null || session == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => E2eeSettingsPage(
+          uid: uid,
+          email: widget.email,
+          e2eeRepository: repo,
+          session: session,
+          migrationCoordinator: widget.e2eeMigration,
+          security: widget.security,
+          authSessions: widget.sessions,
+          onSignOut: widget.signOut,
+          onEncryptionChanged: widget.onEncryptionChanged,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -912,6 +948,33 @@ class _SettingsPageState extends State<SettingsPage> {
             email: widget.email,
             onSignOut: widget.signOut,
             onFeatureTutorial: widget.onFeatureTutorial,
+            onOpenE2ee: widget.e2eeRepository != null && widget.e2ee != null
+                ? _openE2eeSettings
+                : null,
+            e2eeStatusLabel: widget.e2ee == null
+                ? null
+                : (widget.e2ee!.isUnlocked
+                      ? 'Active · Encrypted on device (Key v${widget.e2ee!.keyring?.activeKeyVersion ?? 1})'
+                      : 'Manage recovery key and authorized devices'),
+          ),
+        if (widget.security == null &&
+            widget.e2eeRepository != null &&
+            widget.e2ee != null)
+          _SettingsSection(
+            title: 'End-to-End Encryption',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.enhanced_encryption_outlined),
+                title: const Text('End-to-End Encryption'),
+                subtitle: Text(
+                  widget.e2ee!.isUnlocked
+                      ? 'Active · Encrypted on device'
+                      : 'Manage recovery key and authorized devices',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _openE2eeSettings,
+              ),
+            ],
           ),
         _SettingsSection(
           title: 'Security and privacy',
@@ -920,7 +983,7 @@ class _SettingsPageState extends State<SettingsPage> {
               leading: Icon(Icons.shield_outlined),
               title: Text('Account and ledger'),
               subtitle: Text(
-                'Your email signs you in. Saved transactions are associated with your account. Hide balances on Home when sharing that screen.',
+                'End-to-end encrypted accounts encrypt balances, transactions, and notes on-device before syncing to Firestore. TrackX cannot recover data if both authorized devices and your recovery key are lost.',
               ),
             ),
           ],

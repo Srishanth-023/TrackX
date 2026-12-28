@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_reliability.dart';
+import '../core/e2ee/e2ee_session.dart';
 import '../data/app_recovery_store.dart';
 import '../data/recoverable_ledger.dart';
 import '../features/ledger/ledger.dart';
@@ -132,11 +133,26 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
   AuthSessionRepository? _activeSessions;
   String? _activeEmail;
   Future<void> Function()? _activeSignOut;
+  E2eeSessionController? _activeE2ee;
+  bool _securityBound = false;
+
+  void _syncE2eeWithAppLock() {
+    final sec = _security;
+    final e2ee = _activeE2ee;
+    if (sec == null || e2ee == null) return;
+    if (sec.isLocked) {
+      e2ee.lock();
+    } else if (e2ee.hasDeviceKeys && !e2ee.isUnlocked) {
+      unawaited(e2ee.unlockFromStorage());
+    }
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_securityBound) _security?.removeListener(_syncE2eeWithAppLock);
     _security?.dispose();
+    _activeE2ee?.dispose();
     _updates?.dispose();
     _appearance.dispose();
     _launchCompleted.dispose();
@@ -145,6 +161,11 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
 
   Future<AppDependencies> _initialize() async {
     final dependencies = await widget.initialize();
+    _activeE2ee = dependencies.e2ee;
+    if (!_securityBound && _security != null) {
+      _securityBound = true;
+      _security.addListener(_syncE2eeWithAppLock);
+    }
     if (mounted &&
         !kTrackXTestingStream &&
         !kTrackXPlayDistribution &&
@@ -261,6 +282,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
     return LocalAccountCleanup(
       clearSecurity: () async {
         await _security?.clearAccountSecurity(scope, uid);
+        await dependencies.e2ee?.eraseAccount(scope, uid);
       },
       clearNotificationsAndReminders: () =>
           AccountNotifications.eraseAccount(uid, scope),
@@ -398,11 +420,18 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                     if (onboarding != null) {
                       return SessionGate(
                         repository: onboarding.sessions,
+                        e2ee: dependencies.e2ee,
+                        e2eeScope: dependencies.environment?.name ?? 'app',
+                        e2eeFor: dependencies.e2eeFor,
+                        e2eeMigrationFor: dependencies.e2eeMigrationFor,
+                        initializeEncryptedAccount:
+                            dependencies.initializeEncryptedAccount,
                         onSessionChanged: (uid) {
                           if (uid == null) {
                             _activeSessions = null;
                             _activeEmail = null;
                             _activeSignOut = null;
+                            dependencies.e2ee?.lock();
                             unawaited(_security?.unbindAccount());
                             unawaited(AccountNotifications.clearAccount());
                           } else {
@@ -461,6 +490,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                         home: (session, home) {
                           Future<void> signOutAction() async {
                             await widget.recoveryStore?.clearUiState();
+                            await dependencies.e2ee?.clearCurrentAccount();
                             await onboarding.sessions.signOut();
                           }
 
@@ -489,6 +519,11 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                                 exportFor: dependencies.exportFor,
                                 accountDeletionFor:
                                     dependencies.accountDeletionFor,
+                                e2ee: dependencies.e2ee,
+                                e2eeFor: dependencies.e2eeFor,
+                                e2eeMigrationFor: dependencies.e2eeMigrationFor,
+                                initializeEncryptedAccount:
+                                    dependencies.initializeEncryptedAccount,
                                 firebaseProjectId:
                                     dependencies.firebaseProjectId,
                                 mockFaults: dependencies.mockFaults,

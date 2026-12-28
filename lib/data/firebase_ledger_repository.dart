@@ -1,5 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../core/e2ee/e2ee_crypto.dart';
+import '../core/e2ee/e2ee_document_codec.dart';
+import '../core/e2ee/e2ee_session.dart';
 import '../core/firestore_requests.dart';
 import '../features/categories/categories.dart';
 import '../features/home/home_view_model.dart';
@@ -11,12 +14,50 @@ import 'firebase_wallet_codec.dart';
 
 class FirebaseLedgerRepository
     implements LedgerRepository, WalletManagementRepository {
-  FirebaseLedgerRepository(FirebaseFirestore firestore, String uid)
-    : _user = firestore.collection('users').doc(uid),
-      _requests = FirestoreRequests.forDatabase(firestore);
+  FirebaseLedgerRepository(
+    FirebaseFirestore firestore,
+    String uid, {
+    this.e2ee,
+    E2eeDocumentCodec? codec,
+  }) : _user = firestore.collection('users').doc(uid),
+       _requests = FirestoreRequests.forDatabase(firestore),
+       _codec = codec ?? E2eeDocumentCodec();
 
   final DocumentReference<Map<String, dynamic>> _user;
   final FirestoreRequests _requests;
+  final E2eeSessionController? e2ee;
+  final E2eeDocumentCodec _codec;
+
+  bool? _cachedEncryptedAccount;
+  int? _monthCacheKeyVersion;
+  final Map<int, List<LedgerEntry>> _monthCache = {};
+
+  static const GetOptions _server = GetOptions(source: Source.server);
+
+  E2eeKeyring _requireKeyring() {
+    final keyring = e2ee?.keyring;
+    if (keyring == null || keyring.isDisposed || keyring.uid != _user.id) {
+      throw const E2eeFailure(
+        E2eeFailureCode.missingKey,
+        'Unlock encryption keys to access your financial data.',
+      );
+    }
+    return keyring;
+  }
+
+  void invalidateLocalCache() {
+    _monthCache.clear();
+  }
+
+  Future<bool> _isEncryptedAccount() async {
+    if (_cachedEncryptedAccount == true) return true;
+    final walletSnap = await _requests.read(
+      () => _user.collection('wallets').doc('current').get(_server),
+    );
+    final encrypted = walletSnap.data()?['schemaVersion'] == e2eeSchemaVersion;
+    _cachedEncryptedAccount = encrypted;
+    return encrypted;
+  }
 
   FinancialExport exportFor(
     bool Function() isCurrentAccount, {
@@ -34,34 +75,35 @@ class FirebaseLedgerRepository
     categories: categories,
     readState: _readExportState,
     readWalletBalance: () async {
-      const server = GetOptions(source: Source.server);
       final walletSnap = await _requests.read(
-        () => _user.collection('wallets').doc('current').get(server),
+        () => _user.collection('wallets').doc('current').get(_server),
       );
+      final schema = walletSnap.data()?['schemaVersion'];
       List<DocumentSnapshot<Map<String, dynamic>>> archivedDocs = const [];
-      if (walletSnap.data()?['schemaVersion'] == 2) {
+      if (schema == 2 || schema == e2eeSchemaVersion) {
         archivedDocs = (await _requests.read(
           () => _user
               .collection('archivedWallets')
               .orderBy('archivedAt', descending: true)
               .limit(100)
-              .get(server),
+              .get(_server),
         )).docs;
       }
-      return decodeFirestoreWalletBalance(
+      return decodeAnyFirestoreWalletBalance(
         walletSnap,
         archivedSnapshots: archivedDocs,
+        keyring: e2ee?.keyring,
+        codec: _codec,
       );
     },
     readReceipts: _readExportReceipts,
   );
 
   Future<ExportState> _readExportState() async {
-    const server = GetOptions(source: Source.server);
     final snapshots = await _requests.read(
       () => Future.wait([
-        _user.get(server),
-        _user.collection('wallets').doc('current').get(server),
+        _user.get(_server),
+        _user.collection('wallets').doc('current').get(_server),
       ]),
     );
     final [profileSnapshot, walletSnapshot] = snapshots;
@@ -73,25 +115,56 @@ class FirebaseLedgerRepository
         wallet == null ||
         profileSnapshot.metadata.hasPendingWrites ||
         walletSnapshot.metadata.hasPendingWrites ||
-        profile['schemaVersion'] is! int ||
-        profile['schemaVersion'] != 1 ||
-        profile['currency'] != 'INR' ||
-        profile['username'] is! String ||
-        profile['nickname'] is! String ||
         profileTime is! Timestamp ||
         walletTime is! Timestamp) {
       throw const ExportFailure(
         'TrackX couldn’t verify the account for export.',
       );
     }
+
+    final pSchema = profile['schemaVersion'];
+    final wSchema = wallet['schemaVersion'];
+    final String username;
+    final String nickname;
+    if (pSchema == e2eeSchemaVersion) {
+      final keyring = _requireKeyring();
+      final plain = await _codec.decryptDocument(
+        keyring: keyring,
+        domain: E2eeDomain.profile,
+        recordType: E2eeRecordType.profile,
+        docId: _user.id,
+        data: profile,
+        binding: 'profile',
+      );
+      if (plain['currency'] != 'INR' ||
+          plain['username'] is! String ||
+          plain['nickname'] is! String) {
+        throw const ExportFailure(
+          'TrackX couldn’t verify the account for export.',
+        );
+      }
+      username = plain['username'] as String;
+      nickname = plain['nickname'] as String;
+    } else if (pSchema == 1 &&
+        profile['currency'] == 'INR' &&
+        profile['username'] is String &&
+        profile['nickname'] is String) {
+      username = profile['username'] as String;
+      nickname = profile['nickname'] as String;
+    } else {
+      throw const ExportFailure(
+        'TrackX couldn’t verify the account for export.',
+      );
+    }
+
     List<DocumentSnapshot<Map<String, dynamic>>> archivedDocs = const [];
-    if (wallet['schemaVersion'] == 2) {
+    if (wSchema == 2 || wSchema == e2eeSchemaVersion) {
       final arch = await _requests.read(
         () => _user
             .collection('archivedWallets')
             .orderBy('archivedAt', descending: true)
             .limit(100)
-            .get(server),
+            .get(_server),
       );
       if (arch.metadata.hasPendingWrites) {
         throw const ExportFailure('Wait for pending changes before exporting.');
@@ -100,9 +173,11 @@ class FirebaseLedgerRepository
     }
     final WalletBalance balance;
     try {
-      balance = decodeFirestoreWalletBalance(
+      balance = await decodeAnyFirestoreWalletBalance(
         walletSnapshot,
         archivedSnapshots: archivedDocs,
+        keyring: e2ee?.keyring,
+        codec: _codec,
       );
       verifyMultiWalletInvariant(balance);
     } on FormatException {
@@ -113,10 +188,14 @@ class FirebaseLedgerRepository
       throw const ExportFailure(
         'TrackX couldn’t verify the account for export.',
       );
+    } on E2eeFailure {
+      throw const ExportFailure(
+        'Unlock encryption keys to export your encrypted ledger.',
+      );
     }
     return (
-      username: profile['username'] as String,
-      nickname: profile['nickname'] as String,
+      username: username,
+      nickname: nickname,
       cashPaise: balance.cashPaise,
       digitalPaise: balance.digitalPaise,
       revision: balance.revision,
@@ -134,34 +213,59 @@ class FirebaseLedgerRepository
     QueryDocumentSnapshot<Map<String, dynamic>>? last;
     while (true) {
       final source = last == null ? ordered : ordered.startAfterDocument(last);
-      final page = await _requests.read(
-        () => source.limit(100).get(const GetOptions(source: Source.server)),
-      );
+      final page = await _requests.read(() => source.limit(100).get(_server));
       if (page.metadata.hasPendingWrites) {
         throw const ExportFailure('Wait for pending changes before exporting.');
       }
       for (final document in page.docs) {
-        final data = document.data();
-        final expected = data['expectedRevision'];
-        final occurs = data['occurredAt'];
-        final created = data['createdAt'];
-        final adjusted = data['kind'] == EntryKind.adjustment.name;
-        final reversed = data['kind'] == EntryKind.reversal.name;
+        final raw = document.data();
+        final expected = raw['expectedRevision'];
+        final resultRevision = raw['resultRevision'];
+        final created = raw['createdAt'];
+        final action = raw['action'];
+        final entryId = raw['entryId'];
         if (expected is! int ||
             expected < -1 ||
-            data['resultRevision'] is! int ||
-            data['resultRevision'] != (reversed ? 0 : expected + 1) ||
-            occurs is! Timestamp ||
+            resultRevision is! int ||
             created is! Timestamp ||
-            data['action'] !=
+            action is! String ||
+            entryId is! String) {
+          throw const ExportFailure(
+            'A saved operation receipt could not be verified.',
+          );
+        }
+
+        final Map<String, dynamic> data;
+        if (raw['schemaVersion'] == e2eeSchemaVersion) {
+          final keyring = _requireKeyring();
+          data = await _codec.decryptDocument(
+            keyring: keyring,
+            domain: E2eeDomain.ledger,
+            recordType: E2eeRecordType.operation,
+            docId: document.id,
+            data: raw,
+            binding:
+                'act:$action|entry:$entryId|exp:$expected|res:$resultRevision',
+          );
+        } else {
+          data = raw;
+        }
+
+        final occursMs = data['occurredAt'] is Timestamp
+            ? (data['occurredAt'] as Timestamp).millisecondsSinceEpoch
+            : data['occurredAtMs'];
+        final adjusted = data['kind'] == EntryKind.adjustment.name;
+        final reversed = data['kind'] == EntryKind.reversal.name;
+        if (resultRevision != (reversed ? 0 : expected + 1) ||
+            occursMs is! int ||
+            action !=
                 (reversed
                     ? 'reverse'
                     : (expected >= 0
                           ? 'edit'
                           : (adjusted ? 'adjust' : 'create'))) ||
-            ((expected == -1 || reversed) && data['entryId'] != document.id) ||
-            (reversed &&
-                (expected < 0 || data['reversesEntryId'] is! String))) {
+            ((expected == -1 || reversed) && entryId != document.id) ||
+            (reversed && (expected < 0 || raw['reversesEntryId'] is! String))) {
           throw const ExportFailure(
             'A saved operation receipt could not be verified.',
           );
@@ -171,21 +275,25 @@ class FirebaseLedgerRepository
           'operationId': document.id,
           'kind': data['kind'],
           'wallet': data['wallet'],
-          if (data.containsKey('destination'))
+          if (data.containsKey('destination') && data['destination'] != null)
             'destination': data['destination'],
-          if (data.containsKey('walletNameSnapshot'))
+          if (data.containsKey('walletNameSnapshot') &&
+              data['walletNameSnapshot'] != null)
             'walletNameSnapshot': data['walletNameSnapshot'],
-          if (data.containsKey('destinationNameSnapshot'))
+          if (data.containsKey('destinationNameSnapshot') &&
+              data['destinationNameSnapshot'] != null)
             'destinationNameSnapshot': data['destinationNameSnapshot'],
-          if (data.containsKey('reminderId')) 'reminderId': data['reminderId'],
-          if (data.containsKey('reminderOccurrenceKey'))
+          if (data.containsKey('reminderId') && data['reminderId'] != null)
+            'reminderId': data['reminderId'],
+          if (data.containsKey('reminderOccurrenceKey') &&
+              data['reminderOccurrenceKey'] != null)
             'reminderOccurrenceKey': data['reminderOccurrenceKey'],
           'amountPaise': data['amountPaise'],
           'note': data['note'],
-          'occurredAt': occurs.millisecondsSinceEpoch,
+          'occurredAt': occursMs,
           'entryId': reversed
-              ? data['reversesEntryId']
-              : (expected >= 0 ? data['entryId'] : null),
+              ? raw['reversesEntryId']
+              : (expected >= 0 ? entryId : null),
           'expectedRevision': expected >= 0 ? expected : null,
           'serverCreatedAt': {
             'seconds': created.seconds,
@@ -211,39 +319,74 @@ class FirebaseLedgerRepository
       final source = lastOp == null
           ? orderedWalletOps
           : orderedWalletOps.startAfterDocument(lastOp);
-      final page = await _requests.read(
-        () => source.limit(100).get(const GetOptions(source: Source.server)),
-      );
+      final page = await _requests.read(() => source.limit(100).get(_server));
       if (page.metadata.hasPendingWrites) {
         throw const ExportFailure('Wait for pending changes before exporting.');
       }
       for (final document in page.docs) {
-        final data = document.data();
-        final expected = data['expectedRevision'];
-        final created = data['createdAt'];
-        final action = data['action'];
+        final raw = document.data();
+        final expected = raw['expectedRevision'];
+        final resultRev = raw['resultRevision'];
+        final created = raw['createdAt'];
+        final action = raw['action'];
         if (expected is! int ||
             expected < 0 ||
-            data['resultRevision'] is! int ||
-            data['resultRevision'] != expected + 1 ||
+            resultRev is! int ||
+            resultRev != expected + 1 ||
             created is! Timestamp ||
-            action is! String ||
-            data['wallet'] is! String ||
-            data['walletName'] is! String ||
-            data['amountPaise'] is! int) {
+            action is! String) {
           throw const ExportFailure(
             'A saved wallet receipt could not be verified.',
           );
+        }
+        final String walletId;
+        final String walletName;
+        final int amountPaise;
+        if (raw['schemaVersion'] == e2eeSchemaVersion) {
+          final rawWid = raw['walletId'];
+          if (rawWid is! String) {
+            throw const ExportFailure(
+              'A saved wallet receipt could not be verified.',
+            );
+          }
+          final keyring = _requireKeyring();
+          final dec = await _codec.decryptDocument(
+            keyring: keyring,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: document.id,
+            data: raw,
+            binding: 'act:$action|w:$rawWid|exp:$expected|res:$resultRev',
+          );
+          if (dec['walletName'] is! String || dec['amountPaise'] is! int) {
+            throw const ExportFailure(
+              'A saved wallet receipt could not be verified.',
+            );
+          }
+          walletId = rawWid;
+          walletName = dec['walletName'] as String;
+          amountPaise = dec['amountPaise'] as int;
+        } else {
+          if (raw['wallet'] is! String ||
+              raw['walletName'] is! String ||
+              raw['amountPaise'] is! int) {
+            throw const ExportFailure(
+              'A saved wallet receipt could not be verified.',
+            );
+          }
+          walletId = raw['wallet'] as String;
+          walletName = raw['walletName'] as String;
+          amountPaise = raw['amountPaise'] as int;
         }
         receipts.add({
           'version': 2,
           'operationId': document.id,
           'action': action,
-          'wallet': data['wallet'],
-          'walletName': data['walletName'],
-          'amountPaise': data['amountPaise'],
+          'wallet': walletId,
+          'walletName': walletName,
+          'amountPaise': amountPaise,
           'expectedRevision': expected,
-          'resultRevision': data['resultRevision'],
+          'resultRevision': resultRev,
           'serverCreatedAt': {
             'seconds': created.seconds,
             'nanoseconds': created.nanoseconds,
@@ -268,6 +411,14 @@ class FirebaseLedgerRepository
     int limit = 100,
   }) async {
     if (limit < 1 || limit > 100) throw ArgumentError.value(limit, 'limit');
+    if (await _isEncryptedAccount()) {
+      return _fetchEncryptedPage(
+        start: start,
+        end: end,
+        after: after,
+        limit: limit,
+      );
+    }
     Query<Map<String, dynamic>> query = _user.collection('transactions');
     if (start != null) {
       query = query.where(
@@ -287,11 +438,9 @@ class FirebaseLedgerRepository
         after.id,
       ]);
     }
-    final results = await _requests.read(
-      () => query.limit(limit).get(const GetOptions(source: Source.server)),
-    );
+    final results = await _requests.read(() => query.limit(limit).get(_server));
     final entries = List<LedgerEntry>.unmodifiable(
-      results.docs.map(_decodeEntry),
+      results.docs.map(_decodePlaintextEntry),
     );
     final last = entries.length == limit ? entries.last : null;
     return LedgerPage(
@@ -300,42 +449,275 @@ class FirebaseLedgerRepository
     );
   }
 
-  LedgerEntry _decodeEntry(DocumentSnapshot<Map<String, dynamic>> document) {
+  Future<LedgerPage> _fetchEncryptedPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    required int limit,
+  }) async {
+    final keyring = _requireKeyring();
+    if (after == null || _monthCacheKeyVersion != keyring.activeKeyVersion) {
+      _monthCache.clear();
+      _monthCacheKeyVersion = keyring.activeKeyVersion;
+    }
+
+    final lowerYm = start == null ? 100001 : utcYearMonthBucket(start);
+    final upperYm = end == null
+        ? 999912
+        : utcYearMonthBucket(end.subtract(const Duration(milliseconds: 1)));
+
+    int? searchUpperYm = after?.bucketYm ?? upperYm;
+    final collected = <LedgerEntry>[];
+    var hasMore = false;
+
+    while (searchUpperYm != null && searchUpperYm >= lowerYm) {
+      final int? monthYm = _monthCache.containsKey(searchUpperYm)
+          ? searchUpperYm
+          : await _nextNonEmptyMonth(maxYm: searchUpperYm, minYm: lowerYm);
+      if (monthYm == null) break;
+
+      final monthEntries = await _loadDecryptedMonth(monthYm, keyring);
+      for (final entry in monthEntries) {
+        if (start != null && entry.occurredAt.isBefore(start)) continue;
+        if (end != null && !entry.occurredAt.isBefore(end)) continue;
+        if (after != null && _compareDesc(entry, after) <= 0) continue;
+        if (collected.length < limit) {
+          collected.add(entry);
+        } else {
+          hasMore = true;
+          break;
+        }
+      }
+      if (collected.length >= limit) {
+        if (!hasMore && monthYm - 1 >= lowerYm) {
+          final older = await _nextNonEmptyMonth(
+            maxYm: monthYm - 1,
+            minYm: lowerYm,
+          );
+          hasMore = older != null;
+        }
+        break;
+      }
+      searchUpperYm = monthYm - 1;
+    }
+
+    if (collected.isEmpty || !hasMore) {
+      return LedgerPage(List<LedgerEntry>.unmodifiable(collected), null);
+    }
+    final last = collected.last;
+    return LedgerPage(
+      List<LedgerEntry>.unmodifiable(collected),
+      LedgerCursor(
+        last.occurredAt,
+        last.id,
+        bucketYm: utcYearMonthBucket(last.occurredAt),
+        docId: last.id,
+      ),
+    );
+  }
+
+  /// Strict comparator returning positive if [entry] sorts strictly AFTER
+  /// [cursor] in descending `(occurredAt, id)` order (i.e. entry is older).
+  int _compareDesc(LedgerEntry entry, LedgerCursor cursor) {
+    final tCmp = cursor.occurredAt.compareTo(entry.occurredAt);
+    if (tCmp != 0) return tCmp;
+    return cursor.id.compareTo(entry.id);
+  }
+
+  Future<int?> _nextNonEmptyMonth({
+    required int maxYm,
+    required int minYm,
+  }) async {
+    if (maxYm < minYm) return null;
+    final probe = await _requests.read(
+      () => _user
+          .collection('transactions')
+          .where('occurredYm', isLessThanOrEqualTo: maxYm)
+          .where('occurredYm', isGreaterThanOrEqualTo: minYm)
+          .orderBy('occurredYm', descending: true)
+          .limit(1)
+          .get(_server),
+    );
+    if (probe.docs.isEmpty) return null;
+    final raw = probe.docs.first.data()['occurredYm'];
+    return raw is int ? raw : null;
+  }
+
+  Future<List<LedgerEntry>> _loadDecryptedMonth(
+    int ym,
+    E2eeKeyring keyring,
+  ) async {
+    final cached = _monthCache[ym];
+    if (cached != null) return cached;
+
+    final entries = <LedgerEntry>[];
+    DocumentSnapshot<Map<String, dynamic>>? lastDoc;
+    while (true) {
+      Query<Map<String, dynamic>> query = _user
+          .collection('transactions')
+          .where('occurredYm', isEqualTo: ym)
+          .orderBy(FieldPath.documentId);
+      if (lastDoc != null) {
+        query = query.startAfterDocument(lastDoc);
+      }
+      final snap = await _requests.read(() => query.limit(100).get(_server));
+      for (final doc in snap.docs) {
+        entries.add(await decodeEntry(doc, keyringOverride: keyring));
+      }
+      if (snap.size < 100) break;
+      lastDoc = snap.docs.last;
+    }
+    entries.sort((a, b) {
+      final t = b.occurredAt.compareTo(a.occurredAt);
+      return t != 0 ? t : b.id.compareTo(a.id);
+    });
+    final frozen = List<LedgerEntry>.unmodifiable(entries);
+    _monthCache[ym] = frozen;
+    return frozen;
+  }
+
+  Future<LedgerEntry> decodeEntry(
+    DocumentSnapshot<Map<String, dynamic>> document, {
+    E2eeKeyring? keyringOverride,
+  }) async {
+    final data = document.data();
+    if (data == null) {
+      throw const LedgerFailure('This transaction is unavailable.');
+    }
+    if (data['schemaVersion'] == e2eeSchemaVersion) {
+      final keyring = keyringOverride ?? _requireKeyring();
+      final lastOpId = data['lastOperationId'];
+      final revision = data['revision'];
+      final ym = data['occurredYm'];
+      if (lastOpId is! String || revision is! int || ym is! int) {
+        throw const LedgerFailure(
+          'TrackX couldn’t read an encrypted transaction.',
+        );
+      }
+      final plain = await _codec.decryptDocument(
+        keyring: keyring,
+        domain: E2eeDomain.ledger,
+        recordType: E2eeRecordType.transaction,
+        docId: document.id,
+        data: data,
+        binding: 'op:$lastOpId|rev:$revision|ym:$ym',
+      );
+      final occursMs = plain['occurredAtMs'];
+      if (occursMs is! int) {
+        throw const LedgerFailure('TrackX couldn’t verify transaction date.');
+      }
+      final occurredAt = DateTime.fromMillisecondsSinceEpoch(
+        occursMs,
+        isUtc: true,
+      );
+      if (utcYearMonthBucket(occurredAt) != ym) {
+        throw const LedgerFailure(
+          'Encrypted transaction month bucket mismatch.',
+        );
+      }
+      return _buildValidatedEntry(
+        id: document.id,
+        kindName: plain['kind'],
+        walletId: plain['wallet'],
+        destinationId: plain['destination'],
+        walletNameSnap: plain['walletNameSnapshot'],
+        destNameSnap: plain['destinationNameSnapshot'],
+        categoryId: plain['categoryId'],
+        categoryNameSnap: plain['categoryNameSnapshot'],
+        reminderId: plain['reminderId'],
+        occKey: plain['reminderOccurrenceKey'],
+        debtId: plain['debtId'],
+        amountPaise: plain['amountPaise'],
+        note: plain['note'],
+        occurredAt: occurredAt,
+        revision: revision,
+        direction: plain['adjustmentDirection'],
+        reversesEntryId: data['reversesEntryId'],
+        reversedByEntryId: data['reversedByEntryId'],
+        hasDestinationKey:
+            plain.containsKey('destination') && plain['destination'] != null,
+        hasReversesKey: data.containsKey('reversesEntryId'),
+        hasReversedByKey: data.containsKey('reversedByEntryId'),
+      );
+    }
+    return _decodePlaintextEntry(document);
+  }
+
+  LedgerEntry _decodePlaintextEntry(
+    DocumentSnapshot<Map<String, dynamic>> document,
+  ) {
     final data = document.data();
     if (data == null) {
       throw const LedgerFailure('This transaction is unavailable.');
     }
     final schemaVersion = data['schemaVersion'];
-    final kind = EntryKind.values
-        .where((value) => value.name == data['kind'])
-        .firstOrNull;
-    final rawWallet = data['wallet'];
-    final rawDest = data['destination'];
-    final amount = data['amountPaise'];
-    final note = data['note'];
     final occurrence = data['occurredAt'];
     final revision = data['revision'];
-    final direction = data['adjustmentDirection'];
-    final reverses = data['reversesEntryId'];
-    final reversedBy = data['reversedByEntryId'];
-    final walletNameSnap = data['walletNameSnapshot'];
-    final destNameSnap = data['destinationNameSnapshot'];
-    final categoryId = data['categoryId'];
-    final categoryNameSnap = data['categoryNameSnapshot'];
-    final reminderId = data['reminderId'];
-    final occKey = data['reminderOccurrenceKey'];
-    final debtId = data['debtId'];
-    final reversal = kind == EntryKind.reversal;
     if (schemaVersion is! int ||
         (schemaVersion != 1 && schemaVersion != 2) ||
-        kind == null ||
-        rawWallet is! String ||
-        !isValidWalletId(rawWallet) ||
+        occurrence is! Timestamp) {
+      throw const LedgerFailure('TrackX couldn’t read a saved transaction.');
+    }
+    return _buildValidatedEntry(
+      id: document.id,
+      kindName: data['kind'],
+      walletId: data['wallet'],
+      destinationId: data['destination'],
+      walletNameSnap: data['walletNameSnapshot'],
+      destNameSnap: data['destinationNameSnapshot'],
+      categoryId: data['categoryId'],
+      categoryNameSnap: data['categoryNameSnapshot'],
+      reminderId: data['reminderId'],
+      occKey: data['reminderOccurrenceKey'],
+      debtId: data['debtId'],
+      amountPaise: data['amountPaise'],
+      note: data['note'],
+      occurredAt: occurrence.toDate().toUtc(),
+      revision: revision,
+      direction: data['adjustmentDirection'],
+      reversesEntryId: data['reversesEntryId'],
+      reversedByEntryId: data['reversedByEntryId'],
+      hasDestinationKey: data.containsKey('destination'),
+      hasReversesKey: data.containsKey('reversesEntryId'),
+      hasReversedByKey: data.containsKey('reversedByEntryId'),
+    );
+  }
+
+  LedgerEntry _buildValidatedEntry({
+    required String id,
+    required Object? kindName,
+    required Object? walletId,
+    required Object? destinationId,
+    required Object? walletNameSnap,
+    required Object? destNameSnap,
+    required Object? categoryId,
+    required Object? categoryNameSnap,
+    required Object? reminderId,
+    required Object? occKey,
+    required Object? debtId,
+    required Object? amountPaise,
+    required Object? note,
+    required DateTime occurredAt,
+    required Object? revision,
+    required Object? direction,
+    required Object? reversesEntryId,
+    required Object? reversedByEntryId,
+    required bool hasDestinationKey,
+    required bool hasReversesKey,
+    required bool hasReversedByKey,
+  }) {
+    final kind = EntryKind.values
+        .where((value) => value.name == kindName)
+        .firstOrNull;
+    final reversal = kind == EntryKind.reversal;
+    if (kind == null ||
+        walletId is! String ||
+        !isValidWalletId(walletId) ||
         (kind == EntryKind.transfer
-            ? (rawDest is! String ||
-                  !isValidWalletId(rawDest) ||
-                  rawDest == rawWallet)
-            : data.containsKey('destination')) ||
+            ? (destinationId is! String ||
+                  !isValidWalletId(destinationId) ||
+                  destinationId == walletId)
+            : hasDestinationKey) ||
         (walletNameSnap != null && walletNameSnap is! String) ||
         (destNameSnap != null && destNameSnap is! String) ||
         (categoryId != null &&
@@ -351,12 +733,11 @@ class FirebaseLedgerRepository
         (reminderId != null && reminderId is! String) ||
         (occKey != null && occKey is! String) ||
         (debtId != null && debtId is! String) ||
-        amount is! int ||
-        amount < 1 ||
-        amount > maxWalletPaise ||
+        amountPaise is! int ||
+        amountPaise < 1 ||
+        amountPaise > maxWalletPaise ||
         note is! String ||
         note.runes.length > maxNoteLength ||
-        occurrence is! Timestamp ||
         revision is! int ||
         revision < 0 ||
         direction is! int ||
@@ -364,19 +745,19 @@ class FirebaseLedgerRepository
             ? direction.abs() != 1
             : direction != 0) ||
         (reversal
-            ? !_validLinkedId(reverses, document.id) ||
+            ? !_validLinkedId(reversesEntryId, id) ||
                   revision != 0 ||
                   note.isNotEmpty
-            : data.containsKey('reversesEntryId')) ||
-        (data.containsKey('reversedByEntryId') &&
-            (!kind.canReverse || !_validLinkedId(reversedBy, document.id)))) {
+            : hasReversesKey) ||
+        (hasReversedByKey &&
+            (!kind.canReverse || !_validLinkedId(reversedByEntryId, id)))) {
       throw const LedgerFailure('TrackX couldn’t read a saved transaction.');
     }
     return LedgerEntry(
-      id: document.id,
+      id: id,
       kind: kind,
-      walletId: rawWallet,
-      destinationId: rawDest as String?,
+      walletId: walletId,
+      destinationId: destinationId as String?,
       walletNameSnapshot: walletNameSnap as String?,
       destinationNameSnapshot: destNameSnap as String?,
       categoryId: categoryId as String?,
@@ -384,13 +765,13 @@ class FirebaseLedgerRepository
       reminderId: reminderId as String?,
       reminderOccurrenceKey: occKey as String?,
       debtId: debtId as String?,
-      amountPaise: amount,
+      amountPaise: amountPaise,
       note: note,
-      occurredAt: occurrence.toDate().toUtc(),
+      occurredAt: occurredAt,
       revision: revision,
       adjustmentDirection: direction,
-      reversesEntryId: reverses as String?,
-      reversedByEntryId: reversedBy as String?,
+      reversesEntryId: reversesEntryId as String?,
+      reversedByEntryId: reversedByEntryId as String?,
     );
   }
 
@@ -411,6 +792,8 @@ class FirebaseLedgerRepository
     final original = intent.isReversal ? entries.doc(intent.entryId!) : null;
     final operation = _user.collection('operations').doc(id);
     final occurredAt = Timestamp.fromDate(intent.occurredAt);
+    final occurredAtMs = intent.occurredAt.millisecondsSinceEpoch;
+    final occurredYm = utcYearMonthBucket(intent.occurredAt);
     final action = intent.isReversal
         ? 'reverse'
         : intent.isEdit
@@ -426,9 +809,18 @@ class FirebaseLedgerRepository
         await _requests.run(
           () => _user.firestore.runTransaction((transaction) async {
             final walletSnap = await transaction.get(wallet);
+            final rawWalletSchema = walletSnap.data()?['schemaVersion'];
+            final isEncrypted = rawWalletSchema == e2eeSchemaVersion;
+            if (isEncrypted) _cachedEncryptedAccount = true;
+            final E2eeKeyring? keyring = isEncrypted ? _requireKeyring() : null;
+
             final WalletBalance parsedWallet;
             try {
-              parsedWallet = decodeFirestoreWalletBalance(walletSnap);
+              parsedWallet = await decodeAnyFirestoreWalletBalance(
+                walletSnap,
+                keyring: keyring,
+                codec: _codec,
+              );
             } on FormatException {
               throw const LedgerFailure(
                 'TrackX couldn’t verify the wallet balances.',
@@ -467,22 +859,31 @@ class FirebaseLedgerRepository
               'debtId': ?intent.debtId,
               'amountPaise': intent.amountPaise,
               'note': intent.note,
-              'occurredAt': occurredAt,
+              'occurredAt': isEncrypted ? occurredAtMs : occurredAt,
               'expectedRevision': expected,
               'resultRevision': intent.resultRevision,
               if (intent.isReversal) 'reversesEntryId': intent.entryId,
             };
             lastPayload = payload;
 
-            final receipt = (await transaction.get(operation)).data();
-            if (receipt != null) {
-              if (_receiptMatchesPayload(receipt, payload)) {
+            final receiptSnap = await transaction.get(operation);
+            final receiptData = receiptSnap.data();
+            if (receiptData != null) {
+              final decodedReceipt = isEncrypted
+                  ? await _decryptOperationReceipt(
+                      keyring: keyring!,
+                      opId: id,
+                      data: receiptData,
+                    )
+                  : receiptData;
+              if (_receiptMatchesPayload(decodedReceipt, payload)) {
                 return;
               }
               throw const LedgerFailure(
                 'This operation ID belongs to a different request.',
               );
             }
+
             // A matching receipt is authoritative even if the local clock moved.
             intent.validate();
             final previousDocument = await transaction.get(entry);
@@ -492,8 +893,16 @@ class FirebaseLedgerRepository
               );
             }
             final previous = original != null
-                ? _decodeEntry(await transaction.get(original))
-                : (intent.isEdit ? _decodeEntry(previousDocument) : null);
+                ? await decodeEntry(
+                    await transaction.get(original),
+                    keyringOverride: keyring,
+                  )
+                : (intent.isEdit
+                      ? await decodeEntry(
+                          previousDocument,
+                          keyringOverride: keyring,
+                        )
+                      : null);
 
             final DocumentReference<Map<String, dynamic>>? occRef;
             final DocumentSnapshot<Map<String, dynamic>>? occSnap;
@@ -549,134 +958,375 @@ class FirebaseLedgerRepository
             );
             final staged = mutation.entry;
             final audit = FieldValue.serverTimestamp();
-            final entryFields = <String, Object?>{
-              'kind': staged.kind.name,
-              'wallet': staged.walletId,
-              'destination': ?staged.destinationId,
-              if (parsedWallet.schemaVersion >= 2)
+
+            if (isEncrypted) {
+              final kr = keyring!;
+              final nextCash = parsedWallet.cashPaise + mutation.cashDelta;
+              final nextDigital = [
+                for (final w in parsedWallet.digitalWallets)
+                  w.copyWith(
+                    balancePaise:
+                        w.balancePaise + (mutation.digitalDeltas[w.id] ?? 0),
+                  ),
+              ];
+              final nextBalance = WalletBalance(
+                cashPaise: nextCash,
+                digitalWallets: nextDigital,
+                archivedWallets: parsedWallet.archivedWallets,
+                schemaVersion: e2eeSchemaVersion,
+                revision: parsedWallet.revision + 1,
+                lastOperationId: id,
+              );
+              final encryptedWallet = await encodeEncryptedWalletFields(
+                nextBalance,
+                lastOperationId: id,
+                revision: parsedWallet.revision + 1,
+                keyring: kr,
+                codec: _codec,
+              );
+              final encryptedTx = await _codec.encryptDocument(
+                keyring: kr,
+                domain: E2eeDomain.ledger,
+                recordType: E2eeRecordType.transaction,
+                docId: entryId,
+                payload: {
+                  'kind': staged.kind.name,
+                  'wallet': staged.walletId,
+                  'destination': ?staged.destinationId,
+                  'walletNameSnapshot': walletSnapName,
+                  'destinationNameSnapshot': ?destSnapName,
+                  'categoryId': ?staged.categoryId,
+                  if (staged.categoryId != null)
+                    'categoryNameSnapshot': ?staged.categoryNameSnapshot,
+                  'reminderId': ?staged.reminderId,
+                  'reminderOccurrenceKey': ?staged.reminderOccurrenceKey,
+                  'debtId': ?staged.debtId,
+                  'amountPaise': staged.amountPaise,
+                  'adjustmentDirection': staged.adjustmentDirection,
+                  'note': staged.note,
+                  'occurredAtMs': occurredAtMs,
+                },
+                binding: 'op:$id|rev:${staged.revision}|ym:$occurredYm',
+              );
+              final opPayload = <String, Object?>{
+                'kind': intent.kind.name,
+                'wallet': intent.walletId,
+                'destination': ?intent.destinationId,
                 'walletNameSnapshot': walletSnapName,
-              if (parsedWallet.schemaVersion >= 2 && destSnapName != null)
-                'destinationNameSnapshot': destSnapName,
-              if (intent.isEdit && intent.categoryCleared) ...{
-                'categoryId': FieldValue.delete(),
-                'categoryNameSnapshot': FieldValue.delete(),
-              } else if (staged.categoryId != null) ...{
-                'categoryId': staged.categoryId,
-                'categoryNameSnapshot': ?staged.categoryNameSnapshot,
-              },
-              'reminderId': ?staged.reminderId,
-              'reminderOccurrenceKey': ?staged.reminderOccurrenceKey,
-              'debtId': ?staged.debtId,
-              'amountPaise': staged.amountPaise,
-              'adjustmentDirection': staged.adjustmentDirection,
-              'note': staged.note,
-              'occurredAt': occurredAt,
-              'updatedAt': audit,
-              'revision': staged.revision,
-              'reversesEntryId': ?staged.reversesEntryId,
-              'lastOperationId': id,
-            };
-            if (!intent.isEdit) {
-              transaction.set(entry, {
-                ...entryFields,
+                'destinationNameSnapshot': ?destSnapName,
+                'categoryId': ?intent.categoryId,
+                if (intent.categoryId != null &&
+                    intent.categoryNameSnapshot != null)
+                  'categoryNameSnapshot': intent.categoryNameSnapshot,
+                if (intent.isEdit && intent.categoryCleared)
+                  'categoryCleared': true,
+                'reminderId': ?intent.reminderId,
+                'reminderOccurrenceKey': ?intent.reminderOccurrenceKey,
+                'debtId': ?intent.debtId,
+                'amountPaise': intent.amountPaise,
+                'note': intent.note,
+                'occurredAtMs': occurredAtMs,
+              };
+              final encryptedOp = await _codec.encryptDocument(
+                keyring: kr,
+                domain: E2eeDomain.ledger,
+                recordType: E2eeRecordType.operation,
+                docId: id,
+                payload: opPayload,
+                binding:
+                    'act:$action|entry:$entryId|exp:$expected|res:${intent.resultRevision}',
+              );
+
+              // Compute any encrypted updates for linked reminders/debts BEFORE writes.
+              Map<String, Object?>? occFieldsToWrite;
+              if (occRef != null) {
+                if (action == 'create' && intent.kind == EntryKind.debit) {
+                  final encOcc = await _codec.encryptDocument(
+                    keyring: kr,
+                    domain: E2eeDomain.reminders,
+                    recordType: E2eeRecordType.reminderOccurrence,
+                    docId: occRef.id,
+                    payload: {
+                      'occurrenceKey': occKey,
+                      'scheduledAtMs': occurredAtMs,
+                      'walletId': staged.walletId,
+                      'recordedAmountPaise': staged.amountPaise,
+                    },
+                    binding: 'rem:$occReminderId|st:recorded|op:$id',
+                  );
+                  occFieldsToWrite = {
+                    ...encOcc,
+                    'reminderId': occReminderId,
+                    'state': 'recorded',
+                    'entryId': id,
+                    'operationId': id,
+                    'updatedAt': audit,
+                    if (occSnap == null || !occSnap.exists) 'createdAt': audit,
+                  };
+                } else if (intent.isReversal &&
+                    occSnap != null &&
+                    occSnap.exists &&
+                    occSnap.data()?['state'] == 'recorded' &&
+                    occSnap.data()?['entryId'] == original?.id) {
+                  occFieldsToWrite = {
+                    'reversedByEntryId': id,
+                    'updatedAt': audit,
+                  };
+                }
+              }
+
+              Map<String, Object?>? encryptedDebtUpdate;
+              Map<String, Object?>? encryptedRepUpdate;
+              if (intent.isReversal &&
+                  debtRef != null &&
+                  debtSnap != null &&
+                  debtSnap.exists) {
+                final rawDebt = debtSnap.data()!;
+                final lentYm = rawDebt['lentYm'] as int;
+                final debtClear = await _codec.decryptDocument(
+                  keyring: kr,
+                  domain: E2eeDomain.debts,
+                  recordType: E2eeRecordType.debt,
+                  docId: debtRef.id,
+                  data: rawDebt,
+                  binding: 'entry:${rawDebt['entryId']}|ym:$lentYm',
+                );
+                if (previous!.kind == EntryKind.debt) {
+                  final repaid = (debtClear['repaidPaise'] as int?) ?? 0;
+                  if (repaid > 0) {
+                    throw const LedgerFailure(
+                      'Reverse repayments before cancelling this debt.',
+                    );
+                  }
+                  final sealedDebt = await _codec.encryptDocument(
+                    keyring: kr,
+                    domain: E2eeDomain.debts,
+                    recordType: E2eeRecordType.debt,
+                    docId: debtRef.id,
+                    payload: {...debtClear, 'cancelled': true},
+                    binding: 'entry:${rawDebt['entryId']}|ym:$lentYm',
+                  );
+                  encryptedDebtUpdate = {...sealedDebt, 'updatedAt': audit};
+                } else if (previous.kind == EntryKind.repayment) {
+                  final currentRepaid = (debtClear['repaidPaise'] as int?) ?? 0;
+                  if (currentRepaid < previous.amountPaise) {
+                    throw const LedgerFailure(
+                      'Repaid total cannot drop below zero.',
+                    );
+                  }
+                  final sealedDebt = await _codec.encryptDocument(
+                    keyring: kr,
+                    domain: E2eeDomain.debts,
+                    recordType: E2eeRecordType.debt,
+                    docId: debtRef.id,
+                    payload: {
+                      ...debtClear,
+                      'repaidPaise': currentRepaid - previous.amountPaise,
+                    },
+                    binding: 'entry:${rawDebt['entryId']}|ym:$lentYm',
+                  );
+                  encryptedDebtUpdate = {...sealedDebt, 'updatedAt': audit};
+                  if (repRef != null && repSnap != null && repSnap.exists) {
+                    final rawRep = repSnap.data()!;
+                    final repYm = rawRep['occurredYm'] as int;
+                    final repClear = await _codec.decryptDocument(
+                      keyring: kr,
+                      domain: E2eeDomain.debts,
+                      recordType: E2eeRecordType.debtRepayment,
+                      docId: repRef.id,
+                      data: rawRep,
+                      binding: 'debt:${rawRep['debtId']}|ym:$repYm',
+                    );
+                    final sealedRep = await _codec.encryptDocument(
+                      keyring: kr,
+                      domain: E2eeDomain.debts,
+                      recordType: E2eeRecordType.debtRepayment,
+                      docId: repRef.id,
+                      payload: {...repClear, 'reversed': true},
+                      binding: 'debt:${rawRep['debtId']}|ym:$repYm',
+                    );
+                    encryptedRepUpdate = {...sealedRep, 'updatedAt': audit};
+                  }
+                }
+              }
+
+              // Execute atomic writes.
+              final txFields = <String, Object?>{
+                ...encryptedTx,
+                'revision': staged.revision,
+                'lastOperationId': id,
+                'occurredYm': occurredYm,
+                'reversesEntryId': ?staged.reversesEntryId,
+                'updatedAt': audit,
+                if (!intent.isEdit) 'createdAt': audit,
+              };
+              if (!intent.isEdit) {
+                transaction.set(entry, txFields);
+              } else {
+                transaction.update(entry, txFields);
+              }
+              if (original != null) {
+                transaction.update(original, {'reversedByEntryId': id});
+              }
+              if (occRef != null && occFieldsToWrite != null) {
+                if (occSnap != null && occSnap.exists) {
+                  transaction.update(occRef, occFieldsToWrite);
+                } else {
+                  transaction.set(occRef, occFieldsToWrite);
+                }
+              }
+              if (encryptedDebtUpdate != null && debtRef != null) {
+                transaction.update(debtRef, encryptedDebtUpdate);
+              }
+              if (encryptedRepUpdate != null && repRef != null) {
+                transaction.update(repRef, encryptedRepUpdate);
+              }
+              transaction.update(wallet, {
+                ...encryptedWallet,
+                'updatedAt': audit,
+              });
+              transaction.set(operation, {
+                ...encryptedOp,
+                'action': action,
+                'entryId': entryId,
+                'expectedRevision': expected,
+                'resultRevision': intent.resultRevision,
+                if (intent.isReversal) 'reversesEntryId': intent.entryId,
                 'createdAt': audit,
-                'schemaVersion': parsedWallet.schemaVersion,
               });
             } else {
-              transaction.update(entry, entryFields);
-            }
-            if (original != null) {
-              transaction.update(original, {'reversedByEntryId': id});
-            }
-            if (occRef != null) {
-              if (action == 'create' && intent.kind == EntryKind.debit) {
-                final occFields = <String, Object?>{
-                  'schemaVersion': 1,
-                  'reminderId': occReminderId,
-                  'occurrenceKey': occKey,
-                  'scheduledAt': occurredAt,
-                  'state': 'recorded',
-                  'walletId': staged.walletId,
-                  'entryId': id,
-                  'operationId': id,
-                  'recordedAmountPaise': staged.amountPaise,
-                  'updatedAt': audit,
-                };
-                if (occSnap != null && occSnap.exists) {
-                  transaction.update(occRef, {
-                    ...occFields,
-                    'snoozedUntil': FieldValue.delete(),
-                  });
-                } else {
-                  transaction.set(occRef, {...occFields, 'createdAt': audit});
-                }
-              } else if (intent.isReversal &&
-                  occSnap != null &&
-                  occSnap.exists &&
-                  occSnap.data()?['state'] == 'recorded' &&
-                  occSnap.data()?['entryId'] == original?.id) {
-                transaction.update(occRef, {
-                  'reversedByEntryId': id,
-                  'updatedAt': audit,
+              // Legacy plaintext v1/v2 atomic write path.
+              final entryFields = <String, Object?>{
+                'kind': staged.kind.name,
+                'wallet': staged.walletId,
+                'destination': ?staged.destinationId,
+                if (parsedWallet.schemaVersion >= 2)
+                  'walletNameSnapshot': walletSnapName,
+                if (parsedWallet.schemaVersion >= 2 && destSnapName != null)
+                  'destinationNameSnapshot': destSnapName,
+                if (intent.isEdit && intent.categoryCleared) ...{
+                  'categoryId': FieldValue.delete(),
+                  'categoryNameSnapshot': FieldValue.delete(),
+                } else if (staged.categoryId != null) ...{
+                  'categoryId': staged.categoryId,
+                  'categoryNameSnapshot': ?staged.categoryNameSnapshot,
+                },
+                'reminderId': ?staged.reminderId,
+                'reminderOccurrenceKey': ?staged.reminderOccurrenceKey,
+                'debtId': ?staged.debtId,
+                'amountPaise': staged.amountPaise,
+                'adjustmentDirection': staged.adjustmentDirection,
+                'note': staged.note,
+                'occurredAt': occurredAt,
+                'updatedAt': audit,
+                'revision': staged.revision,
+                'reversesEntryId': ?staged.reversesEntryId,
+                'lastOperationId': id,
+              };
+              if (!intent.isEdit) {
+                transaction.set(entry, {
+                  ...entryFields,
+                  'createdAt': audit,
+                  'schemaVersion': parsedWallet.schemaVersion,
                 });
+              } else {
+                transaction.update(entry, entryFields);
               }
-            }
-            if (intent.isReversal &&
-                debtRef != null &&
-                debtSnap != null &&
-                debtSnap.exists) {
-              if (previous!.kind == EntryKind.debt) {
-                final repaid = (debtSnap.data()?['repaidPaise'] as int?) ?? 0;
-                if (repaid > 0) {
-                  throw const LedgerFailure(
-                    'Reverse repayments before cancelling this debt.',
-                  );
-                }
-                transaction.update(debtRef, {
-                  'cancelled': true,
-                  'updatedAt': audit,
-                });
-              } else if (previous.kind == EntryKind.repayment) {
-                final currentRepaid =
-                    (debtSnap.data()?['repaidPaise'] as int?) ?? 0;
-                if (currentRepaid < previous.amountPaise) {
-                  throw const LedgerFailure(
-                    'Repaid total cannot drop below zero.',
-                  );
-                }
-                transaction.update(debtRef, {
-                  'repaidPaise': FieldValue.increment(-previous.amountPaise),
-                  'updatedAt': audit,
-                });
-                if (repRef != null && repSnap != null && repSnap.exists) {
-                  transaction.update(repRef, {
-                    'reversed': true,
+              if (original != null) {
+                transaction.update(original, {'reversedByEntryId': id});
+              }
+              if (occRef != null) {
+                if (action == 'create' && intent.kind == EntryKind.debit) {
+                  final occFields = <String, Object?>{
+                    'schemaVersion': 1,
+                    'reminderId': occReminderId,
+                    'occurrenceKey': occKey,
+                    'scheduledAt': occurredAt,
+                    'state': 'recorded',
+                    'walletId': staged.walletId,
+                    'entryId': id,
+                    'operationId': id,
+                    'recordedAmountPaise': staged.amountPaise,
+                    'updatedAt': audit,
+                  };
+                  if (occSnap != null && occSnap.exists) {
+                    transaction.update(occRef, {
+                      ...occFields,
+                      'snoozedUntil': FieldValue.delete(),
+                    });
+                  } else {
+                    transaction.set(occRef, {...occFields, 'createdAt': audit});
+                  }
+                } else if (intent.isReversal &&
+                    occSnap != null &&
+                    occSnap.exists &&
+                    occSnap.data()?['state'] == 'recorded' &&
+                    occSnap.data()?['entryId'] == original?.id) {
+                  transaction.update(occRef, {
+                    'reversedByEntryId': id,
                     'updatedAt': audit,
                   });
                 }
               }
-            }
-
-            final walletUpdate = <String, Object?>{
-              if (mutation.cashDelta != 0)
-                'cashPaise': FieldValue.increment(mutation.cashDelta),
-              if (mutation.digitalDelta != 0)
-                'digitalPaise': FieldValue.increment(mutation.digitalDelta),
-              'revision': FieldValue.increment(1),
-              'lastOperationId': id,
-              'updatedAt': audit,
-            };
-            if (parsedWallet.schemaVersion == 2) {
-              for (final dEntry in mutation.digitalDeltas.entries) {
-                walletUpdate['digitalWallets.${dEntry.key}.balancePaise'] =
-                    FieldValue.increment(dEntry.value);
-                walletUpdate['digitalWallets.${dEntry.key}.updatedAt'] = audit;
+              if (intent.isReversal &&
+                  debtRef != null &&
+                  debtSnap != null &&
+                  debtSnap.exists) {
+                if (previous!.kind == EntryKind.debt) {
+                  final repaid = (debtSnap.data()?['repaidPaise'] as int?) ?? 0;
+                  if (repaid > 0) {
+                    throw const LedgerFailure(
+                      'Reverse repayments before cancelling this debt.',
+                    );
+                  }
+                  transaction.update(debtRef, {
+                    'cancelled': true,
+                    'updatedAt': audit,
+                  });
+                } else if (previous.kind == EntryKind.repayment) {
+                  final currentRepaid =
+                      (debtSnap.data()?['repaidPaise'] as int?) ?? 0;
+                  if (currentRepaid < previous.amountPaise) {
+                    throw const LedgerFailure(
+                      'Repaid total cannot drop below zero.',
+                    );
+                  }
+                  transaction.update(debtRef, {
+                    'repaidPaise': FieldValue.increment(-previous.amountPaise),
+                    'updatedAt': audit,
+                  });
+                  if (repRef != null && repSnap != null && repSnap.exists) {
+                    transaction.update(repRef, {
+                      'reversed': true,
+                      'updatedAt': audit,
+                    });
+                  }
+                }
               }
+
+              final walletUpdate = <String, Object?>{
+                if (mutation.cashDelta != 0)
+                  'cashPaise': FieldValue.increment(mutation.cashDelta),
+                if (mutation.digitalDelta != 0)
+                  'digitalPaise': FieldValue.increment(mutation.digitalDelta),
+                'revision': FieldValue.increment(1),
+                'lastOperationId': id,
+                'updatedAt': audit,
+              };
+              if (parsedWallet.schemaVersion == 2) {
+                for (final dEntry in mutation.digitalDeltas.entries) {
+                  walletUpdate['digitalWallets.${dEntry.key}.balancePaise'] =
+                      FieldValue.increment(dEntry.value);
+                  walletUpdate['digitalWallets.${dEntry.key}.updatedAt'] =
+                      audit;
+                }
+              }
+              transaction.update(wallet, walletUpdate);
+              transaction.set(operation, {...payload, 'createdAt': audit});
             }
-            transaction.update(wallet, walletUpdate);
-            transaction.set(operation, {...payload, 'createdAt': audit});
           }),
         );
+        invalidateLocalCache();
         return;
       } on FirestoreFailure catch (error) {
         if (error.issue == FirestoreIssue.permission) {
@@ -687,13 +1337,22 @@ class FirebaseLedgerRepository
             continue;
           }
           try {
-            final receipt = (await _requests.read(
-              () => operation.get(const GetOptions(source: Source.server)),
-            )).data();
-            if (receipt != null &&
-                lastPayload != null &&
-                _receiptMatchesPayload(receipt, lastPayload!)) {
-              return;
+            final receiptSnap = await _requests.read(
+              () => operation.get(_server),
+            );
+            final receiptData = receiptSnap.data();
+            if (receiptData != null && lastPayload != null) {
+              final decoded = receiptData['schemaVersion'] == e2eeSchemaVersion
+                  ? await _decryptOperationReceipt(
+                      keyring: _requireKeyring(),
+                      opId: id,
+                      data: receiptData,
+                    )
+                  : receiptData;
+              if (_receiptMatchesPayload(decoded, lastPayload!)) {
+                invalidateLocalCache();
+                return;
+              }
             }
           } on FirestoreFailure catch (failure) {
             throw _unconfirmed(failure);
@@ -707,12 +1366,41 @@ class FirebaseLedgerRepository
     }
   }
 
+  Future<Map<String, dynamic>> _decryptOperationReceipt({
+    required E2eeKeyring keyring,
+    required String opId,
+    required Map<String, dynamic> data,
+  }) async {
+    final action = data['action'] as String;
+    final entryId = data['entryId'] as String;
+    final expected = data['expectedRevision'] as int;
+    final resultRevision = data['resultRevision'] as int;
+    final clear = await _codec.decryptDocument(
+      keyring: keyring,
+      domain: E2eeDomain.ledger,
+      recordType: E2eeRecordType.operation,
+      docId: opId,
+      data: data,
+      binding: 'act:$action|entry:$entryId|exp:$expected|res:$resultRevision',
+    );
+    return {
+      ...clear,
+      'action': action,
+      'entryId': entryId,
+      'expectedRevision': expected,
+      'resultRevision': resultRevision,
+      if (clear['occurredAtMs'] != null) 'occurredAt': clear['occurredAtMs'],
+      if (data.containsKey('reversesEntryId'))
+        'reversesEntryId': data['reversesEntryId'],
+    };
+  }
+
   static bool _receiptMatchesPayload(
     Map<String, dynamic> receipt,
     Map<String, Object?> payload,
   ) => payload.entries.every((field) => receipt[field.key] == field.value);
 
-  Future<void> _ensureV2Migrated() async {
+  Future<void> _ensureV2OrEncrypted() async {
     final wallet = _user.collection('wallets').doc('current');
     final opId = LedgerIntent.newOperationId();
     final operation = _user.collection('walletOps').doc(opId);
@@ -723,8 +1411,12 @@ class FirebaseLedgerRepository
         if (data == null) {
           throw const LedgerFailure('TrackX couldn’t verify the wallet.');
         }
-        if (data['schemaVersion'] == 2) return;
-        if (data['schemaVersion'] != 1) {
+        final schema = data['schemaVersion'];
+        if (schema == 2 || schema == e2eeSchemaVersion) {
+          if (schema == e2eeSchemaVersion) _cachedEncryptedAccount = true;
+          return;
+        }
+        if (schema != 1) {
           throw const LedgerFailure('Unsupported wallet schema version.');
         }
         final balance = decodeFirestoreWalletBalance(snap);
@@ -765,19 +1457,46 @@ class FirebaseLedgerRepository
           .collection('archivedWallets')
           .orderBy('archivedAt', descending: true)
           .limit(100)
-          .get(const GetOptions(source: Source.server)),
+          .get(_server),
     );
-    return snap.docs.map((doc) {
+    final list = <DigitalWalletAccount>[];
+    for (final doc in snap.docs) {
       final raw = doc.data();
-      return DigitalWalletAccount(
-        id: doc.id,
-        name: raw['name'] as String? ?? 'Archived wallet',
-        balancePaise: 0,
-        icon: WalletIcon.fromStorage(raw['icon']),
-        color: WalletColor.fromStorage(raw['color']),
-        archived: true,
-      );
-    }).toList();
+      if (raw['schemaVersion'] == e2eeSchemaVersion) {
+        final keyring = _requireKeyring();
+        final op = raw['lastOperationId'] as String;
+        final clear = await _codec.decryptDocument(
+          keyring: keyring,
+          domain: E2eeDomain.wallets,
+          recordType: E2eeRecordType.archivedWallet,
+          docId: doc.id,
+          data: raw,
+          binding: 'op:$op',
+        );
+        list.add(
+          DigitalWalletAccount(
+            id: doc.id,
+            name: clear['name'] as String? ?? 'Archived wallet',
+            balancePaise: 0,
+            icon: WalletIcon.fromStorage(clear['icon']),
+            color: WalletColor.fromStorage(clear['color']),
+            archived: true,
+          ),
+        );
+      } else {
+        list.add(
+          DigitalWalletAccount(
+            id: doc.id,
+            name: raw['name'] as String? ?? 'Archived wallet',
+            balancePaise: 0,
+            icon: WalletIcon.fromStorage(raw['icon']),
+            color: WalletColor.fromStorage(raw['color']),
+            archived: true,
+          ),
+        );
+      }
+    }
+    return list;
   }
 
   @override
@@ -798,7 +1517,7 @@ class FirebaseLedgerRepository
         'Opening balance is outside the allowed range.',
       );
     }
-    await _ensureV2Migrated();
+    await _ensureV2OrEncrypted();
     final archived = await _readArchivedWallets();
     final trimmed = name.trim();
     final wallet = _user.collection('wallets').doc('current');
@@ -809,8 +1528,8 @@ class FirebaseLedgerRepository
       () => _user.firestore.runTransaction((transaction) async {
         final receipt = (await transaction.get(operation)).data();
         if (receipt != null) {
-          if (receipt['action'] == 'wallet_add' &&
-              receipt['wallet'] == walletId) {
+          final recWallet = receipt['walletId'] ?? receipt['wallet'];
+          if (receipt['action'] == 'wallet_add' && recWallet == walletId) {
             return;
           }
           throw const LedgerFailure(
@@ -818,9 +1537,13 @@ class FirebaseLedgerRepository
           );
         }
         final snap = await transaction.get(wallet);
-        final balance = decodeFirestoreWalletBalance(
+        final isEncrypted = snap.data()?['schemaVersion'] == e2eeSchemaVersion;
+        final keyring = isEncrypted ? _requireKeyring() : null;
+        final balance = await decodeAnyFirestoreWalletBalance(
           snap,
           archivedSnapshots: const [],
+          keyring: keyring,
+          codec: _codec,
         );
         if (!balance.canAddDigitalWallet) {
           throw const LedgerFailure(
@@ -841,49 +1564,132 @@ class FirebaseLedgerRepository
         if (nameError != null) throw LedgerFailure(nameError);
 
         final audit = FieldValue.serverTimestamp();
-        transaction.update(wallet, {
-          'activeDigitalIds': FieldValue.arrayUnion([walletId]),
-          'digitalWallets.$walletId': {
-            'name': trimmed,
-            'balancePaise': openingBalancePaise,
-            'icon': icon.name,
-            'color': color.name,
+        if (isEncrypted) {
+          final kr = keyring!;
+          final nowUtc = DateTime.now().toUtc();
+          final nextBalance = WalletBalance(
+            cashPaise: balance.cashPaise,
+            digitalWallets: [
+              ...balance.digitalWallets,
+              DigitalWalletAccount(
+                id: walletId,
+                name: trimmed,
+                balancePaise: openingBalancePaise,
+                icon: icon,
+                color: color,
+                createdAt: nowUtc,
+                updatedAt: nowUtc,
+              ),
+            ],
+            schemaVersion: e2eeSchemaVersion,
+            revision: balance.revision + 1,
+            lastOperationId: operationId,
+          );
+          final encryptedWallet = await encodeEncryptedWalletFields(
+            nextBalance,
+            lastOperationId: operationId,
+            revision: balance.revision + 1,
+            keyring: kr,
+            codec: _codec,
+          );
+          Map<String, Object?>? encryptedOpening;
+          final occurredYm = utcYearMonthBucket(nowUtc);
+          if (openingBalancePaise > 0) {
+            encryptedOpening = await _codec.encryptDocument(
+              keyring: kr,
+              domain: E2eeDomain.ledger,
+              recordType: E2eeRecordType.transaction,
+              docId: operationId,
+              payload: {
+                'kind': EntryKind.adjustment.name,
+                'wallet': walletId,
+                'walletNameSnapshot': trimmed,
+                'amountPaise': openingBalancePaise,
+                'adjustmentDirection': 1,
+                'note': '',
+                'occurredAtMs': nowUtc.millisecondsSinceEpoch,
+              },
+              binding: 'op:$operationId|rev:0|ym:$occurredYm',
+            );
+          }
+          final encryptedOp = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: operationId,
+            payload: {
+              'walletName': trimmed,
+              'amountPaise': openingBalancePaise,
+            },
+            binding:
+                'act:wallet_add|w:$walletId|exp:${balance.revision}|res:${balance.revision + 1}',
+          );
+
+          transaction.update(wallet, {...encryptedWallet, 'updatedAt': audit});
+          if (encryptedOpening != null) {
+            transaction.set(openingEntry, {
+              ...encryptedOpening,
+              'revision': 0,
+              'lastOperationId': operationId,
+              'occurredYm': occurredYm,
+              'createdAt': audit,
+              'updatedAt': audit,
+            });
+          }
+          transaction.set(operation, {
+            ...encryptedOp,
+            'action': 'wallet_add',
+            'walletId': walletId,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
             'createdAt': audit,
-            'updatedAt': audit,
-          },
-          if (openingBalancePaise > 0)
-            'digitalPaise': FieldValue.increment(openingBalancePaise),
-          'revision': FieldValue.increment(1),
-          'lastOperationId': operationId,
-          'updatedAt': audit,
-        });
-        if (openingBalancePaise > 0) {
-          transaction.set(openingEntry, {
-            'kind': EntryKind.adjustment.name,
-            'wallet': walletId,
-            'walletNameSnapshot': trimmed,
-            'amountPaise': openingBalancePaise,
-            'adjustmentDirection': 1,
-            'note': '',
-            'occurredAt': audit,
-            'createdAt': audit,
-            'updatedAt': audit,
-            'revision': 0,
-            'schemaVersion': 2,
+          });
+        } else {
+          transaction.update(wallet, {
+            'activeDigitalIds': FieldValue.arrayUnion([walletId]),
+            'digitalWallets.$walletId': {
+              'name': trimmed,
+              'balancePaise': openingBalancePaise,
+              'icon': icon.name,
+              'color': color.name,
+              'createdAt': audit,
+              'updatedAt': audit,
+            },
+            if (openingBalancePaise > 0)
+              'digitalPaise': FieldValue.increment(openingBalancePaise),
+            'revision': FieldValue.increment(1),
             'lastOperationId': operationId,
+            'updatedAt': audit,
+          });
+          if (openingBalancePaise > 0) {
+            transaction.set(openingEntry, {
+              'kind': EntryKind.adjustment.name,
+              'wallet': walletId,
+              'walletNameSnapshot': trimmed,
+              'amountPaise': openingBalancePaise,
+              'adjustmentDirection': 1,
+              'note': '',
+              'occurredAt': audit,
+              'createdAt': audit,
+              'updatedAt': audit,
+              'revision': 0,
+              'schemaVersion': 2,
+              'lastOperationId': operationId,
+            });
+          }
+          transaction.set(operation, {
+            'action': 'wallet_add',
+            'wallet': walletId,
+            'walletName': trimmed,
+            'amountPaise': openingBalancePaise,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
           });
         }
-        transaction.set(operation, {
-          'action': 'wallet_add',
-          'wallet': walletId,
-          'walletName': trimmed,
-          'amountPaise': openingBalancePaise,
-          'expectedRevision': balance.revision,
-          'resultRevision': balance.revision + 1,
-          'createdAt': audit,
-        });
       }),
     );
+    invalidateLocalCache();
   }
 
   @override
@@ -894,7 +1700,7 @@ class FirebaseLedgerRepository
     required WalletIcon icon,
     required WalletColor color,
   }) async {
-    await _ensureV2Migrated();
+    await _ensureV2OrEncrypted();
     final archived = await _readArchivedWallets();
     final trimmed = name.trim();
     final wallet = _user.collection('wallets').doc('current');
@@ -904,17 +1710,21 @@ class FirebaseLedgerRepository
       () => _user.firestore.runTransaction((transaction) async {
         final receipt = (await transaction.get(operation)).data();
         if (receipt != null) {
-          if (receipt['action'] == 'wallet_update' &&
-              receipt['wallet'] == walletId &&
-              receipt['walletName'] == trimmed) {
+          final recWallet = receipt['walletId'] ?? receipt['wallet'];
+          if (receipt['action'] == 'wallet_update' && recWallet == walletId) {
             return;
           }
           throw const LedgerFailure(
             'This operation ID belongs to a different request.',
           );
         }
-        final balance = decodeFirestoreWalletBalance(
-          await transaction.get(wallet),
+        final snap = await transaction.get(wallet);
+        final isEncrypted = snap.data()?['schemaVersion'] == e2eeSchemaVersion;
+        final keyring = isEncrypted ? _requireKeyring() : null;
+        final balance = await decodeAnyFirestoreWalletBalance(
+          snap,
+          keyring: keyring,
+          codec: _codec,
         );
         final existing = balance.activeDigitalById(walletId);
         if (existing == null) {
@@ -931,24 +1741,72 @@ class FirebaseLedgerRepository
         if (nameError != null) throw LedgerFailure(nameError);
 
         final audit = FieldValue.serverTimestamp();
-        transaction.update(wallet, {
-          'digitalWallets.$walletId.name': trimmed,
-          'digitalWallets.$walletId.icon': icon.name,
-          'digitalWallets.$walletId.color': color.name,
-          'digitalWallets.$walletId.updatedAt': audit,
-          'revision': FieldValue.increment(1),
-          'lastOperationId': operationId,
-          'updatedAt': audit,
-        });
-        transaction.set(operation, {
-          'action': 'wallet_update',
-          'wallet': walletId,
-          'walletName': trimmed,
-          'amountPaise': 0,
-          'expectedRevision': balance.revision,
-          'resultRevision': balance.revision + 1,
-          'createdAt': audit,
-        });
+        if (isEncrypted) {
+          final kr = keyring!;
+          final nowUtc = DateTime.now().toUtc();
+          final nextBalance = WalletBalance(
+            cashPaise: balance.cashPaise,
+            digitalWallets: [
+              for (final w in balance.digitalWallets)
+                if (w.id == walletId)
+                  w.copyWith(
+                    name: trimmed,
+                    icon: icon,
+                    color: color,
+                    updatedAt: nowUtc,
+                  )
+                else
+                  w,
+            ],
+            schemaVersion: e2eeSchemaVersion,
+            revision: balance.revision + 1,
+            lastOperationId: operationId,
+          );
+          final encryptedWallet = await encodeEncryptedWalletFields(
+            nextBalance,
+            lastOperationId: operationId,
+            revision: balance.revision + 1,
+            keyring: kr,
+            codec: _codec,
+          );
+          final encryptedOp = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: operationId,
+            payload: {'walletName': trimmed, 'amountPaise': 0},
+            binding:
+                'act:wallet_update|w:$walletId|exp:${balance.revision}|res:${balance.revision + 1}',
+          );
+          transaction.update(wallet, {...encryptedWallet, 'updatedAt': audit});
+          transaction.set(operation, {
+            ...encryptedOp,
+            'action': 'wallet_update',
+            'walletId': walletId,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        } else {
+          transaction.update(wallet, {
+            'digitalWallets.$walletId.name': trimmed,
+            'digitalWallets.$walletId.icon': icon.name,
+            'digitalWallets.$walletId.color': color.name,
+            'digitalWallets.$walletId.updatedAt': audit,
+            'revision': FieldValue.increment(1),
+            'lastOperationId': operationId,
+            'updatedAt': audit,
+          });
+          transaction.set(operation, {
+            'action': 'wallet_update',
+            'wallet': walletId,
+            'walletName': trimmed,
+            'amountPaise': 0,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        }
       }),
     );
   }
@@ -958,7 +1816,7 @@ class FirebaseLedgerRepository
     required String operationId,
     required List<String> orderedIds,
   }) async {
-    await _ensureV2Migrated();
+    await _ensureV2OrEncrypted();
     final wallet = _user.collection('wallets').doc('current');
     final operation = _user.collection('walletOps').doc(operationId);
 
@@ -966,8 +1824,13 @@ class FirebaseLedgerRepository
       () => _user.firestore.runTransaction((transaction) async {
         final receipt = (await transaction.get(operation)).data();
         if (receipt != null && receipt['action'] == 'wallet_reorder') return;
-        final balance = decodeFirestoreWalletBalance(
-          await transaction.get(wallet),
+        final snap = await transaction.get(wallet);
+        final isEncrypted = snap.data()?['schemaVersion'] == e2eeSchemaVersion;
+        final keyring = isEncrypted ? _requireKeyring() : null;
+        final balance = await decodeAnyFirestoreWalletBalance(
+          snap,
+          keyring: keyring,
+          codec: _codec,
         );
         final currentIds = balance.activeDigitalIds;
         if (orderedIds.length != currentIds.length ||
@@ -978,21 +1841,63 @@ class FirebaseLedgerRepository
           );
         }
         final audit = FieldValue.serverTimestamp();
-        transaction.update(wallet, {
-          'activeDigitalIds': orderedIds,
-          'revision': FieldValue.increment(1),
-          'lastOperationId': operationId,
-          'updatedAt': audit,
-        });
-        transaction.set(operation, {
-          'action': 'wallet_reorder',
-          'wallet': orderedIds.first,
-          'walletName': balance.activeDigitalById(orderedIds.first)!.name,
-          'amountPaise': 0,
-          'expectedRevision': balance.revision,
-          'resultRevision': balance.revision + 1,
-          'createdAt': audit,
-        });
+        if (isEncrypted) {
+          final kr = keyring!;
+          final reordered = [
+            for (final id in orderedIds) balance.activeDigitalById(id)!,
+          ];
+          final nextBalance = WalletBalance(
+            cashPaise: balance.cashPaise,
+            digitalWallets: reordered,
+            schemaVersion: e2eeSchemaVersion,
+            revision: balance.revision + 1,
+            lastOperationId: operationId,
+          );
+          final encryptedWallet = await encodeEncryptedWalletFields(
+            nextBalance,
+            lastOperationId: operationId,
+            revision: balance.revision + 1,
+            keyring: kr,
+            codec: _codec,
+          );
+          final encryptedOp = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: operationId,
+            payload: {
+              'walletName': balance.activeDigitalById(orderedIds.first)!.name,
+              'amountPaise': 0,
+            },
+            binding:
+                'act:wallet_reorder|w:${orderedIds.first}|exp:${balance.revision}|res:${balance.revision + 1}',
+          );
+          transaction.update(wallet, {...encryptedWallet, 'updatedAt': audit});
+          transaction.set(operation, {
+            ...encryptedOp,
+            'action': 'wallet_reorder',
+            'walletId': orderedIds.first,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        } else {
+          transaction.update(wallet, {
+            'activeDigitalIds': orderedIds,
+            'revision': FieldValue.increment(1),
+            'lastOperationId': operationId,
+            'updatedAt': audit,
+          });
+          transaction.set(operation, {
+            'action': 'wallet_reorder',
+            'wallet': orderedIds.first,
+            'walletName': balance.activeDigitalById(orderedIds.first)!.name,
+            'amountPaise': 0,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        }
       }),
     );
   }
@@ -1002,20 +1907,30 @@ class FirebaseLedgerRepository
     required String operationId,
     required String walletId,
   }) async {
-    await _ensureV2Migrated();
+    await _ensureV2OrEncrypted();
     final wallet = _user.collection('wallets').doc('current');
     final archiveRef = _user.collection('archivedWallets').doc(walletId);
     final operation = _user.collection('walletOps').doc(operationId);
 
     // Block archiving if any active recurring reminder points to this wallet.
     final activeReminders = await _requests.read(
-      () => _user
-          .collection('reminders')
-          .limit(100)
-          .get(const GetOptions(source: Source.server)),
+      () => _user.collection('reminders').limit(100).get(_server),
     );
     for (final doc in activeReminders.docs) {
-      final data = doc.data();
+      final raw = doc.data();
+      final Map<String, dynamic> data;
+      if (raw['schemaVersion'] == e2eeSchemaVersion) {
+        data = await _codec.decryptDocument(
+          keyring: _requireKeyring(),
+          domain: E2eeDomain.reminders,
+          recordType: E2eeRecordType.reminder,
+          docId: doc.id,
+          data: raw,
+          binding: 'reminder',
+        );
+      } else {
+        data = raw;
+      }
       if (data['walletId'] == walletId && data['status'] == 'active') {
         throw const LedgerFailure(
           'Pause or reassign active recurring reminders linked to this wallet before archiving.',
@@ -1026,13 +1941,21 @@ class FirebaseLedgerRepository
     await _requests.run(
       () => _user.firestore.runTransaction((transaction) async {
         final receipt = (await transaction.get(operation)).data();
+        final recWallet = receipt?['walletId'] ?? receipt?['wallet'];
         if (receipt != null &&
             receipt['action'] == 'wallet_archive' &&
-            receipt['wallet'] == walletId) {
+            recWallet == walletId) {
           return;
         }
         final walletSnap = await transaction.get(wallet);
-        final balance = decodeFirestoreWalletBalance(walletSnap);
+        final isEncrypted =
+            walletSnap.data()?['schemaVersion'] == e2eeSchemaVersion;
+        final keyring = isEncrypted ? _requireKeyring() : null;
+        final balance = await decodeAnyFirestoreWalletBalance(
+          walletSnap,
+          keyring: keyring,
+          codec: _codec,
+        );
         final rawMap = walletSnap.data()?['digitalWallets'];
         final rawWalletEntry = rawMap is Map ? rawMap[walletId] : null;
         final rawCreatedAt = rawWalletEntry is Map
@@ -1051,37 +1974,97 @@ class FirebaseLedgerRepository
           );
         }
         final audit = FieldValue.serverTimestamp();
-        final remaining = balance.activeDigitalIds
-            .where((id) => id != walletId)
-            .toList();
-        transaction.update(wallet, {
-          'activeDigitalIds': remaining,
-          'digitalWallets.$walletId': FieldValue.delete(),
-          'revision': FieldValue.increment(1),
-          'lastOperationId': operationId,
-          'updatedAt': audit,
-        });
-        transaction.set(archiveRef, {
-          'name': target.name,
-          'icon': target.icon.name,
-          'color': target.color.name,
-          'createdAt': rawCreatedAt is Timestamp
-              ? rawCreatedAt
-              : (target.createdAt == null
-                    ? audit
-                    : Timestamp.fromDate(target.createdAt!)),
-          'archivedAt': audit,
-          'lastOperationId': operationId,
-        });
-        transaction.set(operation, {
-          'action': 'wallet_archive',
-          'wallet': walletId,
-          'walletName': target.name,
-          'amountPaise': 0,
-          'expectedRevision': balance.revision,
-          'resultRevision': balance.revision + 1,
-          'createdAt': audit,
-        });
+        if (isEncrypted) {
+          final kr = keyring!;
+          final nowUtc = DateTime.now().toUtc();
+          final remaining = balance.digitalWallets
+              .where((w) => w.id != walletId)
+              .toList();
+          final nextBalance = WalletBalance(
+            cashPaise: balance.cashPaise,
+            digitalWallets: remaining,
+            schemaVersion: e2eeSchemaVersion,
+            revision: balance.revision + 1,
+            lastOperationId: operationId,
+          );
+          final encryptedWallet = await encodeEncryptedWalletFields(
+            nextBalance,
+            lastOperationId: operationId,
+            revision: balance.revision + 1,
+            keyring: kr,
+            codec: _codec,
+          );
+          final encryptedArchive = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.archivedWallet,
+            docId: walletId,
+            payload: {
+              'name': target.name,
+              'icon': target.icon.name,
+              'color': target.color.name,
+              'createdAtMs':
+                  (target.createdAt ?? nowUtc).millisecondsSinceEpoch,
+              'archivedAtMs': nowUtc.millisecondsSinceEpoch,
+            },
+            binding: 'op:$operationId',
+          );
+          final encryptedOp = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: operationId,
+            payload: {'walletName': target.name, 'amountPaise': 0},
+            binding:
+                'act:wallet_archive|w:$walletId|exp:${balance.revision}|res:${balance.revision + 1}',
+          );
+          transaction.update(wallet, {...encryptedWallet, 'updatedAt': audit});
+          transaction.set(archiveRef, {
+            ...encryptedArchive,
+            'lastOperationId': operationId,
+            'archivedAt': audit,
+          });
+          transaction.set(operation, {
+            ...encryptedOp,
+            'action': 'wallet_archive',
+            'walletId': walletId,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        } else {
+          final remaining = balance.activeDigitalIds
+              .where((id) => id != walletId)
+              .toList();
+          transaction.update(wallet, {
+            'activeDigitalIds': remaining,
+            'digitalWallets.$walletId': FieldValue.delete(),
+            'revision': FieldValue.increment(1),
+            'lastOperationId': operationId,
+            'updatedAt': audit,
+          });
+          transaction.set(archiveRef, {
+            'name': target.name,
+            'icon': target.icon.name,
+            'color': target.color.name,
+            'createdAt': rawCreatedAt is Timestamp
+                ? rawCreatedAt
+                : (target.createdAt == null
+                      ? audit
+                      : Timestamp.fromDate(target.createdAt!)),
+            'archivedAt': audit,
+            'lastOperationId': operationId,
+          });
+          transaction.set(operation, {
+            'action': 'wallet_archive',
+            'wallet': walletId,
+            'walletName': target.name,
+            'amountPaise': 0,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        }
       }),
     );
   }
@@ -1091,7 +2074,7 @@ class FirebaseLedgerRepository
     required String operationId,
     required String walletId,
   }) async {
-    await _ensureV2Migrated();
+    await _ensureV2OrEncrypted();
     final wallet = _user.collection('wallets').doc('current');
     final archiveRef = _user.collection('archivedWallets').doc(walletId);
     final operation = _user.collection('walletOps').doc(operationId);
@@ -1099,13 +2082,20 @@ class FirebaseLedgerRepository
     await _requests.run(
       () => _user.firestore.runTransaction((transaction) async {
         final receipt = (await transaction.get(operation)).data();
+        final recWallet = receipt?['walletId'] ?? receipt?['wallet'];
         if (receipt != null &&
             receipt['action'] == 'wallet_restore' &&
-            receipt['wallet'] == walletId) {
+            recWallet == walletId) {
           return;
         }
-        final balance = decodeFirestoreWalletBalance(
-          await transaction.get(wallet),
+        final walletSnap = await transaction.get(wallet);
+        final isEncrypted =
+            walletSnap.data()?['schemaVersion'] == e2eeSchemaVersion;
+        final keyring = isEncrypted ? _requireKeyring() : null;
+        final balance = await decodeAnyFirestoreWalletBalance(
+          walletSnap,
+          keyring: keyring,
+          codec: _codec,
         );
         final archSnap = await transaction.get(archiveRef);
         final arch = archSnap.data();
@@ -1117,35 +2107,100 @@ class FirebaseLedgerRepository
             'Archive or keep at most 5 active Digital wallets before restoring.',
           );
         }
-        final name = arch['name'] as String;
-        final icon = arch['icon'] as String? ?? WalletIcon.bank.name;
-        final color = arch['color'] as String? ?? WalletColor.indigo.name;
-        final created = arch['createdAt'];
         final audit = FieldValue.serverTimestamp();
-        transaction.update(wallet, {
-          'activeDigitalIds': FieldValue.arrayUnion([walletId]),
-          'digitalWallets.$walletId': {
-            'name': name,
-            'balancePaise': 0,
-            'icon': icon,
-            'color': color,
-            'createdAt': created is Timestamp ? created : audit,
+        if (isEncrypted) {
+          final kr = keyring!;
+          final archOp = arch['lastOperationId'] as String;
+          final archClear = await _codec.decryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.archivedWallet,
+            docId: walletId,
+            data: arch,
+            binding: 'op:$archOp',
+          );
+          final name = archClear['name'] as String;
+          final icon = WalletIcon.fromStorage(archClear['icon']);
+          final color = WalletColor.fromStorage(archClear['color']);
+          final createdAtMs = archClear['createdAtMs'];
+          final createdDt = createdAtMs is int
+              ? DateTime.fromMillisecondsSinceEpoch(createdAtMs, isUtc: true)
+              : DateTime.now().toUtc();
+          final nowUtc = DateTime.now().toUtc();
+          final nextBalance = WalletBalance(
+            cashPaise: balance.cashPaise,
+            digitalWallets: [
+              ...balance.digitalWallets,
+              DigitalWalletAccount(
+                id: walletId,
+                name: name,
+                balancePaise: 0,
+                icon: icon,
+                color: color,
+                createdAt: createdDt,
+                updatedAt: nowUtc,
+              ),
+            ],
+            schemaVersion: e2eeSchemaVersion,
+            revision: balance.revision + 1,
+            lastOperationId: operationId,
+          );
+          final encryptedWallet = await encodeEncryptedWalletFields(
+            nextBalance,
+            lastOperationId: operationId,
+            revision: balance.revision + 1,
+            keyring: kr,
+            codec: _codec,
+          );
+          final encryptedOp = await _codec.encryptDocument(
+            keyring: kr,
+            domain: E2eeDomain.wallets,
+            recordType: E2eeRecordType.walletOp,
+            docId: operationId,
+            payload: {'walletName': name, 'amountPaise': 0},
+            binding:
+                'act:wallet_restore|w:$walletId|exp:${balance.revision}|res:${balance.revision + 1}',
+          );
+          transaction.update(wallet, {...encryptedWallet, 'updatedAt': audit});
+          transaction.delete(archiveRef);
+          transaction.set(operation, {
+            ...encryptedOp,
+            'action': 'wallet_restore',
+            'walletId': walletId,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        } else {
+          final name = arch['name'] as String;
+          final icon = arch['icon'] as String? ?? WalletIcon.bank.name;
+          final color = arch['color'] as String? ?? WalletColor.indigo.name;
+          final created = arch['createdAt'];
+          transaction.update(wallet, {
+            'activeDigitalIds': FieldValue.arrayUnion([walletId]),
+            'digitalWallets.$walletId': {
+              'name': name,
+              'balancePaise': 0,
+              'icon': icon,
+              'color': color,
+              'createdAt': created is Timestamp ? created : audit,
+              'updatedAt': audit,
+            },
+            'revision': FieldValue.increment(1),
+            'lastOperationId': operationId,
             'updatedAt': audit,
-          },
-          'revision': FieldValue.increment(1),
-          'lastOperationId': operationId,
-          'updatedAt': audit,
-        });
-        transaction.delete(archiveRef);
-        transaction.set(operation, {
-          'action': 'wallet_restore',
-          'wallet': walletId,
-          'walletName': name,
-          'amountPaise': 0,
-          'expectedRevision': balance.revision,
-          'resultRevision': balance.revision + 1,
-          'createdAt': audit,
-        });
+          });
+          transaction.delete(archiveRef);
+          transaction.set(operation, {
+            'action': 'wallet_restore',
+            'wallet': walletId,
+            'walletName': name,
+            'amountPaise': 0,
+            'expectedRevision': balance.revision,
+            'resultRevision': balance.revision + 1,
+            'createdAt': audit,
+          });
+        }
       }),
     );
   }
@@ -1161,7 +2216,7 @@ class FirebaseLedgerRepository
   ) async {
     try {
       final latest = (await _requests.read(
-        () => wallet.get(const GetOptions(source: Source.server)),
+        () => wallet.get(_server),
       )).data()?['revision'];
       return latest is int && latest != revision;
     } on FirestoreFailure {
