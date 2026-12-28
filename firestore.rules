@@ -697,7 +697,7 @@ service cloud.firestore {
         (isNew ? entry.createdAt == request.time : entry.createdAt is timestamp);
     }
 
-    function validEncryptedReceiptSelf(receipt, id) {
+    function validEncryptedReceiptSelf(receipt, id, isNew) {
       return receipt.keys().hasOnly(['schemaVersion', 'encryptionVersion', 'keyVersion', 'nonce',
           'authTag', 'encryptedPayload', 'action', 'entryId', 'expectedRevision', 'resultRevision',
           'reversesEntryId', 'createdAt']) &&
@@ -712,7 +712,7 @@ service cloud.firestore {
           ? receipt.reversesEntryId is string && receipt.reversesEntryId.matches('[0-9a-f]{32}') &&
             receipt.reversesEntryId != id && receipt.expectedRevision >= 0
           : !receipt.keys().hasAny(['reversesEntryId'])) &&
-        receipt.createdAt == request.time;
+        (isNew ? receipt.createdAt == request.time : receipt.createdAt is timestamp);
     }
 
     function validEncryptedWalletOp(uid, id, op) {
@@ -765,7 +765,7 @@ service cloud.firestore {
       return id is string && id.matches('[0-9a-f]{32}') &&
         !exists(operationPath(uid, id)) &&
         before.schemaVersion == 3 &&
-        validEncryptedReceiptSelf(receipt, id) &&
+        validEncryptedReceiptSelf(receipt, id, true) &&
         existsAfter(entryPath(uid, receipt.entryId)) &&
         existsAfter(walletPath(uid)) &&
         validEncryptedEntry(entry, isNew) &&
@@ -1106,7 +1106,7 @@ service cloud.firestore {
           validEncryptedReverseOp(uid, id, request.resource.data);
         allow update: if isOwner(uid) && !isDeleting(uid) && isMigrationLocked(uid) &&
           !resource.data.keys().hasAny(['schemaVersion']) &&
-          validEncryptedReceiptSelf(request.resource.data, id) &&
+          validEncryptedReceiptSelf(request.resource.data, id, false) &&
           request.resource.data.action == resource.data.action &&
           request.resource.data.entryId == resource.data.entryId &&
           request.resource.data.expectedRevision == resource.data.expectedRevision &&

@@ -361,13 +361,17 @@ class E2eeSessionController extends ChangeNotifier {
     String uid,
     E2eeKeyring keyring,
   ) async {
+    final wasUnbound = _scope == null && _uid == null;
     final record = keyring.exportDeviceRecord();
     try {
       await storage.write(scope, uid, record);
     } finally {
       record.zeroAll();
     }
-    if (_scope == scope && _uid == uid) {
+    if ((_scope == scope && _uid == uid) ||
+        (wasUnbound && _scope == null && _uid == null)) {
+      _scope = scope;
+      _uid = uid;
       if (_keyring != null && !identical(_keyring, keyring)) {
         _keyring!.dispose();
       }
@@ -396,6 +400,8 @@ class E2eeSessionController extends ChangeNotifier {
     if (_scope == scope && _uid == uid) {
       lock();
       _hasDeviceKeys = false;
+      _scope = null;
+      _uid = null;
     }
     await storage.clearScope(scope, uid);
     notifyListeners();

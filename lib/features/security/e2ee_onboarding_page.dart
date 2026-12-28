@@ -203,11 +203,13 @@ class _E2eeOnboardingPageState extends State<E2eeOnboardingPage> {
       if (mounted) {
         setState(() {
           _error = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
-          _busy = false;
         });
       }
     } finally {
       zeroBytes(copyEntropy);
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
