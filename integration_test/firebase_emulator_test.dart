@@ -97,6 +97,23 @@ void main() {
 
     app.main();
     await tester.pumpAndSettle();
+    for (var i = 0; i < 250; i++) {
+      await tester.pump(const Duration(milliseconds: 40));
+      if (Firebase.apps.isNotEmpty &&
+          (find.text('Forgot password?').evaluate().isNotEmpty ||
+              find
+                  .widgetWithText(NavigationDestination, 'Settings')
+                  .evaluate()
+                  .isNotEmpty ||
+              find
+                  .widgetWithText(TextButton, 'Skip for now')
+                  .evaluate()
+                  .isNotEmpty)) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    await tester.pumpAndSettle();
 
     final firebase = Firebase.app();
     expect(firebase.options.projectId, 'demo-trackx');
@@ -273,9 +290,8 @@ void main() {
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
     await expectLater(
-      FirebaseAuthSessionRepository(
-        auth,
-      ).signIn(email, 'wrong-fixture-password'),
+      FirebaseAuthSessionRepository(auth)
+          .signIn(email, 'wrong-fixture-password'),
       throwsA(
         isA<OnboardingFailure>().having(
           (error) => error.message,

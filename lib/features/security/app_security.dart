@@ -325,14 +325,16 @@ class AndroidAppSecurityRepository implements AppSecurityRepository {
     required String subtitle,
   }) async {
     try {
-      final map = await _channel
-          .invokeMapMethod<Object?, Object?>('authenticateBiometrics', {
-            'scope': scope,
-            'uid': uid,
-            'enabling': enabling,
-            'title': title,
-            'subtitle': subtitle,
-          });
+      final map = await _channel.invokeMapMethod<Object?, Object?>(
+        'authenticateBiometrics',
+        {
+          'scope': scope,
+          'uid': uid,
+          'enabling': enabling,
+          'title': title,
+          'subtitle': subtitle,
+        },
+      );
       return BiometricPromptOutcome.fromWire(map?['status'] as String?);
     } on PlatformException {
       return BiometricPromptOutcome.unavailable;

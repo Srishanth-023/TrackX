@@ -479,8 +479,7 @@ class _TrackXAppState extends State<TrackXApp> with WidgetsBindingObserver {
                             _openDeviceSettings(dependencies.environment),
                         resetMockPassword: dependencies.resetMockPassword,
                         signInHelp: switch (dependencies.environment) {
-                          AppEnvironment.mock when kDebugMode =>
-                            'Mock workspace · local only. Sign in with demo@example.test / TrackX@1234 or create any @example.test account.',
+                          AppEnvironment.mock when kDebugMode => 'Mock workspace · local only. Sign in with demo@example.test / TrackX@1234 or create any @example.test account.',
                           AppEnvironment.emulator =>
                             const bool.fromEnvironment('TRACKX_EMULATOR_USB')
                                 ? 'Local Firebase test build. Connect by USB and enable ADB reverse for Auth and Firestore.'
@@ -817,8 +816,7 @@ class _LedgerRecoveryGateState extends State<_LedgerRecoveryGate> {
                 FinanceState(
                   icon: Icons.sync_problem_outlined,
                   title: 'Recovery record unavailable',
-                  detail:
-                      'TrackX couldn’t check for an unconfirmed transaction. No balances were modified.',
+                  detail: 'TrackX couldn’t check for an unconfirmed transaction. No balances were modified.',
                   action: FilledButton.tonal(
                     onPressed: () {
                       final retry = _load();

@@ -602,8 +602,7 @@ class _PasswordReauthSheetState extends State<_PasswordReauthSheet> {
       if (mounted) {
         setState(() {
           _verifying = false;
-          _error =
-              'Connect to the internet to verify your account and reset your PIN.';
+          _error = 'Connect to the internet to verify your account and reset your PIN.';
         });
       }
     }

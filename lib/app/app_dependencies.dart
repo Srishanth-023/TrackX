@@ -15,14 +15,13 @@ import '../features/settings/financial_export.dart';
 import '../features/wallets/wallets.dart';
 import 'app_environment.dart';
 
-typedef EncryptedAccountInitializer =
-    Future<void> Function(
-      String uid,
-      ProfileDraft draft, {
-      required E2eeKeyring keyring,
-      required KeyEnvelopeDocument keyEnvelope,
-      required String deviceLabel,
-    });
+typedef EncryptedAccountInitializer = Future<void> Function(
+  String uid,
+  ProfileDraft draft, {
+  required E2eeKeyring keyring,
+  required KeyEnvelopeDocument keyEnvelope,
+  required String deviceLabel,
+});
 
 class AppDependencies {
   const AppDependencies({

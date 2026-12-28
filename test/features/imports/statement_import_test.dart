@@ -48,26 +48,23 @@ void main() {
   });
 
   const parser = GenericStatementParser();
-  test(
-    'multi-page statement: explicit CR/DR, provider hint, date-only and duplicate handling',
-    () {
-      final result = parser.parse([
-        'HDFC Bank\n01/12/2025 09:30 Salary 1,23,456.78 CR\n02-Dec-2025 Cafe 120.01 DR\n03/12/2025 Opening balance 4000',
-        '01/12/2025 09:30 Salary 1,23,456.78 CR\n2025-12-04 Paid to Merchant INR 250.50\n05/12/2025 own account transfer 100 DR',
-      ]);
-      expect(result.issuer, 'HDFC Bank');
-      expect(result.duplicateRows, 1);
-      expect(result.rows.length, 4);
-      expect(result.rows[0].amountPaise, 12345678);
-      expect(result.rows[0].kind, EntryKind.credit);
-      expect(result.rows[0].hasTime, true);
-      expect(result.rows[1].kind, EntryKind.debit);
-      expect(result.rows[1].amountPaise, 12001);
-      expect(result.rows[1].hasTime, false);
-      expect(result.rows[2].kind, EntryKind.debit);
-      expect(result.rows[3].kind, isNull);
-    },
-  );
+  test('multi-page statement: explicit CR/DR, provider hint, date-only and duplicate handling', () {
+    final result = parser.parse([
+      'HDFC Bank\n01/12/2025 09:30 Salary 1,23,456.78 CR\n02-Dec-2025 Cafe 120.01 DR\n03/12/2025 Opening balance 4000',
+      '01/12/2025 09:30 Salary 1,23,456.78 CR\n2025-12-04 Paid to Merchant INR 250.50\n05/12/2025 own account transfer 100 DR',
+    ]);
+    expect(result.issuer, 'HDFC Bank');
+    expect(result.duplicateRows, 1);
+    expect(result.rows.length, 4);
+    expect(result.rows[0].amountPaise, 12345678);
+    expect(result.rows[0].kind, EntryKind.credit);
+    expect(result.rows[0].hasTime, true);
+    expect(result.rows[1].kind, EntryKind.debit);
+    expect(result.rows[1].amountPaise, 12001);
+    expect(result.rows[1].hasTime, false);
+    expect(result.rows[2].kind, EntryKind.debit);
+    expect(result.rows[3].kind, isNull);
+  });
   test('explicit debit/credit table, uncertain date and invalid precision', () {
     final rows = parser.parse([
       'Date | Narration | Debit | Credit | Balance\n01/12/2025 | Shopping | 120.00 | - | 1000.00\n02/12/2025 | Salary | - | 2100.00 | 3100.00\n31/02/2025 Bad date 10 CR\n03/12/25 Unknown year 10 CR',

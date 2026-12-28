@@ -410,9 +410,8 @@ class _LogsPageState extends State<LogsPage> {
                   const SizedBox(height: TrackXSpace.s),
                   Builder(
                     builder: (context) {
-                      final resolved = CategoryRegistry(
-                        _categories,
-                      ).resolveForEntry(entry);
+                      final resolved = CategoryRegistry(_categories)
+                          .resolveForEntry(entry);
                       return Row(
                         children: [
                           CategoryBadge(
@@ -595,9 +594,8 @@ class _LogsPageState extends State<LogsPage> {
       );
       if (saved == true && mounted) {
         widget.onLedgerChanged();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(success)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(success)));
         await _load(refresh: true);
       }
     } finally {

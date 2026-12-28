@@ -361,9 +361,8 @@ class _CategoryPickerSheetState extends State<CategoryPickerSheet> {
     );
     if (created == null || !mounted) return;
     widget.onCreated?.call(created);
-    Navigator.of(
-      context,
-    ).pop((id: created.id, name: created.name, cleared: false));
+    Navigator.of(context)
+        .pop((id: created.id, name: created.name, cleared: false));
   }
 
   @override
@@ -414,9 +413,9 @@ class _CategoryPickerSheetState extends State<CategoryPickerSheet> {
             trailing: widget.selectedId == null
                 ? Icon(Icons.check_rounded, color: colors.primary)
                 : null,
-            onTap: () => Navigator.of(
-              context,
-            ).pop((id: null, name: null, cleared: true)),
+            onTap: () =>
+                Navigator.of(context)
+                    .pop((id: null, name: null, cleared: true)),
           ),
           if (widget.repository != null)
             ListTile(
@@ -467,9 +466,9 @@ class _CategoryPickerSheetState extends State<CategoryPickerSheet> {
                     trailing: selected
                         ? Icon(Icons.check_rounded, color: colors.primary)
                         : null,
-                    onTap: () => Navigator.of(
-                      context,
-                    ).pop((id: cat.id, name: cat.name, cleared: false)),
+                    onTap: () =>
+                        Navigator.of(context)
+                            .pop((id: cat.id, name: cat.name, cleared: false)),
                   );
                 },
               ),

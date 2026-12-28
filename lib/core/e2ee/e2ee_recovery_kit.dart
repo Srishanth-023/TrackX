@@ -33,9 +33,8 @@ Future<RecoveryKitData> loadRecoveryKitAssets({
   required String? accountEmail,
   required String uid,
 }) async {
-  final logo = (await rootBundle.load(
-    'assets/branding/trackx-mark.png',
-  )).buffer.asUint8List();
+  final logo = (await rootBundle.load('assets/branding/trackx-mark.png')).buffer
+      .asUint8List();
   final font = await rootBundle.load('assets/fonts/Inter-Variable.ttf');
   return RecoveryKitData(
     recoveryKeyFormatted: recoveryKeyFormatted,

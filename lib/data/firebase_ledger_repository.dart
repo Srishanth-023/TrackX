@@ -2218,9 +2218,8 @@ class FirebaseLedgerRepository
     int revision,
   ) async {
     try {
-      final latest = (await _requests.read(
-        () => wallet.get(_server),
-      )).data()?['revision'];
+      final latest = (await _requests.read(() => wallet.get(_server)))
+          .data()?['revision'];
       return latest is int && latest != revision;
     } on FirestoreFailure {
       return false;

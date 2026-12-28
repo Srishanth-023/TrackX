@@ -177,137 +177,134 @@ void main() {
       expect(e1.ciphertextBase64, isNot(e2.ciphertextBase64));
     });
 
-    test(
-      'fails closed on corrupted ciphertext, tag, wrong key, and AAD substitution',
-      () async {
-        final keyring = E2eeKeyring(
-          uid: 'uid_alice',
-          deviceId: 'dv_${'a1' * 12}',
-          activeKeyVersion: 1,
-          masterKeysByVersion: {1: crypto.generateMasterKey()},
-          crypto: crypto,
-        );
-        final codec = E2eeDocumentCodec(crypto: crypto);
-        final doc = await codec.encryptDocument(
+    test('fails closed on corrupted ciphertext, tag, wrong key, and AAD substitution', () async {
+      final keyring = E2eeKeyring(
+        uid: 'uid_alice',
+        deviceId: 'dv_${'a1' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: crypto.generateMasterKey()},
+        crypto: crypto,
+      );
+      final codec = E2eeDocumentCodec(crypto: crypto);
+      final doc = await codec.encryptDocument(
+        keyring: keyring,
+        domain: E2eeDomain.ledger,
+        recordType: E2eeRecordType.transaction,
+        docId: '11' * 16,
+        payload: {'amountPaise': 125000, 'note': 'Dinner'},
+        binding: 'op_${'11' * 16}|rev:0',
+      );
+
+      // Valid open succeeds
+      final plain = await codec.decryptDocument(
+        keyring: keyring,
+        domain: E2eeDomain.ledger,
+        recordType: E2eeRecordType.transaction,
+        docId: '11' * 16,
+        data: doc,
+        binding: 'op_${'11' * 16}|rev:0',
+      );
+      expect(plain['amountPaise'], 125000);
+
+      // 1. Cross-document substitution
+      await expectLater(
+        () => codec.decryptDocument(
           keyring: keyring,
           domain: E2eeDomain.ledger,
           recordType: E2eeRecordType.transaction,
-          docId: '11' * 16,
-          payload: {'amountPaise': 125000, 'note': 'Dinner'},
+          docId: '22' * 16,
+          data: doc,
           binding: 'op_${'11' * 16}|rev:0',
-        );
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
 
-        // Valid open succeeds
-        final plain = await codec.decryptDocument(
+      // 2. Cross-recordType substitution
+      await expectLater(
+        () => codec.decryptDocument(
+          keyring: keyring,
+          domain: E2eeDomain.ledger,
+          recordType: E2eeRecordType.operation,
+          docId: '11' * 16,
+          data: doc,
+          binding: 'op_${'11' * 16}|rev:0',
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
+
+      // 3. Revision/binding rollback mismatch
+      await expectLater(
+        () => codec.decryptDocument(
           keyring: keyring,
           domain: E2eeDomain.ledger,
           recordType: E2eeRecordType.transaction,
           docId: '11' * 16,
           data: doc,
+          binding: 'op_${'11' * 16}|rev:1',
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
+
+      // 4. Cross-user ciphertext substitution
+      final bobKeyring = E2eeKeyring(
+        uid: 'uid_bob',
+        deviceId: 'dv_${'b2' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: keyring.masterKeyFor(1)},
+        crypto: crypto,
+      );
+      await expectLater(
+        () => codec.decryptDocument(
+          keyring: bobKeyring,
+          domain: E2eeDomain.ledger,
+          recordType: E2eeRecordType.transaction,
+          docId: '11' * 16,
+          data: doc,
           binding: 'op_${'11' * 16}|rev:0',
-        );
-        expect(plain['amountPaise'], 125000);
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
 
-        // 1. Cross-document substitution
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: keyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.transaction,
-            docId: '22' * 16,
-            data: doc,
-            binding: 'op_${'11' * 16}|rev:0',
+      // 5. Corrupted ciphertext byte
+      final badCt = base64Decode(doc['encryptedPayload'] as String);
+      badCt[0] ^= 0xFF;
+      final tamperedDoc = {...doc, 'encryptedPayload': base64Encode(badCt)};
+      await expectLater(
+        () => codec.decryptDocument(
+          keyring: keyring,
+          domain: E2eeDomain.ledger,
+          recordType: E2eeRecordType.transaction,
+          docId: '11' * 16,
+          data: tamperedDoc,
+          binding: 'op_${'11' * 16}|rev:0',
+        ),
+        throwsA(
+          isA<E2eeFailure>().having(
+            (e) => e.code,
+            'code',
+            E2eeFailureCode.authenticationFailed,
           ),
-          throwsA(isA<E2eeFailure>()),
-        );
+        ),
+      );
 
-        // 2. Cross-recordType substitution
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: keyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.operation,
-            docId: '11' * 16,
-            data: doc,
-            binding: 'op_${'11' * 16}|rev:0',
-          ),
-          throwsA(isA<E2eeFailure>()),
-        );
+      // 6. Corrupted authTag byte
+      final badTag = base64Decode(doc['authTag'] as String);
+      badTag[0] ^= 0x01;
+      await expectLater(
+        () => codec.decryptDocument(
+          keyring: keyring,
+          domain: E2eeDomain.ledger,
+          recordType: E2eeRecordType.transaction,
+          docId: '11' * 16,
+          data: {...doc, 'authTag': base64Encode(badTag)},
+          binding: 'op_${'11' * 16}|rev:0',
+        ),
+        throwsA(isA<E2eeFailure>()),
+      );
 
-        // 3. Revision/binding rollback mismatch
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: keyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.transaction,
-            docId: '11' * 16,
-            data: doc,
-            binding: 'op_${'11' * 16}|rev:1',
-          ),
-          throwsA(isA<E2eeFailure>()),
-        );
-
-        // 4. Cross-user ciphertext substitution
-        final bobKeyring = E2eeKeyring(
-          uid: 'uid_bob',
-          deviceId: 'dv_${'b2' * 12}',
-          activeKeyVersion: 1,
-          masterKeysByVersion: {1: keyring.masterKeyFor(1)},
-          crypto: crypto,
-        );
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: bobKeyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.transaction,
-            docId: '11' * 16,
-            data: doc,
-            binding: 'op_${'11' * 16}|rev:0',
-          ),
-          throwsA(isA<E2eeFailure>()),
-        );
-
-        // 5. Corrupted ciphertext byte
-        final badCt = base64Decode(doc['encryptedPayload'] as String);
-        badCt[0] ^= 0xFF;
-        final tamperedDoc = {...doc, 'encryptedPayload': base64Encode(badCt)};
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: keyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.transaction,
-            docId: '11' * 16,
-            data: tamperedDoc,
-            binding: 'op_${'11' * 16}|rev:0',
-          ),
-          throwsA(
-            isA<E2eeFailure>().having(
-              (e) => e.code,
-              'code',
-              E2eeFailureCode.authenticationFailed,
-            ),
-          ),
-        );
-
-        // 6. Corrupted authTag byte
-        final badTag = base64Decode(doc['authTag'] as String);
-        badTag[0] ^= 0x01;
-        await expectLater(
-          () => codec.decryptDocument(
-            keyring: keyring,
-            domain: E2eeDomain.ledger,
-            recordType: E2eeRecordType.transaction,
-            docId: '11' * 16,
-            data: {...doc, 'authTag': base64Encode(badTag)},
-            binding: 'op_${'11' * 16}|rev:0',
-          ),
-          throwsA(isA<E2eeFailure>()),
-        );
-
-        keyring.dispose();
-        bobKeyring.dispose();
-      },
-    );
+      keyring.dispose();
+      bobKeyring.dispose();
+    });
 
     test(
       'recovery key wrapping, wrong key failure, and key epoch rotation',
@@ -462,116 +459,113 @@ void main() {
       },
     );
 
-    test(
-      'Argon2id passphrase wrapping, cross-UID isolation, and pending recovery backup scrubbing',
-      () async {
-        final crypto = E2eeCryptoEngine();
-        final mek = Uint8List.fromList(List<int>.generate(32, (i) => 255 - i));
-        const params = PassphraseKdfParams();
+    test('Argon2id passphrase wrapping, cross-UID isolation, and pending recovery backup scrubbing', () async {
+      final crypto = E2eeCryptoEngine();
+      final mek = Uint8List.fromList(List<int>.generate(32, (i) => 255 - i));
+      const params = PassphraseKdfParams();
 
-        // Short passphrase rejected cleanly.
-        await expectLater(
-          () => crypto.wrapMekWithPassphrase(
-            passphrase: 'too-short',
-            masterKey: mek,
-            uid: 'uid_pass',
-            keyVersion: 1,
-            params: params,
-          ),
-          throwsA(
-            isA<E2eeFailure>().having(
-              (e) => e.code,
-              'code',
-              E2eeFailureCode.invalidFormat,
-            ),
-          ),
-        );
-
-        final passSlot = await crypto.wrapMekWithPassphrase(
-          passphrase: 'correct-horse-battery-staple-99',
+      // Short passphrase rejected cleanly.
+      await expectLater(
+        () => crypto.wrapMekWithPassphrase(
+          passphrase: 'too-short',
           masterKey: mek,
           uid: 'uid_pass',
           keyVersion: 1,
           params: params,
-        );
-        final unwrapped = await crypto.unwrapMekWithPassphrase(
-          passphrase: 'correct-horse-battery-staple-99',
+        ),
+        throwsA(
+          isA<E2eeFailure>().having(
+            (e) => e.code,
+            'code',
+            E2eeFailureCode.invalidFormat,
+          ),
+        ),
+      );
+
+      final passSlot = await crypto.wrapMekWithPassphrase(
+        passphrase: 'correct-horse-battery-staple-99',
+        masterKey: mek,
+        uid: 'uid_pass',
+        keyVersion: 1,
+        params: params,
+      );
+      final unwrapped = await crypto.unwrapMekWithPassphrase(
+        passphrase: 'correct-horse-battery-staple-99',
+        slot: passSlot,
+        uid: 'uid_pass',
+        params: params,
+      );
+      expect(unwrapped, mek);
+      zeroBytes(unwrapped);
+
+      // Wrong passphrase or cross-UID binding fails closed.
+      await expectLater(
+        () => crypto.unwrapMekWithPassphrase(
+          passphrase: 'wrong-horse-battery-staple-99',
           slot: passSlot,
           uid: 'uid_pass',
           params: params,
-        );
-        expect(unwrapped, mek);
-        zeroBytes(unwrapped);
-
-        // Wrong passphrase or cross-UID binding fails closed.
-        await expectLater(
-          () => crypto.unwrapMekWithPassphrase(
-            passphrase: 'wrong-horse-battery-staple-99',
-            slot: passSlot,
-            uid: 'uid_pass',
-            params: params,
+        ),
+        throwsA(
+          isA<E2eeFailure>().having(
+            (e) => e.code,
+            'code',
+            E2eeFailureCode.invalidKey,
           ),
-          throwsA(
-            isA<E2eeFailure>().having(
-              (e) => e.code,
-              'code',
-              E2eeFailureCode.invalidKey,
-            ),
+        ),
+      );
+      await expectLater(
+        () => crypto.unwrapMekWithPassphrase(
+          passphrase: 'correct-horse-battery-staple-99',
+          slot: passSlot,
+          uid: 'uid_attacker',
+          params: params,
+        ),
+        throwsA(
+          isA<E2eeFailure>().having(
+            (e) => e.code,
+            'code',
+            E2eeFailureCode.invalidKey,
           ),
-        );
-        await expectLater(
-          () => crypto.unwrapMekWithPassphrase(
-            passphrase: 'correct-horse-battery-staple-99',
-            slot: passSlot,
-            uid: 'uid_attacker',
-            params: params,
-          ),
-          throwsA(
-            isA<E2eeFailure>().having(
-              (e) => e.code,
-              'code',
-              E2eeFailureCode.invalidKey,
-            ),
-          ),
-        );
+        ),
+      );
 
-        // Session preserves sealed device key across lock() and scrubs pending recovery on confirmation.
-        final storage = InMemoryDeviceKeyStorage();
-        final session = E2eeSessionController(storage: storage, crypto: crypto);
-        final recFormatted = RecoveryKeyCodec.generateFormatted(Random(11));
-        final kr = E2eeKeyring(
-          uid: 'uid_pass',
-          deviceId: 'dv_${'d4' * 12}',
-          activeKeyVersion: 1,
-          masterKeysByVersion: {1: mek},
-          crypto: crypto,
-        );
-        await session.bindAccount('production', 'uid_pass', unlock: false);
-        await session.saveUnlockedKeyring(
-          'production',
-          'uid_pass',
-          kr,
-          recoveryBackedUp: false,
-          pendingRecoveryKey: recFormatted,
-        );
-        expect(session.hasPendingRecoveryBackup, isTrue);
-        expect(session.pendingRecoveryKey, recFormatted);
+      // Session preserves sealed device key across lock() and scrubs pending recovery on confirmation.
+      final storage = InMemoryDeviceKeyStorage();
+      final session = E2eeSessionController(storage: storage, crypto: crypto);
+      final recFormatted = RecoveryKeyCodec.generateFormatted(Random(11));
+      final kr = E2eeKeyring(
+        uid: 'uid_pass',
+        deviceId: 'dv_${'d4' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: mek},
+        crypto: crypto,
+      );
+      await session.bindAccount('production', 'uid_pass', unlock: false);
+      await session.saveUnlockedKeyring(
+        'production',
+        'uid_pass',
+        kr,
+        recoveryBackedUp: false,
+        pendingRecoveryKey: recFormatted,
+      );
+      expect(session.hasPendingRecoveryBackup, isTrue);
+      expect(session.pendingRecoveryKey, recFormatted);
 
-        session.lock();
-        expect(session.isUnlocked, isFalse);
-        expect(session.hasDeviceKeys, isTrue);
-        await session.unlockFromStorage();
-        expect(session.isUnlocked, isTrue);
-        expect(session.pendingRecoveryKey, recFormatted);
+      session.lock();
+      expect(session.isUnlocked, isFalse);
+      expect(session.hasDeviceKeys, isTrue);
+      await session.unlockFromStorage();
+      expect(session.isUnlocked, isTrue);
+      expect(session.pendingRecoveryKey, recFormatted);
 
-        await session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
-        expect(session.hasPendingRecoveryBackup, isFalse);
-        expect(session.pendingRecoveryKey, isNull);
+      await session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
+      expect(session.hasPendingRecoveryBackup, isFalse);
+      expect(session.pendingRecoveryKey, isNull);
 
-        await session.clearCurrentAccount();
-        expect(session.hasDeviceKeys, isFalse);
-        zeroBytes(mek);
-      },
-    );
+      await session.clearCurrentAccount();
+      expect(session.hasDeviceKeys, isFalse);
+      zeroBytes(mek);
+    });
   });
 }

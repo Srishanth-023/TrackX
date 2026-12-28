@@ -1,63 +1,33 @@
-# TrackX — E2EE Final Implementation Report
+# TrackX — E2EE Consolidated Report
 
-**Branch:** `feature/transparent-e2ee` (branched from verified `dev` `9ba673a`)  
-**Protected / Upstream Branches Untouched:** `main` (`e0f5625`), `dev` (`9ba673a`), `feature/end-to-end-encryption` (`fc94023`), `feature/ios-platform-support` (`a168c5c`)  
-**Status:** Transparent E2EE implementation, host tests (`208/208`), Firestore Rules (`33/33`), and APK/AAB isolation builds are verified on `feature/transparent-e2ee`; physical-USB device integration re-runs (`10BEAY0E8X00393`) are pending device `logcat`/unlock enablement before merging into `dev` or deploying to production.
-
----
-
-## 1. Executive Summary
-
-Building on the audited client-side **End-to-End Encryption (`schemaVersion: 3`)** engine (**AES-256-GCM**, **HKDF-SHA-256**, 256-bit Master Encryption Keys, **Android Keystore** device sealing, and **Firestore Security Rules**), `feature/transparent-e2ee` transforms TrackX's daily experience into **seamless, zero-friction, privacy-first protection**:
-
-1. **Zero-Friction Auto-Initialization (`A1`):** New users authenticate normally and land straight on Home while a unique 256-bit MEK, device authorization record, and 256-bit CSPRNG Recovery Key initialize transparently in the background—with no blocking cryptographic onboarding wizard.
-2. **Non-Blocking Recovery & Optional Argon2id Passphrase (`A1`):** A subtle Home banner and **Settings → Security → Data protection** surface inline Recovery Key backup, offline **Recovery Kit PDF** export, backup confirmation scrubbing, and an optional **`Argon2id` recovery passphrase** (`19,456 KiB`, `2` iterations, `2` lanes, `>=12` chars) for cross-device unlock.
-3. **Routine Sign-Out Key Preservation & Wipe Guards (`A2`):** Normal `Sign out` calls `E2eeSessionController.lock()`, scrubbing plaintext in-memory keys while retaining the hardware-sealed Android Keystore key scoped strictly by `(environmentScope, uid)`. Only explicit **Clear Local Data** (guarded by a mandatory **Recovery Warning** dialog), device revocation, or account deletion wipes sealed device keys.
-4. **Conditional Auto-Migration (`A3`):** Legacy (`v1`/`v2`) plaintext accounts defer irreversible `v3` migration until a verified recovery credential (Recovery Key backup or Argon2id passphrase) is established, then migrate safely and resume automatically if interrupted.
+**Development Branch:** `dev` (incorporating `feature/end-to-end-encryption` `22ac9d7` and `feature/transparent-e2ee` `c967cb1`)  
+**Protected Branches:** `main` (`e0f5625` — awaiting final owner approval), `feature/ios-platform-support` (`a168c5c` — untouched), `play-release` (`be03a0a` — untouched)  
+**Status:** All local host, Rules, security, build isolation, toolchain alignment (`Flutter 3.47.8` / `Dart 3.13.7`), and all **6 Android emulator integration suites (`10/10`)** pass on `dev`. Production Firebase deployment (`trackx-23`), `dev -> main` merge, and branch cleanup remain cleanly gated on owner approval and independent external review.
 
 ---
 
-## 2. Architecture & Component Summary
+## 1. End-to-End Encryption & Transparent UX Summary
 
-- **Cryptographic Core (`lib/core/e2ee/`):**
-  - `e2ee_crypto.dart`: `E2eeCryptoEngine`, `RecoveryKeyCodec`, `PassphraseKdfParams`, and `Argon2id` KEK wrapping (`derivePassphraseKek`, `wrapMekWithPassphrase`, `unwrapMekWithPassphrase`).
-  - `e2ee_session.dart`: `E2eeSessionController`, `DeviceKeyRecord` (`recoveryBackedUp`, `pendingRecoveryKey`, `passphraseConfigured`), `lock()`, `markRecoveryBackedUp()`, `setPassphraseConfigured()`.
-  - `e2ee_recovery_kit.dart`: Shared A4 Recovery Kit PDF & QR generator usable cleanly from `E2eeSettingsPage`.
-- **Cloud Repositories & Rules (`lib/data/`, `firestore.rules`):**
-  - `firebase_e2ee_repository.dart`: Auto-generates CSPRNG recovery entropy during `prepareNewKeyMaterial`, adds `authorizeWithRecoveryPassphrase`, `configureRecoveryPassphrase`, `removeRecoveryPassphrase`, and preserves/updates passphrase slots cleanly on key rotation and Recovery Key replacement.
-  - `firebase_account_setup_repository.dart`: Concurrent initialization race guard rejecting conflicting `recoveryKeyId`.
-  - `firestore.rules`: Strict `validPassphraseFields` validation on `users/{uid}/encryption/keyEnvelope` create/update.
-- **UX & Session Routing (`lib/features/`, `lib/app/`):**
-  - `session_gate.dart`: Removes blocking `E2eeOnboardingPage` from signup, auto-initializes encrypted accounts, resumes interrupted `migrating` locks, safely defers unbacked legacy `v1`/`v2` migration (`A3`), and supports `Recovery key` / `Passphrase` toggle in `E2eeDeviceUnlockPage`.
-  - `app_shell.dart` & `home_page.dart`: Separates `lock()` (Sign out) from `clearCurrentAccount()` (Clear Local Data), renders non-blocking `protectionBanner` on Home, and handles locked/missing-key `E2eeFailure` cleanly.
-  - `app_security_section.dart`, `e2ee_settings_page.dart`, `settings_page.dart`, `auth_landing.dart`: Unified **Data protection** entry, inline key/passphrase/device/upgrade controls, Recovery Warning dialog before wiping local keys, and clear Forgot Password encryption note.
+1. **Core Cryptographic Architecture (`lib/core/e2ee/`):** AES-256-GCM authenticated encryption, HKDF-SHA-256 epoch/domain key separation (`E2eeKeyring`), AAD binding (`uid`, `recordType`, `docId`, `schemaVersion`, `encryptionVersion`, `keyVersion`, `binding`), hardware/OS-backed `AndroidKeyStore` wrapping (`TrackXE2eeKeyStore.kt` in `noBackupFilesDir`), checksummed 256-bit Crockford Base32 Recovery Keys with A4 QR Recovery Kit PDFs, and optional **`Argon2id` recovery passphrase** (`19,456 KiB`, `2` iterations, `2` lanes, `>=12` chars).
+2. **Seamless Daily Experience:** New accounts initialize E2EE silently during signup/sign-in and land straight on Home. Ordinary **Sign out** calls `lock()` (wiping RAM while preserving Keystore-sealed credentials for same-device re-login); **Clear Local Data** warns when unbacked-up keys would be lost; **Settings → Security → Data protection** manages inline Recovery Key / Kit PDF backup, `Argon2id` passphrase, Authorized Devices, and key rotation.
+3. **Resumable Migration & Cloud Rules (`lib/data/e2ee_migration.dart`, `firestore.rules`):** Conditional migration defers `v1`/`v2 -> v3` upgrade until recovery backup exists, enforces `users/{uid}/encryption/migration` write locks, commits 20-doc batches, reconciles decrypted balances, blocks legacy writes/downgrades, and supports keyless deletion (`AccountDeletionOrchestrator`).
 
 ---
 
-## 3. Documentation Suite Updated
+## 2. Verification Summary (`dev`)
 
-- [E2EE_ARCHITECTURE.md](E2EE_ARCHITECTURE.md)
-- [ENCRYPTED_FIRESTORE_SCHEMA.md](ENCRYPTED_FIRESTORE_SCHEMA.md)
-- [KEY_MANAGEMENT.md](KEY_MANAGEMENT.md)
-- [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md)
-- [E2EE_MIGRATION_GUIDE.md](E2EE_MIGRATION_GUIDE.md)
-- [E2EE_THREAT_MODEL.md](E2EE_THREAT_MODEL.md)
-- [E2EE_KNOWN_LIMITATIONS.md](E2EE_KNOWN_LIMITATIONS.md)
-- [E2EE_ROLLOUT_PLAN.md](E2EE_ROLLOUT_PLAN.md)
-- [E2EE_SECURITY_AUDIT.md](E2EE_SECURITY_AUDIT.md)
-- [E2EE_TEST_REPORT.md](E2EE_TEST_REPORT.md)
-- [E2EE_PERFORMANCE_REPORT.md](E2EE_PERFORMANCE_REPORT.md)
-- [E2EE_IMPLEMENTATION_PROGRESS.md](E2EE_IMPLEMENTATION_PROGRESS.md)
+- **Toolchain & Advisories (`scripts/trackx-maintenance.ps1 -Advisories`):** `Flutter 3.47.8` / `Dart 3.13.7` aligned across local tooling, `pubspec.yaml`, `pubspec.lock`, `.github/workflows/{ci,production-release}.yml`, `README.md`, `FIREBASE_SETUP.md`, and `MAINTENANCE_GUIDE.md` without dependency upgrades; **0** of 62 Pub advisories; **0** high/critical npm advisories.
+- **Format & Static Analysis:** `dart format --output=none --set-exit-if-changed lib test integration_test` + `flutter analyze --no-pub` (0 issues).
+- **Host Unit & Widget Tests (`flutter test --no-pub`):** **208 / 208 passed**.
+- **Firestore Security Rules (`npm --prefix rules-tests run test:emulator`):** **33 / 33 passed** (including `v1`/`v2` coexistence, `v3` atomic coupling, `passphraseKdf`/`passphraseSlots` rules, migration lock, and keyless deletion).
+- **Android Emulator Integration Suites (`Pixel_10` / `emulator-5554`, `--flavor dev`):** **10 / 10 passed** across all 6 files ([E2EE_TEST_REPORT.md](E2EE_TEST_REPORT.md)).
+- **Build Isolation (`scripts/trackx-build.ps1`):** Verified mock APK (`trackx-testing-v0.2.0-alpha.1+2-mock-3c1ba8952f6a.apk`) and unsigned Production APK (`25,289,489` bytes) + AAB (`26,490,098` bytes) with zero mock/emulator markers.
 
 ---
 
-## 4. Verification Summary & Next Gate
+## 3. Remaining Production Gates
 
-- **Verified on current `feature/transparent-e2ee` state:**
-  - `dart format --output=none --set-exit-if-changed .` (clean across 146 Dart files)
-  - `flutter analyze --no-pub` (0 issues)
-  - `flutter test --no-pub` (**208 / 208 passed**, including `Argon2id` crypto/performance benchmarks and transparent E2EE widget suites)
-  - `npm --prefix rules-tests run test:emulator` (**33 / 33 passed**)
-  - Testing Mock APK (`trackx-testing-v0.2.0-alpha.1+2-mock-3c1ba8952f6a.apk`) & Production Unsigned Isolation APK (`25,289,489 bytes`) + AAB (`26,490,098 bytes`) passed
-- **Pending Verification Gate:**
-  - Re-execute the 6 Android integration suites (`--flavor dev`, `com.srishanth.trackx.testing`) on the unlocked USB device once `adb logcat` output is enabled on `10BEAY0E8X00393` (Play Store `com.srishanth.trackx` preserved untouched), followed by independent security review and owner approval before merging `feature/transparent-e2ee` -> `dev` -> `main`.
+1. **Hosted CI (`origin/dev`):** Push `dev` and verify `TrackX Testing Stream CI` finishes green with `Flutter 3.47.8`.
+2. **External Review & Cloud Staging:** Independent external security audit ([E2EE_SECURITY_AUDIT.md](E2EE_SECURITY_AUDIT.md)) and dedicated cloud staging project (`TRACKX_STAGING_PROJECT_ID`) smoke check remain open if desired prior to production.
+3. **Production Firebase (`trackx-23`) Approval:** Deploy updated [firestore.rules](file:///d:/Dev/Projects/Expense%20Tracker/TrackX/firestore.rules) and [firestore.indexes.json](file:///d:/Dev/Projects/Expense%20Tracker/TrackX/firestore.indexes.json) (adding `debtRepayments(debtId, occurredYm)` and `reminderOccurrences(reminderId, createdAt)`) **only with explicit owner approval** and strictly before releasing the `main` E2EE build ([E2EE_ROLLOUT_PLAN.md](E2EE_ROLLOUT_PLAN.md)).
+4. **Final Merge & Branch Cleanup:** Merge `dev -> main` and safely remove `feature/end-to-end-encryption` and `feature/transparent-e2ee` only after all above gates complete.

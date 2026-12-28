@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../../app/trackx_theme.dart';
 import '../../core/format_rupees.dart';
 import '../../core/reporting_time.dart';
@@ -138,8 +139,7 @@ class _StatementImportPageState extends State<StatementImportPage> {
           .toList();
       if (eligible.isEmpty) {
         setState(
-          () => _status =
-              'All reviewed rows match existing transactions. Nothing imported.',
+          () => _status = 'All reviewed rows match existing transactions. Nothing imported.',
         );
         return;
       }
@@ -206,8 +206,7 @@ class _StatementImportPageState extends State<StatementImportPage> {
     } on Exception {
       if (mounted) {
         setState(
-          () => _status =
-              'Duplicate checking failed. No import was started. Try again when connected.',
+          () => _status = 'Duplicate checking failed. No import was started. Try again when connected.',
         );
       }
     } finally {

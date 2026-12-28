@@ -7,6 +7,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:trackx/main.dart' as app;
 
+Future<void> _waitForAppReady(WidgetTester tester) async {
+  await tester.pumpAndSettle();
+  for (var i = 0; i < 250; i++) {
+    await tester.pump(const Duration(milliseconds: 40));
+    if (find.text('Welcome back.').evaluate().isNotEmpty ||
+        find.widgetWithText(TextButton, 'Skip for now').evaluate().isNotEmpty ||
+        find
+            .widgetWithText(NavigationDestination, 'Settings')
+            .evaluate()
+            .isNotEmpty ||
+        find
+            .widgetWithText(TextButton, 'Create account')
+            .evaluate()
+            .isNotEmpty) {
+      break;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+  }
+  await tester.pumpAndSettle();
+}
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   // The tests explicitly pump UI transitions while hosted work runs separately.
@@ -142,7 +163,7 @@ void main() {
       }
 
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
       expect(Firebase.apps, isEmpty);
       await skipSecuritySetupIfShown();
       if (find.text('Welcome back.').evaluate().isEmpty) {
@@ -259,7 +280,7 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox());
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
       // Active user's dark theme and last selected tab (Settings) restore cleanly.
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
@@ -375,7 +396,7 @@ void main() {
       }
 
       app.main();
-      await tester.pumpAndSettle();
+      await _waitForAppReady(tester);
 
       final skipPrompt = find.widgetWithText(TextButton, 'Skip for now');
       for (var i = 0; i < 3 && skipPrompt.evaluate().isNotEmpty; i++) {

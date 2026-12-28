@@ -513,9 +513,8 @@ class _HomePageState extends State<HomePage> {
     if (!mounted || saved != true) return;
     widget.onLedgerChanged?.call();
     setState(() => _saved = false);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Transaction reversed.')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Transaction reversed.')));
     await _refresh();
   }
 
@@ -602,9 +601,7 @@ class _HomePageState extends State<HomePage> {
                           E2eeFailure(:final message) => message,
                           _ => 'Balances are unavailable.',
                         },
-                        detail: balance == null
-                            ? null
-                            : 'Showing your last confirmed balances. Refresh to continue recording.',
+                        detail: balance == null ? null : 'Showing your last confirmed balances. Refresh to continue recording.',
                         action: FilledButton.tonal(
                           onPressed: _refresh,
                           child: const Text('Try again'),
@@ -937,8 +934,7 @@ class _HomePageState extends State<HomePage> {
                           return const FinanceState(
                             icon: Icons.receipt_long_outlined,
                             title: 'No recent transactions',
-                            detail:
-                                'Use Credit to record your first transaction. Saved activity will appear here.',
+                            detail: 'Use Credit to record your first transaction. Saved activity will appear here.',
                           );
                         }
                         return FinancePanel(

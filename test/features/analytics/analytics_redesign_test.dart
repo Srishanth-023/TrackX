@@ -112,180 +112,177 @@ LedgerEntry _entry({
 );
 
 void main() {
-  test(
-    'buildAnalyticsDetailReport reconciles integer-paise category totals, previous comparisons, and internal transfer exclusions',
-    () {
-      final now = DateTime.utc(2026, 12, 8, 12, 0);
-      final window = reportWindow(ReportPeriod.monthly, now);
-      final prevWindow = reportWindow(
-        ReportPeriod.monthly,
-        shiftReport(ReportPeriod.monthly, now, -1),
-      );
+  test('buildAnalyticsDetailReport reconciles integer-paise category totals, previous comparisons, and internal transfer exclusions', () {
+    final now = DateTime.utc(2026, 12, 8, 12, 0);
+    final window = reportWindow(ReportPeriod.monthly, now);
+    final prevWindow = reportWindow(
+      ReportPeriod.monthly,
+      shiftReport(ReportPeriod.monthly, now, -1),
+    );
 
-      final customArchived = TransactionCategory(
-        id: 'cat_u_archivedcafe',
-        kind: CategoryKind.debit,
-        name: 'Old Cafe',
-        icon: CategoryIcon.coffee,
-        color: CategoryColor.amber,
-        sortOrder: 99,
-        archived: true,
-      );
-      final registry = CategoryRegistry([
-        ...DefaultCategoryCatalog.allDefaults,
-        customArchived,
-      ]);
+    final customArchived = TransactionCategory(
+      id: 'cat_u_archivedcafe',
+      kind: CategoryKind.debit,
+      name: 'Old Cafe',
+      icon: CategoryIcon.coffee,
+      color: CategoryColor.amber,
+      sortOrder: 99,
+      archived: true,
+    );
+    final registry = CategoryRegistry([
+      ...DefaultCategoryCatalog.allDefaults,
+      customArchived,
+    ]);
 
-      final entries = <LedgerEntry>[
-        _entry(
-          id: 'c1',
-          kind: EntryKind.credit,
-          paise: 100000,
-          walletId: 'dw_bank',
-          categoryId: 'cat_cr_salary',
-          categoryNameSnapshot: 'Salary',
-          occurredAt: window.start.add(const Duration(days: 1)),
-        ),
-        _entry(
-          id: 'c2',
-          kind: EntryKind.credit,
-          paise: 25000,
-          walletId: 'cash',
-          occurredAt: window.start.add(const Duration(days: 2)),
-        ),
-        _entry(
-          id: 'd1',
-          kind: EntryKind.debit,
-          paise: 40000,
-          walletId: 'dw_bank',
-          categoryId: 'cat_db_food',
-          categoryNameSnapshot: 'Food',
-          occurredAt: window.start.add(const Duration(days: 2)),
-        ),
-        _entry(
-          id: 'd2',
-          kind: EntryKind.debit,
-          paise: 15000,
-          walletId: 'cash',
-          categoryId: customArchived.id,
-          categoryNameSnapshot: 'Old Cafe',
-          occurredAt: window.start.add(const Duration(days: 3)),
-        ),
-        _entry(
-          id: 'd3',
-          kind: EntryKind.debit,
-          paise: 5000,
-          walletId: 'cash',
-          reversedByEntryId: 'r3',
-          categoryId: 'cat_db_food',
-          categoryNameSnapshot: 'Food',
-          occurredAt: window.start.add(const Duration(days: 4)),
-        ),
-        _entry(
-          id: 'r3',
-          kind: EntryKind.reversal,
-          paise: 5000,
-          walletId: 'cash',
-          adjustmentDirection: 1,
-          reversesEntryId: 'd3',
-          occurredAt: window.start.add(const Duration(days: 4, hours: 1)),
-        ),
-        _entry(
-          id: 't1',
-          kind: EntryKind.transfer,
-          paise: 30000,
-          walletId: 'dw_bank',
-          destinationId: 'cash',
-          occurredAt: window.start.add(const Duration(days: 5)),
-        ),
-      ];
+    final entries = <LedgerEntry>[
+      _entry(
+        id: 'c1',
+        kind: EntryKind.credit,
+        paise: 100000,
+        walletId: 'dw_bank',
+        categoryId: 'cat_cr_salary',
+        categoryNameSnapshot: 'Salary',
+        occurredAt: window.start.add(const Duration(days: 1)),
+      ),
+      _entry(
+        id: 'c2',
+        kind: EntryKind.credit,
+        paise: 25000,
+        walletId: 'cash',
+        occurredAt: window.start.add(const Duration(days: 2)),
+      ),
+      _entry(
+        id: 'd1',
+        kind: EntryKind.debit,
+        paise: 40000,
+        walletId: 'dw_bank',
+        categoryId: 'cat_db_food',
+        categoryNameSnapshot: 'Food',
+        occurredAt: window.start.add(const Duration(days: 2)),
+      ),
+      _entry(
+        id: 'd2',
+        kind: EntryKind.debit,
+        paise: 15000,
+        walletId: 'cash',
+        categoryId: customArchived.id,
+        categoryNameSnapshot: 'Old Cafe',
+        occurredAt: window.start.add(const Duration(days: 3)),
+      ),
+      _entry(
+        id: 'd3',
+        kind: EntryKind.debit,
+        paise: 5000,
+        walletId: 'cash',
+        reversedByEntryId: 'r3',
+        categoryId: 'cat_db_food',
+        categoryNameSnapshot: 'Food',
+        occurredAt: window.start.add(const Duration(days: 4)),
+      ),
+      _entry(
+        id: 'r3',
+        kind: EntryKind.reversal,
+        paise: 5000,
+        walletId: 'cash',
+        adjustmentDirection: 1,
+        reversesEntryId: 'd3',
+        occurredAt: window.start.add(const Duration(days: 4, hours: 1)),
+      ),
+      _entry(
+        id: 't1',
+        kind: EntryKind.transfer,
+        paise: 30000,
+        walletId: 'dw_bank',
+        destinationId: 'cash',
+        occurredAt: window.start.add(const Duration(days: 5)),
+      ),
+    ];
 
-      final prevEntries = <LedgerEntry>[
-        _entry(
-          id: 'pc1',
-          kind: EntryKind.credit,
-          paise: 100000,
-          walletId: 'dw_bank',
-          categoryId: 'cat_cr_salary',
-          occurredAt: prevWindow.start.add(const Duration(days: 2)),
-        ),
-        _entry(
-          id: 'pd1',
-          kind: EntryKind.debit,
-          paise: 50000,
-          walletId: 'cash',
-          categoryId: 'cat_db_food',
-          occurredAt: prevWindow.start.add(const Duration(days: 3)),
-        ),
-      ];
+    final prevEntries = <LedgerEntry>[
+      _entry(
+        id: 'pc1',
+        kind: EntryKind.credit,
+        paise: 100000,
+        walletId: 'dw_bank',
+        categoryId: 'cat_cr_salary',
+        occurredAt: prevWindow.start.add(const Duration(days: 2)),
+      ),
+      _entry(
+        id: 'pd1',
+        kind: EntryKind.debit,
+        paise: 50000,
+        walletId: 'cash',
+        categoryId: 'cat_db_food',
+        occurredAt: prevWindow.start.add(const Duration(days: 3)),
+      ),
+    ];
 
-      final report = buildAnalyticsDetailReport(
-        ReportPeriod.monthly,
-        window,
-        entries,
-        previousEntries: prevEntries,
-        previousWindow: prevWindow,
-        categories: registry,
-        balance: const WalletBalance(
-          cashPaise: 50000,
-          schemaVersion: 2,
-          digitalWallets: [
-            DigitalWalletAccount(
-              id: 'dw_bank',
-              name: 'SBI',
-              balancePaise: 150000,
-            ),
-          ],
-        ),
-      );
+    final report = buildAnalyticsDetailReport(
+      ReportPeriod.monthly,
+      window,
+      entries,
+      previousEntries: prevEntries,
+      previousWindow: prevWindow,
+      categories: registry,
+      balance: const WalletBalance(
+        cashPaise: 50000,
+        schemaVersion: 2,
+        digitalWallets: [
+          DigitalWalletAccount(
+            id: 'dw_bank',
+            name: 'SBI',
+            balancePaise: 150000,
+          ),
+        ],
+      ),
+    );
 
-      // Internal transfer excluded from credit & debit totals.
-      expect(report.creditSummary.totalPaise, 125000);
-      expect(report.creditSummary.count, 2);
-      expect(report.debitSummary.totalPaise, 55000); // reversed d3 excluded
-      expect(report.debitSummary.count, 2);
+    // Internal transfer excluded from credit & debit totals.
+    expect(report.creditSummary.totalPaise, 125000);
+    expect(report.creditSummary.count, 2);
+    expect(report.debitSummary.totalPaise, 55000); // reversed d3 excluded
+    expect(report.debitSummary.count, 2);
 
-      // Category sums reconcile exactly with Credit and Debit totals.
-      final creditCatSum = report.creditSummary.categoryBreakdown.fold<int>(
-        0,
-        (sum, c) => sum + c.totalPaise,
-      );
-      final debitCatSum = report.debitSummary.categoryBreakdown.fold<int>(
-        0,
-        (sum, c) => sum + c.totalPaise,
-      );
-      expect(creditCatSum, report.creditSummary.totalPaise);
-      expect(debitCatSum, report.debitSummary.totalPaise);
+    // Category sums reconcile exactly with Credit and Debit totals.
+    final creditCatSum = report.creditSummary.categoryBreakdown.fold<int>(
+      0,
+      (sum, c) => sum + c.totalPaise,
+    );
+    final debitCatSum = report.debitSummary.categoryBreakdown.fold<int>(
+      0,
+      (sum, c) => sum + c.totalPaise,
+    );
+    expect(creditCatSum, report.creditSummary.totalPaise);
+    expect(debitCatSum, report.debitSummary.totalPaise);
 
-      // Uncategorized credit and archived debit appear accurately.
-      expect(
-        report.creditSummary.categoryBreakdown.any(
-          (c) => c.isUncategorized && c.totalPaise == 25000,
-        ),
-        isTrue,
-      );
-      expect(
-        report.debitSummary.categoryBreakdown.any(
-          (c) => c.archived && c.name == 'Old Cafe' && c.totalPaise == 15000,
-        ),
-        isTrue,
-      );
+    // Uncategorized credit and archived debit appear accurately.
+    expect(
+      report.creditSummary.categoryBreakdown.any(
+        (c) => c.isUncategorized && c.totalPaise == 25000,
+      ),
+      isTrue,
+    );
+    expect(
+      report.debitSummary.categoryBreakdown.any(
+        (c) => c.archived && c.name == 'Old Cafe' && c.totalPaise == 15000,
+      ),
+      isTrue,
+    );
 
-      // Previous comparison delta: 125000 vs 100000 -> +25%
-      expect(
-        report.creditSummary.previousComparison?.hasSufficientPreviousData,
-        isTrue,
-      );
-      expect(
-        report.creditSummary.previousComparison?.percentChange,
-        closeTo(25.0, 0.01),
-      );
+    // Previous comparison delta: 125000 vs 100000 -> +25%
+    expect(
+      report.creditSummary.previousComparison?.hasSufficientPreviousData,
+      isTrue,
+    );
+    expect(
+      report.creditSummary.previousComparison?.percentChange,
+      closeTo(25.0, 0.01),
+    );
 
-      // Accounts summary preserves transfer count & balance breakdown.
-      expect(report.internalTransferCount, 1);
-      expect(report.internalTransferVolumePaise, 30000);
-    },
-  );
+    // Accounts summary preserves transfer count & balance breakdown.
+    expect(report.internalTransferCount, 1);
+    expect(report.internalTransferVolumePaise, 30000);
+  });
 
   testWidgets(
     'AnalyticsPage navigates across Overview, Credit, Debit, and Accounts views and opens filtered Logs',

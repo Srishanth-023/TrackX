@@ -174,9 +174,9 @@ class _NotificationSettingsState extends State<NotificationSettings>
   bool _on(String key) => _prefs?[key] == true;
   int _number(String key) => _prefs?[key] as int? ?? 0;
 
-  void _feedback(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _feedback(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _save(String key, Object value) async {
     if (_saving) return;
@@ -319,8 +319,7 @@ class _NotificationSettingsState extends State<NotificationSettings>
                     'enabled',
                     'Enable notifications',
                     master: true,
-                    subtitle:
-                        'Allow TrackX to send the reminders and alerts you choose.',
+                    subtitle: 'Allow TrackX to send the reminders and alerts you choose.',
                   ),
                   ListTile(
                     leading: const Icon(Icons.notifications_outlined),

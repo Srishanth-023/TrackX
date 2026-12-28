@@ -241,9 +241,9 @@ class GenericStatementParser implements StatementParser {
           amount = incoming;
         }
         final narration = names.indexWhere(
-          (name) => RegExp(
-            r'^(description|narration|particulars|details)$',
-          ).hasMatch(name),
+          (name) =>
+              RegExp(r'^(description|narration|particulars|details)$')
+                  .hasMatch(name),
         );
         if (narration >= 0) remaining = cells[narration];
       }
@@ -322,9 +322,8 @@ class GenericStatementParser implements StatementParser {
   }
 
   static DateTime? _parseDate(String value) {
-    final monthFirst = RegExp(
-      r'^([a-zA-Z]+) +(\d{1,2}),? +(\d{4})$',
-    ).firstMatch(value);
+    final monthFirst = RegExp(r'^([a-zA-Z]+) +(\d{1,2}),? +(\d{4})$')
+        .firstMatch(value);
     final normalized = monthFirst == null
         ? value
         : '${monthFirst[2]} ${monthFirst[1]} ${monthFirst[3]}';

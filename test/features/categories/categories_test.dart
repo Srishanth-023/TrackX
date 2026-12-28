@@ -80,250 +80,242 @@ void main() {
     },
   );
 
-  test(
-    'category validation rejects reserved Uncategorized and same-kind duplicates',
-    () async {
-      final setup = await _openMockAccount();
-      final repo = setup.workspace.categoriesFor(setup.uid);
+  test('category validation rejects reserved Uncategorized and same-kind duplicates', () async {
+    final setup = await _openMockAccount();
+    final repo = setup.workspace.categoriesFor(setup.uid);
 
-      expect(
-        validateCategoryName(
-          'Uncategorized',
-          kind: CategoryKind.debit,
-          existing: const [],
-        ),
-        isNotNull,
-      );
-      expect(
-        validateCategoryName(
-          'uncategorized',
-          kind: CategoryKind.credit,
-          existing: const [],
-        ),
-        isNotNull,
-      );
-
-      final created = await repo.createCategory(
+    expect(
+      validateCategoryName(
+        'Uncategorized',
         kind: CategoryKind.debit,
-        name: 'Coffee Beans',
-        icon: CategoryIcon.coffee,
-        color: CategoryColor.amber,
-      );
-      expect(created.id.startsWith('cat_u_'), isTrue);
-
-      await expectLater(
-        repo.createCategory(
-          kind: CategoryKind.debit,
-          name: 'coffee beans',
-          icon: CategoryIcon.coffee,
-          color: CategoryColor.amber,
-        ),
-        throwsA(isA<CategoryFailure>()),
-      );
-
-      // Same name on Credit side is isolated cleanly.
-      final creditCreated = await repo.createCategory(
+        existing: const [],
+      ),
+      isNotNull,
+    );
+    expect(
+      validateCategoryName(
+        'uncategorized',
         kind: CategoryKind.credit,
-        name: 'Coffee Beans',
-        icon: CategoryIcon.coffee,
-        color: CategoryColor.emerald,
-      );
-      expect(creditCreated.kind, CategoryKind.credit);
+        existing: const [],
+      ),
+      isNotNull,
+    );
 
-      // Archiving preserves uniqueness against duplicate creation.
-      final archived = await repo.archiveCategory(created.id);
-      expect(archived.archived, isTrue);
-      await expectLater(
-        repo.createCategory(
-          kind: CategoryKind.debit,
-          name: 'Coffee Beans',
-          icon: CategoryIcon.coffee,
-          color: CategoryColor.amber,
-        ),
-        throwsA(isA<CategoryFailure>()),
-      );
+    final created = await repo.createCategory(
+      kind: CategoryKind.debit,
+      name: 'Coffee Beans',
+      icon: CategoryIcon.coffee,
+      color: CategoryColor.amber,
+    );
+    expect(created.id.startsWith('cat_u_'), isTrue);
 
-      final restored = await repo.restoreCategory(created.id);
-      expect(restored.archived, isFalse);
-    },
-  );
-
-  test(
-    'categories integrate into ledger edits, reversals, reminders, exports, and persistence',
-    () async {
-      final storage = _MemoryStorage();
-      final workspace = await MockWorkspace.open(storage);
-      final uid = await workspace.createAccount(
-        'flow@example.test',
-        'TrackX@1234',
-      );
-      await workspace.initialize(uid, ProfileDraft('flow', 'Flow'));
-
-      final cats = workspace.categoriesFor(uid);
-      final custom = await cats.createCategory(
+    await expectLater(
+      repo.createCategory(
         kind: CategoryKind.debit,
-        name: 'Bakery',
-        icon: CategoryIcon.food,
-        color: CategoryColor.rose,
-      );
-      await cats.updateCategory(
-        id: custom.id,
-        name: 'Artisan Bakery',
+        name: 'coffee beans',
         icon: CategoryIcon.coffee,
         color: CategoryColor.amber,
-      );
+      ),
+      throwsA(isA<CategoryFailure>()),
+    );
 
-      final ledger = workspace.ledgerFor(uid);
-      final now = DateTime.now();
-      await ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.credit,
-          wallet: WalletKind.cash,
-          amountPaise: 50000,
-          note: 'Salary bonus',
-          categoryId: 'cat_cr_salary',
-          categoryNameSnapshot: 'Salary',
-          occurredAt: now.subtract(const Duration(minutes: 20)),
-        ),
-      );
+    // Same name on Credit side is isolated cleanly.
+    final creditCreated = await repo.createCategory(
+      kind: CategoryKind.credit,
+      name: 'Coffee Beans',
+      icon: CategoryIcon.coffee,
+      color: CategoryColor.emerald,
+    );
+    expect(creditCreated.kind, CategoryKind.credit);
 
-      final debitOp = LedgerIntent.newOperationId();
-      await ledger.commit(
-        LedgerIntent(
-          operationId: debitOp,
-          kind: EntryKind.debit,
-          wallet: WalletKind.cash,
-          amountPaise: 12000,
-          note: 'Morning bread',
-          categoryId: custom.id,
-          categoryNameSnapshot: 'Artisan Bakery',
-          occurredAt: now.subtract(const Duration(minutes: 10)),
-        ),
-      );
+    // Archiving preserves uniqueness against duplicate creation.
+    final archived = await repo.archiveCategory(created.id);
+    expect(archived.archived, isTrue);
+    await expectLater(
+      repo.createCategory(
+        kind: CategoryKind.debit,
+        name: 'Coffee Beans',
+        icon: CategoryIcon.coffee,
+        color: CategoryColor.amber,
+      ),
+      throwsA(isA<CategoryFailure>()),
+    );
 
-      // Uncategorized historical/optional debit stays null.
-      await ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.debit,
-          wallet: WalletKind.cash,
-          amountPaise: 5000,
-          note: 'Misc',
-          occurredAt: now.subtract(const Duration(minutes: 5)),
-        ),
-      );
+    final restored = await repo.restoreCategory(created.id);
+    expect(restored.archived, isFalse);
+  });
 
-      var entries = (await ledger.fetchPage(limit: 20)).entries;
-      final debitEntry = entries.firstWhere((e) => e.id == debitOp);
-      expect(debitEntry.categoryId, custom.id);
-      expect(debitEntry.categoryNameSnapshot, 'Artisan Bakery');
+  test('categories integrate into ledger edits, reversals, reminders, exports, and persistence', () async {
+    final storage = _MemoryStorage();
+    final workspace = await MockWorkspace.open(storage);
+    final uid = await workspace.createAccount(
+      'flow@example.test',
+      'TrackX@1234',
+    );
+    await workspace.initialize(uid, ProfileDraft('flow', 'Flow'));
 
-      // Archive custom category: historical transaction keeps snapshot and reference.
-      await cats.archiveCategory(custom.id);
-      entries = (await ledger.fetchPage(limit: 20)).entries;
-      expect(entries.firstWhere((e) => e.id == debitOp).categoryId, custom.id);
+    final cats = workspace.categoriesFor(uid);
+    final custom = await cats.createCategory(
+      kind: CategoryKind.debit,
+      name: 'Bakery',
+      icon: CategoryIcon.food,
+      color: CategoryColor.rose,
+    );
+    await cats.updateCategory(
+      id: custom.id,
+      name: 'Artisan Bakery',
+      icon: CategoryIcon.coffee,
+      color: CategoryColor.amber,
+    );
 
-      // Reversal preserves original categoryId & snapshot.
-      await ledger.commit(LedgerIntent.reverse(debitEntry));
-      entries = (await ledger.fetchPage(limit: 20)).entries;
-      final reversal = entries.firstWhere((e) => e.reversesEntryId == debitOp);
-      expect(reversal.categoryId, custom.id);
-      expect(reversal.categoryNameSnapshot, 'Artisan Bakery');
+    final ledger = workspace.ledgerFor(uid);
+    final now = DateTime.now();
+    await ledger.commit(
+      LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.credit,
+        wallet: WalletKind.cash,
+        amountPaise: 50000,
+        note: 'Salary bonus',
+        categoryId: 'cat_cr_salary',
+        categoryNameSnapshot: 'Salary',
+        occurredAt: now.subtract(const Duration(minutes: 20)),
+      ),
+    );
 
-      // Editing another debit without category change, then intentionally clearing category.
-      final uncatEntry = entries.firstWhere((e) => e.note == 'Misc');
-      await ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.debit,
-          walletId: uncatEntry.walletId,
-          amountPaise: 5500,
-          note: 'Misc updated',
-          occurredAt: uncatEntry.occurredAt,
-          entryId: uncatEntry.id,
-          expectedRevision: uncatEntry.revision,
-          categoryId: 'cat_db_food',
-          categoryNameSnapshot: 'Food',
-        ),
-      );
-      final editedWithCat = (await ledger.fetchPage(
-        limit: 20,
-      )).entries.firstWhere((e) => e.id == uncatEntry.id);
-      expect(editedWithCat.categoryId, 'cat_db_food');
+    final debitOp = LedgerIntent.newOperationId();
+    await ledger.commit(
+      LedgerIntent(
+        operationId: debitOp,
+        kind: EntryKind.debit,
+        wallet: WalletKind.cash,
+        amountPaise: 12000,
+        note: 'Morning bread',
+        categoryId: custom.id,
+        categoryNameSnapshot: 'Artisan Bakery',
+        occurredAt: now.subtract(const Duration(minutes: 10)),
+      ),
+    );
 
-      await ledger.commit(
-        LedgerIntent(
-          operationId: LedgerIntent.newOperationId(),
-          kind: EntryKind.debit,
-          walletId: editedWithCat.walletId,
-          amountPaise: 5500,
-          note: 'Misc cleared',
-          occurredAt: editedWithCat.occurredAt,
-          entryId: editedWithCat.id,
-          expectedRevision: editedWithCat.revision,
-          categoryCleared: true,
-        ),
-      );
-      final cleared = (await ledger.fetchPage(
-        limit: 20,
-      )).entries.firstWhere((e) => e.id == uncatEntry.id);
-      expect(cleared.categoryId, isNull);
-      expect(cleared.categoryNameSnapshot, isNull);
+    // Uncategorized historical/optional debit stays null.
+    await ledger.commit(
+      LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.debit,
+        wallet: WalletKind.cash,
+        amountPaise: 5000,
+        note: 'Misc',
+        occurredAt: now.subtract(const Duration(minutes: 5)),
+      ),
+    );
 
-      // Reminder saves optional defaultDebitCategoryId across reopen.
-      final reminders = workspace.remindersFor(uid);
-      final reminder = FinancialReminder(
-        id: 'rm_${LedgerIntent.newOperationId().substring(0, 24)}',
-        title: 'Coffee Club',
-        category: ReminderCategory.subscription,
-        amountPaise: 80000,
-        walletId: defaultDigitalWalletId,
-        frequency: RecurrenceFrequency.monthly,
-        interval: 1,
-        startDay: '2026-12-01',
-        timeMinutes: 540,
-        monthEndPolicy: MonthEndPolicy.lastValidDay,
-        advanceDays: 0,
-        snoozeMinutes: 15,
-        note: 'Beans subscription',
-        defaultDebitCategoryId: custom.id,
-        defaultDebitCategoryNameSnapshot: 'Artisan Bakery',
-      );
-      await reminders.saveReminder(reminder);
-      final savedReminders = await reminders.fetchReminders();
-      expect(savedReminders.single.defaultDebitCategoryId, custom.id);
+    var entries = (await ledger.fetchPage(limit: 20)).entries;
+    final debitEntry = entries.firstWhere((e) => e.id == debitOp);
+    expect(debitEntry.categoryId, custom.id);
+    expect(debitEntry.categoryNameSnapshot, 'Artisan Bakery');
 
-      // Export CSV and JSON carry category details.
-      final export = workspace.exportFor(uid);
-      final csvText = utf8.decode(
-        await export.report(csv: true, appVersion: '1.0.2+12'),
-      );
-      expect(csvText, contains('category_id,category'));
-      expect(csvText, contains('Artisan Bakery'));
-      expect(csvText, contains('Salary'));
+    // Archive custom category: historical transaction keeps snapshot and reference.
+    await cats.archiveCategory(custom.id);
+    entries = (await ledger.fetchPage(limit: 20)).entries;
+    expect(entries.firstWhere((e) => e.id == debitOp).categoryId, custom.id);
 
-      final jsonText = utf8.decode(
-        await export.report(csv: false, appVersion: '1.0.2+12'),
-      );
-      final decoded = jsonDecode(jsonText) as Map<String, dynamic>;
-      final txs = (decoded['transactions'] as List<dynamic>)
-          .cast<Map<String, dynamic>>();
-      expect(txs.any((tx) => tx['categoryId'] == custom.id), isTrue);
-      expect(txs.any((tx) => tx['categoryName'] == 'Salary'), isTrue);
+    // Reversal preserves original categoryId & snapshot.
+    await ledger.commit(LedgerIntent.reverse(debitEntry));
+    entries = (await ledger.fetchPage(limit: 20)).entries;
+    final reversal = entries.firstWhere((e) => e.reversesEntryId == debitOp);
+    expect(reversal.categoryId, custom.id);
+    expect(reversal.categoryNameSnapshot, 'Artisan Bakery');
 
-      final backupJson = utf8.decode(await export.backup('1.0.2+12'));
-      final backupDecoded = jsonDecode(backupJson) as Map<String, dynamic>;
-      expect(backupDecoded['categories'], isNotEmpty);
+    // Editing another debit without category change, then intentionally clearing category.
+    final uncatEntry = entries.firstWhere((e) => e.note == 'Misc');
+    await ledger.commit(
+      LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.debit,
+        walletId: uncatEntry.walletId,
+        amountPaise: 5500,
+        note: 'Misc updated',
+        occurredAt: uncatEntry.occurredAt,
+        entryId: uncatEntry.id,
+        expectedRevision: uncatEntry.revision,
+        categoryId: 'cat_db_food',
+        categoryNameSnapshot: 'Food',
+      ),
+    );
+    final editedWithCat = (await ledger.fetchPage(limit: 20)).entries
+        .firstWhere((e) => e.id == uncatEntry.id);
+    expect(editedWithCat.categoryId, 'cat_db_food');
 
-      // Persist & reopen workspace cleanly.
-      final reopened = await MockWorkspace.open(storage);
-      final persistedCats = await reopened
-          .categoriesFor(uid)
-          .fetchCategories(includeArchived: true);
-      expect(persistedCats.any((c) => c.id == custom.id && c.archived), isTrue);
-    },
-  );
+    await ledger.commit(
+      LedgerIntent(
+        operationId: LedgerIntent.newOperationId(),
+        kind: EntryKind.debit,
+        walletId: editedWithCat.walletId,
+        amountPaise: 5500,
+        note: 'Misc cleared',
+        occurredAt: editedWithCat.occurredAt,
+        entryId: editedWithCat.id,
+        expectedRevision: editedWithCat.revision,
+        categoryCleared: true,
+      ),
+    );
+    final cleared = (await ledger.fetchPage(limit: 20)).entries
+        .firstWhere((e) => e.id == uncatEntry.id);
+    expect(cleared.categoryId, isNull);
+    expect(cleared.categoryNameSnapshot, isNull);
+
+    // Reminder saves optional defaultDebitCategoryId across reopen.
+    final reminders = workspace.remindersFor(uid);
+    final reminder = FinancialReminder(
+      id: 'rm_${LedgerIntent.newOperationId().substring(0, 24)}',
+      title: 'Coffee Club',
+      category: ReminderCategory.subscription,
+      amountPaise: 80000,
+      walletId: defaultDigitalWalletId,
+      frequency: RecurrenceFrequency.monthly,
+      interval: 1,
+      startDay: '2026-12-01',
+      timeMinutes: 540,
+      monthEndPolicy: MonthEndPolicy.lastValidDay,
+      advanceDays: 0,
+      snoozeMinutes: 15,
+      note: 'Beans subscription',
+      defaultDebitCategoryId: custom.id,
+      defaultDebitCategoryNameSnapshot: 'Artisan Bakery',
+    );
+    await reminders.saveReminder(reminder);
+    final savedReminders = await reminders.fetchReminders();
+    expect(savedReminders.single.defaultDebitCategoryId, custom.id);
+
+    // Export CSV and JSON carry category details.
+    final export = workspace.exportFor(uid);
+    final csvText = utf8.decode(
+      await export.report(csv: true, appVersion: '1.0.2+12'),
+    );
+    expect(csvText, contains('category_id,category'));
+    expect(csvText, contains('Artisan Bakery'));
+    expect(csvText, contains('Salary'));
+
+    final jsonText = utf8.decode(
+      await export.report(csv: false, appVersion: '1.0.2+12'),
+    );
+    final decoded = jsonDecode(jsonText) as Map<String, dynamic>;
+    final txs = (decoded['transactions'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    expect(txs.any((tx) => tx['categoryId'] == custom.id), isTrue);
+    expect(txs.any((tx) => tx['categoryName'] == 'Salary'), isTrue);
+
+    final backupJson = utf8.decode(await export.backup('1.0.2+12'));
+    final backupDecoded = jsonDecode(backupJson) as Map<String, dynamic>;
+    expect(backupDecoded['categories'], isNotEmpty);
+
+    // Persist & reopen workspace cleanly.
+    final reopened = await MockWorkspace.open(storage);
+    final persistedCats = await reopened
+        .categoriesFor(uid)
+        .fetchCategories(includeArchived: true);
+    expect(persistedCats.any((c) => c.id == custom.id && c.archived), isTrue);
+  });
 
   testWidgets(
     'ManageCategoriesPage creates, searches, archives, and restores categories',

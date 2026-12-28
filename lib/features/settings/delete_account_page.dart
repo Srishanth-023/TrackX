@@ -202,8 +202,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
         _goTo(_DeleteStep.firebaseReauth);
       } else if (outcome == BiometricPromptOutcome.lockedOut) {
         setState(
-          () => _error =
-              'Biometric verification is temporarily locked. Use your PIN instead.',
+          () => _error = 'Biometric verification is temporarily locked. Use your PIN instead.',
         );
       } else if (outcome == BiometricPromptOutcome.unavailable) {
         setState(
@@ -246,8 +245,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
     } on Exception {
       if (mounted) {
         setState(
-          () => _error =
-              'Could not verify your account password. Check your connection and try again.',
+          () => _error = 'Could not verify your account password. Check your connection and try again.',
         );
       }
     } finally {

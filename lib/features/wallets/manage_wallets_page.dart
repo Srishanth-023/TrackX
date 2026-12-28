@@ -589,8 +589,7 @@ class _ManageWalletsPageState extends State<ManageWalletsPage> {
                     const SizedBox(height: TrackXSpace.l),
                     FinanceHeading(
                       'Archived wallets (${balance.archivedWallets.length})',
-                      description:
-                          'Historical transactions and analytics stay searchable cleanly.',
+                      description: 'Historical transactions and analytics stay searchable cleanly.',
                     ),
                     const SizedBox(height: TrackXSpace.s),
                     for (final w in balance.archivedWallets) ...[
@@ -712,8 +711,7 @@ class _WalletEditorSheetState extends State<_WalletEditorSheet> {
                 decoration: const InputDecoration(
                   labelText: 'Opening balance',
                   prefixText: '₹ ',
-                  helperText:
-                      'Defaults to ₹0.00. Nonzero balances are recorded as an auditable adjustment.',
+                  helperText: 'Defaults to ₹0.00. Nonzero balances are recorded as an auditable adjustment.',
                   helperMaxLines: 3,
                 ),
                 validator: (v) {

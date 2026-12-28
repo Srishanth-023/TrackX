@@ -383,8 +383,7 @@ class _AccountGateState extends State<_AccountGate> {
             OnboardingFailure(:final message) ||
             FirestoreFailure(:final message) ||
             E2eeFailure(:final message) => message,
-            _ =>
-              'TrackX couldn’t load your profile. Check your connection and try again.',
+            _ => 'TrackX couldn’t load your profile. Check your connection and try again.',
           },
           onRetry: () {
             final ready = _loadGate();
@@ -479,8 +478,7 @@ class _ProfileSetupState extends State<_ProfileSetup> {
     } on FirestoreFailure catch (failure) {
       error = failure.message;
     } on Exception {
-      error =
-          'TrackX couldn’t save your profile. Check your connection and try again.';
+      error = 'TrackX couldn’t save your profile. Check your connection and try again.';
     } finally {
       if (mounted) {
         setState(() {

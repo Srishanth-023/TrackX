@@ -90,8 +90,7 @@ class _E2eeDeviceUnlockPageState extends State<E2eeDeviceUnlockPage> {
     } on Exception {
       if (mounted) {
         setState(
-          () => _error =
-              'TrackX could not unlock your encrypted data. Check your recovery credentials and connection.',
+          () => _error = 'TrackX could not unlock your encrypted data. Check your recovery credentials and connection.',
         );
       }
     } finally {

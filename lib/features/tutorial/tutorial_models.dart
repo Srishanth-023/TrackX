@@ -207,8 +207,7 @@ abstract final class TutorialCatalog {
       const TutorialStepDefinition(
         id: TutorialStepId.welcome,
         title: 'Welcome to TrackX',
-        description:
-            'Your money. Your clarity.\nTrack, organize and understand your finances with TrackX.',
+        description: 'Your money. Your clarity.\nTrack, organize and understand your finances with TrackX.',
       ),
       const TutorialStepDefinition(
         id: TutorialStepId.balance,
@@ -222,8 +221,7 @@ abstract final class TutorialCatalog {
       TutorialStepDefinition(
         id: TutorialStepId.wallets,
         title: 'Organize your wallets',
-        description:
-            'Keep cash and digital money separate. Balances are manually tracked, not synced from banks.',
+        description: 'Keep cash and digital money separate. Balances are manually tracked, not synced from banks.',
         tabIndex: 0,
         targetId: TutorialTargetId.walletsSection,
         secondaryNote: multiWallet
@@ -250,16 +248,14 @@ abstract final class TutorialCatalog {
             'Spent money? Record the amount, select the wallet and add a note.',
         tabIndex: 0,
         targetId: TutorialTargetId.debitButton,
-        secondaryNote:
-            'Made a mistake? Use the Undo action right after saving to reverse it.',
+        secondaryNote: 'Made a mistake? Use the Undo action right after saving to reverse it.',
         interactionHint: 'Tap Debit to practice an expense and see Undo.',
         practiceActionLabel: 'Try Debit',
       ),
       const TutorialStepDefinition(
         id: TutorialStepId.transfer,
         title: 'Transferring money',
-        description:
-            'Move money between your wallets without changing your total available balance.',
+        description: 'Move money between your wallets without changing your total available balance.',
         tabIndex: 0,
         targetId: TutorialTargetId.transferButton,
         interactionHint: 'Tap Transfer to move funds between Cash and Digital.',
@@ -269,8 +265,7 @@ abstract final class TutorialCatalog {
         const TutorialStepDefinition(
           id: TutorialStepId.debt,
           title: 'Tracking money lent',
-          description:
-              'Lent money to someone? Keep track of what you’re owed and record full or partial repayments.',
+          description: 'Lent money to someone? Keep track of what you’re owed and record full or partial repayments.',
           tabIndex: 0,
           targetId: TutorialTargetId.debtAndReceiveSection,
           interactionHint: 'Tap Debt to explore lent records and repayments.',
@@ -279,8 +274,7 @@ abstract final class TutorialCatalog {
       TutorialStepDefinition(
         id: TutorialStepId.analytics,
         title: 'Understanding Analytics',
-        description:
-            'Understand where your money goes and how your finances change over time.',
+        description: 'Understand where your money goes and how your finances change over time.',
         tabIndex: 1,
         targetId: TutorialTargetId.analyticsPeriodSelector,
         secondaryNote: multiWallet
@@ -295,8 +289,7 @@ abstract final class TutorialCatalog {
             'Review, search, filter and manage your financial history.',
         tabIndex: 2,
         targetId: TutorialTargetId.logsHistory,
-        interactionHint:
-            'Tap any entry to inspect details or use Edit / Reverse corrections.',
+        interactionHint: 'Tap any entry to inspect details or use Edit / Reverse corrections.',
       ),
       TutorialStepDefinition(
         id: TutorialStepId.settings,
@@ -321,8 +314,7 @@ abstract final class TutorialCatalog {
       title: 'Wallets & balances',
       subtitle: 'Cash, Digital wallets, and manual adjustments',
       icon: Icons.account_balance_wallet_outlined,
-      summary:
-          'TrackX separates physical Cash from up to five Digital wallets so every rupee is accounted for.',
+      summary: 'TrackX separates physical Cash from up to five Digital wallets so every rupee is accounted for.',
       points: [
         'Balances are manually tracked—TrackX never connects directly to bank accounts.',
         'Tap the Edit icon on any wallet card to record an exact balance adjustment.',
@@ -334,8 +326,7 @@ abstract final class TutorialCatalog {
       title: 'Credits & Debits',
       subtitle: 'Fast income and expense recording',
       icon: Icons.swap_vert_rounded,
-      summary:
-          'Record money coming in with Credit and money going out with Debit from the Home dashboard.',
+      summary: 'Record money coming in with Credit and money going out with Debit from the Home dashboard.',
       points: [
         'Choose the target wallet, an optional category, and a note for easier search and analytics later.',
         'Create custom Credit or Debit categories anytime in Manage Categories or right from the selector.',
@@ -347,8 +338,7 @@ abstract final class TutorialCatalog {
       title: 'Transfers',
       subtitle: 'Move money between wallets',
       icon: Icons.swap_horiz_rounded,
-      summary:
-          'Transfers move funds between Cash and Digital wallets without changing your Total Available balance.',
+      summary: 'Transfers move funds between Cash and Digital wallets without changing your Total Available balance.',
       points: [
         'Great for ATM withdrawals, cash deposits, or moving funds between UPI and bank accounts.',
         'Transfers appear in Logs with source and destination wallets.',
@@ -371,8 +361,7 @@ abstract final class TutorialCatalog {
       title: 'Analytics & Logs',
       subtitle: 'Cash flow trends and transaction history',
       icon: Icons.bar_chart_rounded,
-      summary:
-          'Monitor spending habits in Analytics and audit individual entries in Logs.',
+      summary: 'Monitor spending habits in Analytics and audit individual entries in Logs.',
       points: [
         'Explore Overview, Credit, Debit, and Accounts views across General, Daily, Weekly, Monthly, and Yearly periods.',
         'Tap category bars or wallet rows in Analytics to jump directly to filtered Logs.',
@@ -384,8 +373,7 @@ abstract final class TutorialCatalog {
       title: 'Notifications & SIP reminders',
       subtitle: 'Stay ahead of recurring debits',
       icon: Icons.event_repeat_outlined,
-      summary:
-          'Set reminders for SIPs, EMIs, subscriptions, and daily expense check-ins.',
+      summary: 'Set reminders for SIPs, EMIs, subscriptions, and daily expense check-ins.',
       points: [
         'Create custom recurring reminders with prefilled amount, wallet, and note.',
         'Tap a reminder notification to open a prefilled Debit entry in one step.',
@@ -396,8 +384,7 @@ abstract final class TutorialCatalog {
       title: 'Security',
       subtitle: 'PIN lock, biometrics, and privacy',
       icon: Icons.shield_outlined,
-      summary:
-          'Protect your financial records on your device with a 6-digit PIN and biometric unlock.',
+      summary: 'Protect your financial records on your device with a 6-digit PIN and biometric unlock.',
       points: [
         'Configure auto-lock timing and hide app previews in the recent apps switcher.',
         'Use the eye icon on Home to mask balances when sharing your screen.',
@@ -408,8 +395,7 @@ abstract final class TutorialCatalog {
       title: 'Export & backup',
       subtitle: 'Reports and encrypted archives',
       icon: Icons.file_download_outlined,
-      summary:
-          'Export your financial records for personal review or create an encrypted backup.',
+      summary: 'Export your financial records for personal review or create an encrypted backup.',
       points: [
         'Generate CSV/JSON transaction reports for any date range.',
         'Create passphrase-protected encrypted backups and restore them safely when needed.',
@@ -429,8 +415,7 @@ abstract final class TutorialCatalog {
     ),
     QuickStartItem(
       title: 'Undo a mistake',
-      steps:
-          'Tap Undo on the confirmation bar, or open Logs → Tap entry → Reverse.',
+      steps: 'Tap Undo on the confirmation bar, or open Logs → Tap entry → Reverse.',
       icon: Icons.undo_rounded,
     ),
     QuickStartItem(
@@ -440,8 +425,7 @@ abstract final class TutorialCatalog {
     ),
     QuickStartItem(
       title: 'Track lent money',
-      steps:
-          'Home → Debt → Add record, or tap Money to receive to record repayments.',
+      steps: 'Home → Debt → Add record, or tap Money to receive to record repayments.',
       icon: Icons.handshake_outlined,
     ),
     QuickStartItem(

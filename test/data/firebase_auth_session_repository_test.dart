@@ -32,28 +32,25 @@ class _StalledFirebaseAuth implements FirebaseAuth {
 }
 
 void main() {
-  test(
-    'stalled auth operations time out with an OnboardingFailure instead of loading forever',
-    () async {
-      final repo = FirebaseAuthSessionRepository(
-        _StalledFirebaseAuth(),
-        requestTimeout: const Duration(milliseconds: 25),
-      );
-      final timedOut = throwsA(
-        isA<OnboardingFailure>().having(
-          (failure) => failure.message,
-          'message',
-          contains('timed out'),
-        ),
-      );
+  test('stalled auth operations time out with an OnboardingFailure instead of loading forever', () async {
+    final repo = FirebaseAuthSessionRepository(
+      _StalledFirebaseAuth(),
+      requestTimeout: const Duration(milliseconds: 25),
+    );
+    final timedOut = throwsA(
+      isA<OnboardingFailure>().having(
+        (failure) => failure.message,
+        'message',
+        contains('timed out'),
+      ),
+    );
 
-      await expectLater(repo.signIn('anish@example.com', 'secret12'), timedOut);
-      await expectLater(
-        repo.createAccount('anish@example.com', 'secret12'),
-        timedOut,
-      );
-      await expectLater(repo.sendPasswordReset('anish@example.com'), timedOut);
-      await expectLater(repo.signOut(), timedOut);
-    },
-  );
+    await expectLater(repo.signIn('anish@example.com', 'secret12'), timedOut);
+    await expectLater(
+      repo.createAccount('anish@example.com', 'secret12'),
+      timedOut,
+    );
+    await expectLater(repo.sendPasswordReset('anish@example.com'), timedOut);
+    await expectLater(repo.signOut(), timedOut);
+  });
 }

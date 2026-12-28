@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show rootBundle;
+
 import '../../core/reporting_time.dart';
 import 'transaction_pdf.dart';
 
@@ -157,9 +158,8 @@ class FinancialExport {
                 ? uncategorizedCategoryName
                 : categoryRegistry.byId(categoryId)?.name ?? categoryId}',
         generatedAt: DateTime.now(),
-        logo: (await rootBundle.load(
-          'assets/branding/trackx-mark.png',
-        )).buffer.asUint8List(),
+        logo: (await rootBundle.load('assets/branding/trackx-mark.png')).buffer
+            .asUint8List(),
         font: await rootBundle.load('assets/fonts/Inter-Variable.ttf'),
         fallbackFonts: [
           await rootBundle.load('assets/fonts/NotoSansDevanagari-Variable.ttf'),

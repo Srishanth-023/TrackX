@@ -144,9 +144,9 @@ class FirebaseAccountSetupRepository implements AccountSetupRepository {
       schemaVersion: 1,
     );
 
-    final envelopeRef = _profile(
-      uid,
-    ).collection('encryption').doc('keyEnvelope');
+    final envelopeRef = _profile(uid)
+        .collection('encryption')
+        .doc('keyEnvelope');
     final deviceRef = _profile(uid).collection('devices').doc(keyring.deviceId);
 
     await _requests.run(
@@ -364,9 +364,8 @@ class _FirebaseHomeRepository implements WalletRepository, ProfileRepository {
 
   @override
   Future<String?> readNickname() => _requests.read(() async {
-    final data = (await _profile.get(
-      const GetOptions(source: Source.server),
-    )).data();
+    final data = (await _profile.get(const GetOptions(source: Source.server)))
+        .data();
     if (data?['schemaVersion'] == e2eeSchemaVersion) {
       final keyring = _e2ee?.keyring;
       if (keyring == null || keyring.isDisposed || keyring.uid != _uid) {

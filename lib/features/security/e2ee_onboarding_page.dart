@@ -28,8 +28,7 @@ class E2eeOnboardingPage extends StatefulWidget {
     required this.uid,
     this.email,
     this.title = 'Secure your financial data',
-    this.subtitle =
-        'TrackX encrypts your balances, transactions, and notes on this device before syncing.',
+    this.subtitle = 'TrackX encrypts your balances, transactions, and notes on this device before syncing.',
     this.confirmButtonLabel = 'Activate encryption',
     required this.onComplete,
     this.onSignOut,

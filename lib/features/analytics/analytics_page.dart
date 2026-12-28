@@ -1242,8 +1242,7 @@ class _AccountsSection extends StatelessWidget {
         const SizedBox(height: TrackXSpace.l),
         const FinanceHeading(
           'Period activity by wallet',
-          description:
-              'External credits, debits, and net cash flow (distinct from current balance)',
+          description: 'External credits, debits, and net cash flow (distinct from current balance)',
         ),
         const SizedBox(height: TrackXSpace.s),
         if (detail.accountStats.isEmpty)
@@ -1330,8 +1329,7 @@ class _AccountsSection extends StatelessWidget {
           const SizedBox(height: TrackXSpace.l),
           const FinanceHeading(
             'Individual wallet balance trend',
-            description:
-                'Available when today falls inside the selected reporting period',
+            description: 'Available when today falls inside the selected reporting period',
           ),
           const SizedBox(height: TrackXSpace.s),
           SingleChildScrollView(
@@ -1888,9 +1886,9 @@ class _AnalyticsCategoryFilterSheetState
               trailing: widget.selectedId == uncategorizedCategoryId
                   ? const Icon(Icons.check)
                   : null,
-              onTap: () => Navigator.of(
-                context,
-              ).pop((categoryId: uncategorizedCategoryId)),
+              onTap: () =>
+                  Navigator.of(context)
+                      .pop((categoryId: uncategorizedCategoryId)),
             ),
           ],
           ConstrainedBox(

@@ -82,8 +82,7 @@ class _CreditDebitBarChartState extends State<CreditDebitBarChart> {
     final palette = TrackXColors.of(context);
     final highest = _highest;
     return Semantics(
-      label:
-          'Cash flow chart. Credit and debit amounts are available by interval below.',
+      label: 'Cash flow chart. Credit and debit amounts are available by interval below.',
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = max(constraints.maxWidth, buckets.length * 32.0);
@@ -238,8 +237,7 @@ class BalanceTrendCard extends StatelessWidget {
       return FinanceState(
         icon: Icons.show_chart_rounded,
         title: 'Balance trend unavailable for this period.',
-        detail:
-            'Historical balance trend is shown for the active reporting period.',
+        detail: 'Historical balance trend is shown for the active reporting period.',
       );
     }
 
@@ -558,8 +556,7 @@ class SpendingByMethodCard extends StatelessWidget {
       return FinanceState(
         icon: Icons.payments_outlined,
         title: 'No spending in this period.',
-        detail:
-            'Debits from Cash or Digital appear here. Transfers and adjustments are excluded.',
+        detail: 'Debits from Cash or Digital appear here. Transfers and adjustments are excluded.',
         action: onRecordTransaction == null
             ? null
             : TextButton(
@@ -890,8 +887,7 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
       return FinanceState(
         icon: Icons.bar_chart_rounded,
         title: 'No wallet comparison activity yet.',
-        detail:
-            'Credits and debits per wallet appear here once recorded in this period.',
+        detail: 'Credits and debits per wallet appear here once recorded in this period.',
         action: widget.onRecordTransaction == null
             ? null
             : TextButton(
@@ -1619,8 +1615,7 @@ class WalletBalanceTrendCard extends StatelessWidget {
       return const FinanceState(
         icon: Icons.show_chart_rounded,
         title: 'Insufficient current-period points for wallet trend.',
-        detail:
-            'Historical balance trends appear only for active wallets when today falls inside the selected reporting period.',
+        detail: 'Historical balance trends appear only for active wallets when today falls inside the selected reporting period.',
       );
     }
     var low = points.first.totalPaise;
@@ -1670,9 +1665,8 @@ class WalletBalanceTrendCard extends StatelessWidget {
                     for (final s in spots)
                       LineTooltipItem(
                         '$walletLabel · ${label(points[s.spotIndex].timestamp)}\n${formatRupees(points[s.spotIndex].totalPaise)}',
-                        TrackXTypography.financial(
-                          theme.textTheme.labelSmall!,
-                        ).copyWith(color: Colors.white),
+                        TrackXTypography.financial(theme.textTheme.labelSmall!)
+                            .copyWith(color: Colors.white),
                       ),
                   ],
                 ),

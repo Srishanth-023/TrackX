@@ -136,80 +136,17 @@ class _FakeSessions implements AuthSessionRepository {
 }
 
 void main() {
-  test(
-    'AccountDeletionOrchestrator orders lock -> bounded batches -> verify -> roots -> unlock -> local -> auth',
-    () async {
-      final repo = _SpyDeletionRepo(
-        counts: {'transactions': 250, 'categories': 3, 'debts': 2},
-      );
-      final sessions = _FakeSessions('secret');
-      final checkpoints = InMemoryDeletionCheckpointStore();
-      var localErased = false;
-      final orchestrator = AccountDeletionOrchestrator(
-        repository: repo,
-        sessions: sessions,
-        cleanup: LocalAccountCleanup(
-          clearSecurity: () async {},
-          clearNotificationsAndReminders: () async {},
-          clearPendingLedger: () async {},
-          clearRecoveryState: () async {},
-          clearTutorialProgress: () async {},
-          setLocalDeletionPending: (v) =>
-              checkpoints.setDeletionPending('emulator', 'u1', v),
-          isLocalDeletionPending: () =>
-              checkpoints.isDeletionPending('emulator', 'u1'),
-        ),
-      );
-      final cleanupWithFlag = LocalAccountCleanup(
-        clearSecurity: () async => localErased = true,
-        clearNotificationsAndReminders: () async {},
-        clearPendingLedger: () async {},
-        clearRecoveryState: () async {},
-        clearTutorialProgress: () async {},
-        setLocalDeletionPending: (v) =>
-            checkpoints.setDeletionPending('emulator', 'u1', v),
-        isLocalDeletionPending: () =>
-            checkpoints.isDeletionPending('emulator', 'u1'),
-      );
-
-      final stages = <AccountDeletionStage>[];
-      await AccountDeletionOrchestrator(
-        repository: repo,
-        sessions: sessions,
-        cleanup: cleanupWithFlag,
-      ).execute(onProgress: (p) => stages.add(p.stage));
-
-      expect(orchestrator, isNotNull);
-      expect(repo.lockActivated, isTrue);
-      expect(repo.rootDeleted, isTrue);
-      expect(repo.lockCleared, isTrue);
-      expect(localErased, isTrue);
-      expect(sessions.deleted, isTrue);
-      expect(await checkpoints.isDeletionPending('emulator', 'u1'), isFalse);
-      expect(stages.last, AccountDeletionStage.completed);
-      expect(
-        stages.indexOf(AccountDeletionStage.cleaningLocalState),
-        lessThan(stages.indexOf(AccountDeletionStage.clearingDeletionLock)),
-      );
-
-      // Three batches for 250 transactions (100, 100, 50) + empty check batch.
-      expect(repo.log.where((e) => e == 'batch:transactions').length, 4);
-      expect(repo.log.indexOf('lock'), lessThan(repo.log.indexOf('verify')));
-      expect(repo.log.indexOf('verify'), lessThan(repo.log.indexOf('roots')));
-      expect(repo.log.indexOf('roots'), lessThan(repo.log.indexOf('unlock')));
-    },
-  );
-
-  test(
-    'interrupted deletion retains lock & sentinel, does not delete auth, and resumes cleanly',
-    () async {
-      final repo = _SpyDeletionRepo(
-        counts: {'transactions': 5, 'categories': 2},
-        failCollectionOnAttempt: 'categories',
-      );
-      final sessions = _FakeSessions('secret');
-      final checkpoints = InMemoryDeletionCheckpointStore();
-      final cleanup = LocalAccountCleanup(
+  test('AccountDeletionOrchestrator orders lock -> bounded batches -> verify -> roots -> unlock -> local -> auth', () async {
+    final repo = _SpyDeletionRepo(
+      counts: {'transactions': 250, 'categories': 3, 'debts': 2},
+    );
+    final sessions = _FakeSessions('secret');
+    final checkpoints = InMemoryDeletionCheckpointStore();
+    var localErased = false;
+    final orchestrator = AccountDeletionOrchestrator(
+      repository: repo,
+      sessions: sessions,
+      cleanup: LocalAccountCleanup(
         clearSecurity: () async {},
         clearNotificationsAndReminders: () async {},
         clearPendingLedger: () async {},
@@ -219,27 +156,84 @@ void main() {
             checkpoints.setDeletionPending('emulator', 'u1', v),
         isLocalDeletionPending: () =>
             checkpoints.isDeletionPending('emulator', 'u1'),
-      );
-      final orchestrator = AccountDeletionOrchestrator(
-        repository: repo,
-        sessions: sessions,
-        cleanup: cleanup,
-      );
+      ),
+    );
+    final cleanupWithFlag = LocalAccountCleanup(
+      clearSecurity: () async => localErased = true,
+      clearNotificationsAndReminders: () async {},
+      clearPendingLedger: () async {},
+      clearRecoveryState: () async {},
+      clearTutorialProgress: () async {},
+      setLocalDeletionPending: (v) =>
+          checkpoints.setDeletionPending('emulator', 'u1', v),
+      isLocalDeletionPending: () =>
+          checkpoints.isDeletionPending('emulator', 'u1'),
+    );
 
-      await expectLater(
-        orchestrator.execute(onProgress: (_) {}),
-        throwsA(isA<AccountDeletionFailure>()),
-      );
-      expect(sessions.deleted, isFalse);
-      expect(repo.pending, isTrue);
-      expect(await checkpoints.isDeletionPending('emulator', 'u1'), isTrue);
+    final stages = <AccountDeletionStage>[];
+    await AccountDeletionOrchestrator(
+      repository: repo,
+      sessions: sessions,
+      cleanup: cleanupWithFlag,
+    ).execute(onProgress: (p) => stages.add(p.stage));
 
-      await orchestrator.execute(onProgress: (_) {});
-      expect(sessions.deleted, isTrue);
-      expect(repo.pending, isFalse);
-      expect(await checkpoints.isDeletionPending('emulator', 'u1'), isFalse);
-    },
-  );
+    expect(orchestrator, isNotNull);
+    expect(repo.lockActivated, isTrue);
+    expect(repo.rootDeleted, isTrue);
+    expect(repo.lockCleared, isTrue);
+    expect(localErased, isTrue);
+    expect(sessions.deleted, isTrue);
+    expect(await checkpoints.isDeletionPending('emulator', 'u1'), isFalse);
+    expect(stages.last, AccountDeletionStage.completed);
+    expect(
+      stages.indexOf(AccountDeletionStage.cleaningLocalState),
+      lessThan(stages.indexOf(AccountDeletionStage.clearingDeletionLock)),
+    );
+
+    // Three batches for 250 transactions (100, 100, 50) + empty check batch.
+    expect(repo.log.where((e) => e == 'batch:transactions').length, 4);
+    expect(repo.log.indexOf('lock'), lessThan(repo.log.indexOf('verify')));
+    expect(repo.log.indexOf('verify'), lessThan(repo.log.indexOf('roots')));
+    expect(repo.log.indexOf('roots'), lessThan(repo.log.indexOf('unlock')));
+  });
+
+  test('interrupted deletion retains lock & sentinel, does not delete auth, and resumes cleanly', () async {
+    final repo = _SpyDeletionRepo(
+      counts: {'transactions': 5, 'categories': 2},
+      failCollectionOnAttempt: 'categories',
+    );
+    final sessions = _FakeSessions('secret');
+    final checkpoints = InMemoryDeletionCheckpointStore();
+    final cleanup = LocalAccountCleanup(
+      clearSecurity: () async {},
+      clearNotificationsAndReminders: () async {},
+      clearPendingLedger: () async {},
+      clearRecoveryState: () async {},
+      clearTutorialProgress: () async {},
+      setLocalDeletionPending: (v) =>
+          checkpoints.setDeletionPending('emulator', 'u1', v),
+      isLocalDeletionPending: () =>
+          checkpoints.isDeletionPending('emulator', 'u1'),
+    );
+    final orchestrator = AccountDeletionOrchestrator(
+      repository: repo,
+      sessions: sessions,
+      cleanup: cleanup,
+    );
+
+    await expectLater(
+      orchestrator.execute(onProgress: (_) {}),
+      throwsA(isA<AccountDeletionFailure>()),
+    );
+    expect(sessions.deleted, isFalse);
+    expect(repo.pending, isTrue);
+    expect(await checkpoints.isDeletionPending('emulator', 'u1'), isTrue);
+
+    await orchestrator.execute(onProgress: (_) {});
+    expect(sessions.deleted, isTrue);
+    expect(repo.pending, isFalse);
+    expect(await checkpoints.isDeletionPending('emulator', 'u1'), isFalse);
+  });
 
   testWidgets(
     'DeleteAccountPage enforces multi-step verification, PIN if enabled, password reauth, exact DELETE, and deletes mock account cleanly',

@@ -119,8 +119,7 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
             uid: widget.uid,
             email: widget.email,
             title: 'Protect your existing history',
-            subtitle:
-                'Verify your recovery key before TrackX encrypts your existing balances, transactions, debts, categories, and reminders.',
+            subtitle: 'Verify your recovery key before TrackX encrypts your existing balances, transactions, debts, categories, and reminders.',
             confirmButtonLabel: 'Save & encrypt account',
             onCancel: () => Navigator.of(routeCtx).pop(),
             onComplete: (result) async {
@@ -281,8 +280,7 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
           uid: widget.uid,
           email: widget.email,
           title: 'Replace recovery key',
-          subtitle:
-              'Your previous recovery key will permanently stop working once this new key is confirmed.',
+          subtitle: 'Your previous recovery key will permanently stop working once this new key is confirmed.',
           confirmButtonLabel: 'Replace recovery key',
           onCancel: () => Navigator.of(routeCtx).pop(),
           onComplete: (result) async {
@@ -500,9 +498,9 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(
-              sheetCtx,
-            ).pop((key: keyCtrl.text.trim(), pass: passCtrl.text)),
+            onPressed: () =>
+                Navigator.of(sheetCtx)
+                    .pop((key: keyCtrl.text.trim(), pass: passCtrl.text)),
             child: const Text('Revoke & rotate key'),
           ),
         ],
