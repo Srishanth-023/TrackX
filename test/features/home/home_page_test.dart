@@ -521,6 +521,54 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Home exposes compact Categories shortcut and honours external amountsVisible',
+    (tester) async {
+      var openedCategories = 0;
+      var toggled = 0;
+      var visible = false;
+
+      Widget buildHome() => MaterialApp(
+        home: Scaffold(
+          body: HomePage(
+            viewModel: const HomeViewModel(
+              wallet: FakeWalletRepository(
+                WalletBalance(cashPaise: 12000, digitalPaise: 8000),
+              ),
+              profile: FakeProfileRepository('Sam'),
+            ),
+            hasSampleData: false,
+            amountsVisible: visible,
+            onToggleAmountsVisible: () {
+              toggled++;
+              visible = !visible;
+            },
+            onOpenCategories: () => openedCategories++,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildHome());
+      await tester.pumpAndSettle();
+
+      expect(find.text('₹200.00'), findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
+      expect(toggled, 1);
+
+      await tester.pumpWidget(buildHome());
+      await tester.pumpAndSettle();
+      expect(find.text('₹200.00'), findsOneWidget);
+
+      final catButton = find.widgetWithText(OutlinedButton, 'Categories');
+      await tester.ensureVisible(catButton);
+      await tester.pumpAndSettle();
+      await tester.tap(catButton);
+      await tester.pumpAndSettle();
+      expect(openedCategories, 1);
+    },
+  );
 }
 
 class _ConfigurableWallet implements WalletRepository {

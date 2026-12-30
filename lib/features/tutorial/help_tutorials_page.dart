@@ -9,10 +9,12 @@ class HelpTutorialsPage extends StatelessWidget {
   const HelpTutorialsPage({
     super.key,
     required this.onReplayWalkthrough,
+    this.onReplayCategoryTutorial,
     this.availableFeatures,
   });
 
   final VoidCallback onReplayWalkthrough;
+  final VoidCallback? onReplayCategoryTutorial;
   final Set<FeatureTutorialId>? availableFeatures;
 
   @override
@@ -79,6 +81,52 @@ class HelpTutorialsPage extends StatelessWidget {
                 ],
               ),
             ),
+            if (onReplayCategoryTutorial case final replayCategories?) ...[
+              const SizedBox(height: TrackXSpace.m),
+              FinancePanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const FinanceIcon(Icons.category_outlined),
+                        const SizedBox(width: TrackXSpace.m),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Category tutorial',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '6-step guided tour of Home shortcuts, category creation, transaction selection, and category analytics.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: TrackXSpace.m),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          replayCategories();
+                        },
+                        icon: const Icon(Icons.play_circle_outline_rounded),
+                        label: const Text('Replay category tutorial'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: TrackXSpace.xl),
             const FinanceHeading('Feature tutorials'),
             const SizedBox(height: TrackXSpace.s),

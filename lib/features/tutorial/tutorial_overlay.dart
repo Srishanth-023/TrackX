@@ -396,6 +396,7 @@ class _TutorialOverlayState extends State<TutorialOverlay>
                       stepNumber: ctrl.stepIndex + 1,
                       totalSteps: ctrl.totalSteps,
                       canGoBack: ctrl.canGoBack,
+                      nextLabel: ctrl.isLastCategoryStep ? 'Finish' : 'Next',
                       fromRRect: _fromRRect,
                       toRRect: _toRRect,
                       hasActiveSnackBar: ctrl.hasActiveSnackBar,
@@ -528,6 +529,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
     required this.stepNumber,
     required this.totalSteps,
     required this.canGoBack,
+    this.nextLabel = 'Next',
     required this.fromRRect,
     required this.toRRect,
     this.hasActiveSnackBar = false,
@@ -543,6 +545,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
   final int stepNumber;
   final int totalSteps;
   final bool canGoBack;
+  final String nextLabel;
   final RRect? fromRRect;
   final RRect? toRRect;
   final bool hasActiveSnackBar;
@@ -712,6 +715,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
                               disableAnimations: disableAnimations,
                               pulseValue: pulseValue,
                               scrollableBody: false,
+                              nextLabel: nextLabel,
                             ),
                           )
                         : _buildCardColumn(
@@ -720,6 +724,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
                             disableAnimations: disableAnimations,
                             pulseValue: pulseValue,
                             scrollableBody: true,
+                            nextLabel: nextLabel,
                           ),
                   ),
                 ),
@@ -737,6 +742,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
     required bool disableAnimations,
     required double pulseValue,
     required bool scrollableBody,
+    required String nextLabel,
   }) {
     final body = AnimatedSwitcher(
       duration: disableAnimations
@@ -903,7 +909,7 @@ class _SpotlightStepOverlay extends StatelessWidget {
                 minimumSize: const Size(0, 38),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: const Text('Next'),
+              child: Text(nextLabel),
             ),
           ],
         ),

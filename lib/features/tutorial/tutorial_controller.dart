@@ -12,11 +12,15 @@ class TutorialController extends ChangeNotifier {
   TutorialController({
     TutorialStorage? storage,
     this.onNavigateToTab,
+    this.onNavigateToAnalyticsCategories,
+    this.onCategoryTutorialCompleted,
     this.onSandboxChanged,
   }) : _storage = storage ?? const AndroidTutorialStorage();
 
   final TutorialStorage _storage;
   final void Function(int tabIndex)? onNavigateToTab;
+  final VoidCallback? onNavigateToAnalyticsCategories;
+  final VoidCallback? onCategoryTutorialCompleted;
   final VoidCallback? onSandboxChanged;
 
   final Map<TutorialTargetId, GlobalKey> _targetKeys = {};
@@ -26,6 +30,7 @@ class TutorialController extends ChangeNotifier {
   bool _initialized = false;
   TutorialProgress _progress = const TutorialProgress();
 
+  TutorialFlow _activeFlow = TutorialFlow.walkthrough;
   bool _walkthroughActive = false;
   int _stepIndex = 0;
   List<TutorialStepDefinition> _steps = const [];
@@ -40,10 +45,20 @@ class TutorialController extends ChangeNotifier {
   bool _hasCustomReminders = true;
   bool _hasSecurity = true;
   bool _hasExport = true;
+  bool _hasCategories = true;
 
   bool get initialized => _initialized;
   TutorialProgress get progress => _progress;
+  TutorialFlow get activeFlow => _activeFlow;
   bool get isWalkthroughActive => _walkthroughActive;
+  bool get isCategoryTutorialActive =>
+      _walkthroughActive && _activeFlow == TutorialFlow.category;
+  bool get shouldAutoLaunchCategoryTutorial =>
+      _initialized &&
+      !_walkthroughActive &&
+      _progress.shouldShowCategoryAutoLaunch;
+  bool get isLastCategoryStep =>
+      isCategoryTutorialActive && _stepIndex == _steps.length - 1;
   bool get isInteractiveModalOpen => _interactiveModalOpen;
   bool get hasActiveSnackBar => _activeSnackBar;
   TutorialSandbox? get sandbox => _sandbox;
@@ -58,7 +73,9 @@ class TutorialController extends ChangeNotifier {
 
   bool get canGoBack => _walkthroughActive && _stepIndex > 0;
   bool get isLastGuidedStep =>
-      _walkthroughActive && _stepIndex == _steps.length - 2;
+      _walkthroughActive &&
+      _activeFlow == TutorialFlow.walkthrough &&
+      _stepIndex == _steps.length - 2;
 
   GlobalKey keyFor(TutorialTargetId id) => _targetKeys.putIfAbsent(
     id,
@@ -71,12 +88,14 @@ class TutorialController extends ChangeNotifier {
     required bool hasCustomReminders,
     required bool hasSecurity,
     required bool hasExport,
+    bool hasCategories = true,
   }) {
     _multiWallet = multiWallet;
     _hasDebts = hasDebts;
     _hasCustomReminders = hasCustomReminders;
     _hasSecurity = hasSecurity;
     _hasExport = hasExport;
+    _hasCategories = hasCategories;
   }
 
   Future<void> bindAccount(String scope, String uid) async {
@@ -121,13 +140,30 @@ class TutorialController extends ChangeNotifier {
     );
   }
 
+  void startCategoryTutorial({int startIndex = 0}) {
+    HapticFeedback.selectionClick();
+    _activeFlow = TutorialFlow.category;
+    _steps = TutorialCatalog.buildCategoryTutorialSteps();
+    _stepIndex = startIndex.clamp(0, _steps.length - 1);
+    _sandbox = TutorialSandbox(multiWallet: _multiWallet);
+    _interactiveModalOpen = false;
+    _activeSnackBar = false;
+    _walkthroughActive = true;
+    _persistStepCheckpoint();
+    _syncTabForCurrentStep();
+    onSandboxChanged?.call();
+    notifyListeners();
+  }
+
   void _beginWalkthroughInternal({required TutorialStepId startAtStepId}) {
+    _activeFlow = TutorialFlow.walkthrough;
     _steps = TutorialCatalog.buildWalkthroughSteps(
       multiWallet: _multiWallet,
       hasDebts: _hasDebts,
       hasCustomReminders: _hasCustomReminders,
       hasSecurity: _hasSecurity,
       hasExport: _hasExport,
+      hasCategories: _hasCategories,
     );
     final idx = _steps.indexWhere((s) => s.id == startAtStepId);
     _stepIndex = idx >= 0 ? idx : 0;
@@ -157,7 +193,11 @@ class TutorialController extends ChangeNotifier {
     if (!_walkthroughActive) return;
     HapticFeedback.selectionClick();
     if (_stepIndex + 1 >= _steps.length) {
-      finishWalkthrough();
+      if (_activeFlow == TutorialFlow.category) {
+        finishCategoryTutorial();
+      } else {
+        finishWalkthrough();
+      }
       return;
     }
     _stepIndex++;
@@ -182,7 +222,14 @@ class TutorialController extends ChangeNotifier {
   void skipWalkthrough() {
     if (!_walkthroughActive) return;
     HapticFeedback.lightImpact();
-    _progress = _progress.copyWith(skipped: true, activeStepId: () => null);
+    if (_activeFlow == TutorialFlow.category) {
+      _progress = _progress.copyWith(
+        categorySkipped: true,
+        activeCategoryStepId: () => null,
+      );
+    } else {
+      _progress = _progress.copyWith(skipped: true, activeStepId: () => null);
+    }
     _persistProgress();
     _discardWalkthrough();
     onNavigateToTab?.call(0);
@@ -190,8 +237,28 @@ class TutorialController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void finishCategoryTutorial() {
+    if (!_walkthroughActive || _activeFlow != TutorialFlow.category) return;
+    HapticFeedback.mediumImpact();
+    _progress = _progress.copyWith(
+      categoryCompleted: true,
+      categorySkipped: false,
+      activeCategoryStepId: () => null,
+    );
+    _persistProgress();
+    _discardWalkthrough();
+    onNavigateToTab?.call(0);
+    onSandboxChanged?.call();
+    notifyListeners();
+    onCategoryTutorialCompleted?.call();
+  }
+
   void finishWalkthrough() {
     if (!_walkthroughActive) return;
+    if (_activeFlow == TutorialFlow.category) {
+      finishCategoryTutorial();
+      return;
+    }
     HapticFeedback.mediumImpact();
     _progress = _progress.copyWith(
       completed: true,
@@ -207,6 +274,7 @@ class TutorialController extends ChangeNotifier {
 
   void _discardWalkthrough() {
     _walkthroughActive = false;
+    _activeFlow = TutorialFlow.walkthrough;
     _stepIndex = 0;
     _steps = const [];
     _sandbox = null;
@@ -215,15 +283,28 @@ class TutorialController extends ChangeNotifier {
   }
 
   void _syncTabForCurrentStep() {
-    final tab = currentStep?.tabIndex;
+    final step = currentStep;
+    final tab = step?.tabIndex;
     if (tab != null) {
       onNavigateToTab?.call(tab);
+    }
+    if (step?.id == TutorialStepId.catAnalytics) {
+      onNavigateToAnalyticsCategories?.call();
     }
   }
 
   void _persistStepCheckpoint() {
     final step = currentStep;
     if (step == null) return;
+    if (_activeFlow == TutorialFlow.category) {
+      if (!_progress.categoryCompleted && !_progress.categorySkipped) {
+        _progress = _progress.copyWith(
+          activeCategoryStepId: () => step.id.name,
+        );
+        _persistProgress();
+      }
+      return;
+    }
     if (step.id == TutorialStepId.complete) {
       _progress = _progress.copyWith(
         completed: true,

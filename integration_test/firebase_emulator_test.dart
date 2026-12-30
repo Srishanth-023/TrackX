@@ -262,6 +262,9 @@ void main() {
     for (final period in ['Overview', 'Daily', 'Weekly', 'Monthly', 'Yearly']) {
       expect(find.widgetWithText(ChoiceChip, period), findsOneWidget);
     }
+    await waitFor(find.text('Income ₹ ••••.•• · Spend ₹ ••••.••'));
+    await tester.tap(find.byTooltip('Show balances'));
+    await tester.pumpAndSettle();
     await waitFor(find.text('Income ₹0.00 · Spend ₹0.00'));
     await capture('analytics-empty');
     await tester.tap(find.widgetWithText(NavigationDestination, 'Logs'));

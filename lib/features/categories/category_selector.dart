@@ -558,8 +558,7 @@ class CompactCategorySelector extends StatelessWidget {
               ),
               icon: const Icon(Icons.tune_rounded, size: 16),
               label: Text(
-                selectedCat != null ||
-                        (selectedId != null && snapshotName != null)
+                selectedCat != null || selectedId != null
                     ? 'Change'
                     : 'Browse all',
               ),
@@ -567,12 +566,12 @@ class CompactCategorySelector extends StatelessWidget {
           ],
         ),
         const SizedBox(height: TrackXSpace.xs),
-        if (selectedId != null && selectedCat == null && snapshotName != null)
+        if (selectedId != null && selectedCat == null)
           Padding(
             padding: const EdgeInsets.only(bottom: TrackXSpace.xs),
             child: InputChip(
               avatar: const Icon(Icons.category_outlined, size: 16),
-              label: Text(snapshotName!),
+              label: Text(snapshotName ?? 'Previous category'),
               selected: true,
               onDeleted: enabled
                   ? () => onSelected((id: null, name: null))
@@ -592,7 +591,9 @@ class CompactCategorySelector extends StatelessWidget {
                       size: 16,
                       color: cat.color.resolve(brightness),
                     ),
-                    label: Text(cat.name),
+                    label: Text(
+                      '${cat.name}${cat.archived ? ' (Archived)' : ''}',
+                    ),
                     selected: cat.id == selectedId,
                     showCheckmark: false,
                     onSelected: enabled

@@ -139,6 +139,7 @@ class CategoryPeriodStats {
     required this.transactionCount,
     this.archived = false,
     this.isUncategorized = false,
+    this.previousComparison,
   });
 
   final String categoryId;
@@ -149,6 +150,10 @@ class CategoryPeriodStats {
   final int transactionCount;
   final bool archived;
   final bool isUncategorized;
+  final PeriodComparison? previousComparison;
+
+  int get averagePaise =>
+      transactionCount == 0 ? 0 : totalPaise ~/ transactionCount;
 }
 
 class PeriodComparison {
@@ -749,6 +754,8 @@ AnalyticsDetailReport buildAnalyticsDetailReport(
     }
 
     PeriodComparison? comparison;
+    final prevCatTotal = <String, int>{};
+    final prevCatCount = <String, int>{};
     if (previousWindow != null) {
       var prevTotal = 0;
       var prevCount = 0;
@@ -760,6 +767,10 @@ AnalyticsDetailReport buildAnalyticsDetailReport(
         }
         if (walletId != null && entry.walletId != walletId) continue;
         if (!matchesCategory(entry, filterCategoryId)) continue;
+        final prevCatKey = entry.categoryId ?? uncategorizedCategoryId;
+        prevCatTotal[prevCatKey] =
+            (prevCatTotal[prevCatKey] ?? 0) + entry.amountPaise;
+        prevCatCount[prevCatKey] = (prevCatCount[prevCatKey] ?? 0) + 1;
         prevTotal += entry.amountPaise;
         prevCount++;
       }
@@ -772,22 +783,26 @@ AnalyticsDetailReport buildAnalyticsDetailReport(
       }
     }
 
-    final catList =
-        catAccum.values
-            .map(
-              (c) => CategoryPeriodStats(
-                categoryId: c.categoryId,
-                name: c.name,
-                icon: c.icon,
-                color: c.color,
-                totalPaise: c.totalPaise,
-                transactionCount: c.transactionCount,
-                archived: c.archived,
-                isUncategorized: c.isUncategorized,
-              ),
-            )
-            .toList()
-          ..sort((a, b) => b.totalPaise.compareTo(a.totalPaise));
+    final catList = catAccum.values.map((c) {
+      final prevC = prevCatCount[c.categoryId] ?? 0;
+      return CategoryPeriodStats(
+        categoryId: c.categoryId,
+        name: c.name,
+        icon: c.icon,
+        color: c.color,
+        totalPaise: c.totalPaise,
+        transactionCount: c.transactionCount,
+        archived: c.archived,
+        isUncategorized: c.isUncategorized,
+        previousComparison: prevC > 0
+            ? PeriodComparison(
+                currentTotalPaise: c.totalPaise,
+                previousTotalPaise: prevCatTotal[c.categoryId] ?? 0,
+                previousTransactionCount: prevC,
+              )
+            : null,
+      );
+    }).toList()..sort((a, b) => b.totalPaise.compareTo(a.totalPaise));
 
     final walList =
         walAccum.values
@@ -940,4 +955,55 @@ int _bucketIndex(List<int> boundariesMs, int targetMs) {
     }
   }
   return match;
+}
+
+/// Returns active (non-reversed) Credit or Debit entries inside [window]
+/// matching [categoryId] (or uncategorized when [uncategorizedCategoryId])
+/// and optional [walletId], ordered newest first.
+List<LedgerEntry> filterCategoryWindowEntries(
+  Iterable<LedgerEntry> entries, {
+  required DateWindow window,
+  required EntryKind kind,
+  required String categoryId,
+  String? walletId,
+}) {
+  final isUncat = categoryId == uncategorizedCategoryId;
+  final matches = <LedgerEntry>[];
+  for (final entry in entries) {
+    if (!window.contains(entry.occurredAt) ||
+        entry.kind != kind ||
+        entry.reversedByEntryId != null) {
+      continue;
+    }
+    if (walletId != null && entry.walletId != walletId) continue;
+    final matchesCat = isUncat
+        ? (entry.categoryId == null || entry.categoryId!.isEmpty)
+        : entry.categoryId == categoryId;
+    if (!matchesCat) continue;
+    matches.add(entry);
+  }
+  matches.sort((a, b) {
+    final t = b.occurredAt.compareTo(a.occurredAt);
+    return t != 0 ? t : b.id.compareTo(a.id);
+  });
+  return List<LedgerEntry>.unmodifiable(matches);
+}
+
+/// Counts active Credit and Debit entries per category within [window] using
+/// already-fetched [entries] (zero extra Firestore reads).
+Map<String, int> countEntriesByCategory(
+  Iterable<LedgerEntry> entries,
+  DateWindow window,
+) {
+  final counts = <String, int>{};
+  for (final entry in entries) {
+    if (!window.contains(entry.occurredAt) ||
+        entry.reversedByEntryId != null ||
+        (entry.kind != EntryKind.credit && entry.kind != EntryKind.debit)) {
+      continue;
+    }
+    final key = entry.categoryId ?? uncategorizedCategoryId;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return Map<String, int>.unmodifiable(counts);
 }

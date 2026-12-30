@@ -220,6 +220,16 @@ void main() {
         find.text('2 internal transfers excluded from cash flow.'),
         findsOneWidget,
       );
+      await press(find.text('Categories').last);
+      expect(find.text('Total categorized expenditure'), findsOneWidget);
+      expect(find.text('₹3.00'), findsWidgets);
+      await select('Home');
+      await press(find.widgetWithText(OutlinedButton, 'Categories'));
+      expect(find.text('Step 1 of 6 · Sample data'), findsOneWidget);
+      await press(find.text('Skip tutorial'));
+      await press(find.widgetWithText(OutlinedButton, 'Categories'));
+      expect(find.text('New debit'), findsOneWidget);
+      await press(find.byTooltip('Back'));
       await select('Logs');
       await press(find.text('Cash → Digital').first);
       expect(find.text('Mock transfer'), findsOneWidget);

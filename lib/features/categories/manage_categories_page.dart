@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
@@ -11,11 +12,27 @@ class ManageCategoriesPage extends StatefulWidget {
     required this.repository,
     this.initialKind = CategoryKind.debit,
     this.onChanged,
+    this.cachedCounts,
+    this.cachedCountsLabel,
+    this.onEntered,
+    this.onBackPressed,
+    this.onModalChanged,
+    this.tutorialKindKey,
+    this.tutorialAddKey,
+    this.tutorialFirstItemKey,
   });
 
   final CategoryRepository repository;
   final CategoryKind initialKind;
   final VoidCallback? onChanged;
+  final Map<String, int>? cachedCounts;
+  final String? cachedCountsLabel;
+  final VoidCallback? onEntered;
+  final VoidCallback? onBackPressed;
+  final ValueChanged<bool>? onModalChanged;
+  final GlobalKey? tutorialKindKey;
+  final GlobalKey? tutorialAddKey;
+  final GlobalKey? tutorialFirstItemKey;
 
   @override
   State<ManageCategoriesPage> createState() => _ManageCategoriesPageState();
@@ -24,6 +41,8 @@ class ManageCategoriesPage extends StatefulWidget {
 class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
   late CategoryKind _kind = widget.initialKind;
   final _search = TextEditingController();
+  final _scroll = ScrollController();
+  final Map<CategoryKind, double> _scrollOffsets = {};
   List<TransactionCategory> _all = DefaultCategoryCatalog.allDefaults;
   bool _loading = true;
   bool _busy = false;
@@ -33,12 +52,18 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.onEntered != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onEntered!();
+      });
+    }
     _load();
   }
 
   @override
   void dispose() {
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -75,34 +100,49 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
   List<TransactionCategory> get _archived =>
       _kindAll.where((c) => c.archived).toList(growable: false);
 
+  int? _cachedCountFor(String id) =>
+      widget.cachedCounts == null ? null : (widget.cachedCounts![id] ?? 0);
+
   Future<void> _createCategory() async {
-    final created = await CategoryEditorSheet.show(
-      context,
-      kind: _kind,
-      existing: _kindAll,
-      onSave: ({required name, required icon, required color}) => widget
-          .repository
-          .createCategory(kind: _kind, name: name, icon: icon, color: color),
-    );
+    widget.onModalChanged?.call(true);
+    TransactionCategory? created;
+    try {
+      created = await CategoryEditorSheet.show(
+        context,
+        kind: _kind,
+        existing: _kindAll,
+        onSave: ({required name, required icon, required color}) => widget
+            .repository
+            .createCategory(kind: _kind, name: name, icon: icon, color: color),
+      );
+    } finally {
+      widget.onModalChanged?.call(false);
+    }
     if (created == null || !mounted) return;
     widget.onChanged?.call();
     await _load();
   }
 
   Future<void> _editCategory(TransactionCategory category) async {
-    final updated = await CategoryEditorSheet.show(
-      context,
-      kind: category.kind,
-      existing: _kindAll,
-      editing: category,
-      onSave: ({required name, required icon, required color}) =>
-          widget.repository.updateCategory(
-            id: category.id,
-            name: name,
-            icon: icon,
-            color: color,
-          ),
-    );
+    widget.onModalChanged?.call(true);
+    TransactionCategory? updated;
+    try {
+      updated = await CategoryEditorSheet.show(
+        context,
+        kind: category.kind,
+        existing: _kindAll,
+        editing: category,
+        onSave: ({required name, required icon, required color}) =>
+            widget.repository.updateCategory(
+              id: category.id,
+              name: name,
+              icon: icon,
+              color: color,
+            ),
+      );
+    } finally {
+      widget.onModalChanged?.call(false);
+    }
     if (updated == null || !mounted) return;
     widget.onChanged?.call();
     await _load();
@@ -159,10 +199,29 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
     }
   }
 
+  void _switchKind(CategoryKind nextKind) {
+    if (_kind == nextKind) return;
+    if (_scroll.hasClients) {
+      _scrollOffsets[_kind] = _scroll.offset;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _kind = nextKind;
+      _error = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final saved = _scrollOffsets[nextKind] ?? 0;
+      final target = saved.clamp(0.0, _scroll.position.maxScrollExtent);
+      _scroll.jumpTo(target);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final query = _search.text.trim().toLowerCase();
     final filteredActive = _active
         .where((c) => query.isEmpty || c.name.toLowerCase().contains(query))
@@ -172,8 +231,14 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
         .toList(growable: false);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Manage categories')),
+      appBar: AppBar(
+        leading: widget.onBackPressed != null
+            ? BackButton(onPressed: widget.onBackPressed)
+            : null,
+        title: const Text('Manage categories'),
+      ),
       floatingActionButton: FloatingActionButton.extended(
+        key: widget.tutorialAddKey,
         onPressed: _busy || _loading ? null : _createCategory,
         icon: const Icon(Icons.add),
         label: Text('New ${_kind.label.toLowerCase()}'),
@@ -181,6 +246,8 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(
             TrackXSpace.gutter,
             TrackXSpace.m,
@@ -188,25 +255,25 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
             96,
           ),
           children: [
-            SegmentedButton<CategoryKind>(
-              segments: const [
-                ButtonSegment(
-                  value: CategoryKind.debit,
-                  icon: Icon(Icons.north_east, size: 16),
-                  label: Text('Debit categories'),
-                ),
-                ButtonSegment(
-                  value: CategoryKind.credit,
-                  icon: Icon(Icons.south_west, size: 16),
-                  label: Text('Credit categories'),
-                ),
-              ],
-              selected: {_kind},
-              showSelectedIcon: false,
-              onSelectionChanged: (sel) => setState(() {
-                _kind = sel.single;
-                _error = null;
-              }),
+            KeyedSubtree(
+              key: widget.tutorialKindKey,
+              child: SegmentedButton<CategoryKind>(
+                segments: const [
+                  ButtonSegment(
+                    value: CategoryKind.debit,
+                    icon: Icon(Icons.north_east, size: 16),
+                    label: Text('Debit categories'),
+                  ),
+                  ButtonSegment(
+                    value: CategoryKind.credit,
+                    icon: Icon(Icons.south_west, size: 16),
+                    label: Text('Credit categories'),
+                  ),
+                ],
+                selected: {_kind},
+                showSelectedIcon: false,
+                onSelectionChanged: (sel) => _switchKind(sel.single),
+              ),
             ),
             const SizedBox(height: TrackXSpace.m),
             TextField(
@@ -244,79 +311,137 @@ class _ManageCategoriesPageState extends State<ManageCategoriesPage> {
               ),
             ],
             const SizedBox(height: TrackXSpace.m),
-            if (_loading)
-              const FinanceSkeleton(label: 'Loading categories')
-            else if (filteredActive.isEmpty)
-              FinanceState(
-                icon: Icons.category_outlined,
-                title: query.isEmpty
-                    ? 'No active ${_kind.label.toLowerCase()} categories.'
-                    : 'No matching categories.',
-                detail: query.isEmpty
-                    ? 'Create one or restore an archived category below.'
-                    : 'Try a different search term.',
-              )
-            else if (query.isEmpty)
-              ReorderableListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                onReorderItem: _onReorderItem,
-                itemCount: filteredActive.length,
-                itemBuilder: (context, index) => _CategoryTile(
-                  key: ValueKey(filteredActive[index].id),
-                  category: filteredActive[index],
-                  reorderIndex: index,
-                  busy: _busy,
-                  onEdit: () => _editCategory(filteredActive[index]),
-                  onToggleArchive: () => _toggleArchive(filteredActive[index]),
-                ),
-              )
-            else
-              Column(
-                children: [
-                  for (final cat in filteredActive)
-                    _CategoryTile(
-                      key: ValueKey(cat.id),
-                      category: cat,
-                      busy: _busy,
-                      onEdit: () => _editCategory(cat),
-                      onToggleArchive: () => _toggleArchive(cat),
-                    ),
-                ],
-              ),
-            if (filteredArchived.isNotEmpty) ...[
-              const SizedBox(height: TrackXSpace.l),
-              InkWell(
-                onTap: () => setState(() => _showArchived = !_showArchived),
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: TrackXSpace.s),
-                  child: Row(
-                    children: [
-                      Expanded(
+            AnimatedSwitcher(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 190),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: KeyedSubtree(
+                key: ValueKey(_kind),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_loading)
+                      const FinanceSkeleton(label: 'Loading categories')
+                    else if (filteredActive.isEmpty)
+                      FinanceState(
+                        icon: Icons.category_outlined,
+                        title: query.isEmpty
+                            ? 'No active ${_kind.label.toLowerCase()} categories.'
+                            : 'No matching categories.',
+                        detail: query.isEmpty
+                            ? 'Create one or restore an archived category below.'
+                            : 'Try a different search term.',
+                        action: query.isEmpty
+                            ? FilledButton.tonalIcon(
+                                onPressed: _busy ? null : _createCategory,
+                                icon: const Icon(Icons.add),
+                                label: Text(
+                                  'Add ${_kind.label.toLowerCase()} category',
+                                ),
+                              )
+                            : null,
+                      )
+                    else ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: TrackXSpace.xs),
                         child: Text(
-                          'Archived (${filteredArchived.length})',
-                          style: theme.textTheme.titleSmall,
+                          'Active (${filteredActive.length})',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                      Icon(
-                        _showArchived ? Icons.expand_less : Icons.expand_more,
-                      ),
+                      if (query.isEmpty)
+                        ReorderableListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          buildDefaultDragHandles: false,
+                          onReorderItem: _onReorderItem,
+                          itemCount: filteredActive.length,
+                          itemBuilder: (context, index) => _CategoryTile(
+                            key: ValueKey(filteredActive[index].id),
+                            tutorialKey: index == 0
+                                ? widget.tutorialFirstItemKey
+                                : null,
+                            category: filteredActive[index],
+                            cachedCount: _cachedCountFor(
+                              filteredActive[index].id,
+                            ),
+                            cachedCountLabel: widget.cachedCountsLabel,
+                            reorderIndex: index,
+                            busy: _busy,
+                            onEdit: () => _editCategory(filteredActive[index]),
+                            onToggleArchive: () =>
+                                _toggleArchive(filteredActive[index]),
+                          ),
+                        )
+                      else
+                        Column(
+                          children: [
+                            for (var i = 0; i < filteredActive.length; i++)
+                              _CategoryTile(
+                                key: ValueKey(filteredActive[i].id),
+                                tutorialKey: i == 0
+                                    ? widget.tutorialFirstItemKey
+                                    : null,
+                                category: filteredActive[i],
+                                cachedCount: _cachedCountFor(
+                                  filteredActive[i].id,
+                                ),
+                                cachedCountLabel: widget.cachedCountsLabel,
+                                busy: _busy,
+                                onEdit: () => _editCategory(filteredActive[i]),
+                                onToggleArchive: () =>
+                                    _toggleArchive(filteredActive[i]),
+                              ),
+                          ],
+                        ),
                     ],
-                  ),
+                    if (filteredArchived.isNotEmpty) ...[
+                      const SizedBox(height: TrackXSpace.l),
+                      InkWell(
+                        onTap: () =>
+                            setState(() => _showArchived = !_showArchived),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: TrackXSpace.s,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Archived (${filteredArchived.length})',
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              ),
+                              Icon(
+                                _showArchived
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_showArchived)
+                        for (final cat in filteredArchived)
+                          _CategoryTile(
+                            key: ValueKey('arch_${cat.id}'),
+                            category: cat,
+                            cachedCount: _cachedCountFor(cat.id),
+                            cachedCountLabel: widget.cachedCountsLabel,
+                            busy: _busy,
+                            onEdit: () => _editCategory(cat),
+                            onToggleArchive: () => _toggleArchive(cat),
+                          ),
+                    ],
+                  ],
                 ),
               ),
-              if (_showArchived)
-                for (final cat in filteredArchived)
-                  _CategoryTile(
-                    key: ValueKey('arch_${cat.id}'),
-                    category: cat,
-                    busy: _busy,
-                    onEdit: () => _editCategory(cat),
-                    onToggleArchive: () => _toggleArchive(cat),
-                  ),
-            ],
+            ),
           ],
         ),
       ),
@@ -328,6 +453,9 @@ class _CategoryTile extends StatelessWidget {
   const _CategoryTile({
     super.key,
     required this.category,
+    this.tutorialKey,
+    this.cachedCount,
+    this.cachedCountLabel,
     this.reorderIndex,
     required this.busy,
     required this.onEdit,
@@ -335,6 +463,9 @@ class _CategoryTile extends StatelessWidget {
   });
 
   final TransactionCategory category;
+  final GlobalKey? tutorialKey;
+  final int? cachedCount;
+  final String? cachedCountLabel;
   final int? reorderIndex;
   final bool busy;
   final VoidCallback onEdit;
@@ -344,7 +475,14 @@ class _CategoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final originLabel = category.archived
+        ? 'Archived · kept in history'
+        : (category.isDefault ? 'Default' : 'Custom');
+    final countText = cachedCount != null
+        ? ' · $cachedCount ${cachedCount == 1 ? 'tx' : 'txs'}${cachedCountLabel != null ? ' ($cachedCountLabel)' : ''}'
+        : '';
     return Padding(
+      key: tutorialKey,
       padding: const EdgeInsets.only(bottom: TrackXSpace.s),
       child: FinancePanel(
         padding: const EdgeInsets.symmetric(
@@ -364,14 +502,16 @@ class _CategoryTile extends StatelessWidget {
                     style: theme.textTheme.bodyLarge?.copyWith(
                       fontWeight: FontWeight.w500,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    category.archived
-                        ? 'Archived · kept in history'
-                        : (category.isDefault ? 'Default' : 'Custom'),
+                    '$originLabel$countText',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),

@@ -805,4 +805,116 @@ void main() {
       expect(cardRect.overlaps(cutout.outerRect), isFalse);
     },
   );
+
+  testWidgets(
+    'Category tutorial auto-launches once on first Categories visit, isolates sandbox, completes cleanly, and shares Home-Analytics visibility',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final workspace = await MockWorkspace.open(_MemMockStorage());
+      final uid = await workspace.createAccount(
+        'cattut@example.test',
+        'Pass@1234',
+      );
+      await workspace.initialize(uid, ProfileDraft('cattut', 'Aarav'));
+      await workspace.signIn('cattut@example.test', 'Pass@1234');
+      final storage = InMemoryTutorialStorage();
+
+      await tester.pumpWidget(
+        TrackXApp(
+          tutorialStorage: storage,
+          initialize: () async => AppDependencies.forEnvironment(
+            AppEnvironment.mock,
+            onboarding: (sessions: workspace, accounts: workspace),
+            ledgerFor: workspace.ledgerFor,
+            walletManagerFor: workspace.walletManagerFor,
+            remindersFor: workspace.remindersFor,
+            debtsFor: workspace.debtsFor,
+            categoriesFor: workspace.categoriesFor,
+            exportFor: workspace.exportFor,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Skip main walkthrough; main completed/skipped must stay separate.
+      await tester.tap(find.text('Skip for now'));
+      await tester.pumpAndSettle();
+
+      // Shared balance visibility: hidden on Home and Analytics initially.
+      expect(find.text('₹0.00'), findsNothing);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Analytics'));
+      await tester.pumpAndSettle();
+      expect(find.text('₹0.00'), findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
+      expect(find.text('₹0.00'), findsWidgets);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+      await tester.pumpAndSettle();
+      expect(find.text('₹0.00'), findsWidgets);
+
+      // First visit to Categories auto-launches 6-step Category Tutorial.
+      final homeCategories = find.widgetWithText(OutlinedButton, 'Categories');
+      await tester.ensureVisible(homeCategories);
+      await tester.pumpAndSettle();
+      await tester.tap(homeCategories);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Step 1 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Categories on Home'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 2 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Credit & Debit sections'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 3 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Create a custom category'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 4 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Pick a category while recording'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 5 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Manage existing categories'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 6 of 6 · Sample data'), findsOneWidget);
+      expect(find.text('Category analytics'), findsOneWidget);
+      expect(find.text('Finish'), findsOneWidget);
+
+      await tester.tap(find.text('Finish'));
+      await tester.pumpAndSettle();
+      expect(find.text('Category tutorial completed.'), findsOneWidget);
+
+      // Real account data stays completely clean.
+      expect((await workspace.ledgerFor(uid).fetchPage()).entries, isEmpty);
+
+      final saved = await storage.read('mock', uid);
+      expect(saved.categoryCompleted, isTrue);
+      expect(saved.skipped, isTrue);
+
+      // Tapping Categories again opens real ManageCategoriesPage, no relaunch.
+      await tester.ensureVisible(
+        find.widgetWithText(OutlinedButton, 'Categories'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Categories'));
+      await tester.pumpAndSettle();
+      expect(find.text('Manage categories'), findsOneWidget);
+      expect(find.text('New debit'), findsOneWidget);
+      expect(find.text('Step 1 of 6 · Sample data'), findsNothing);
+    },
+  );
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Enhanced the category experience across Home, Category Management, Interactive Tutorials, and Analytics: added a Home **Categories** shortcut, `ManageCategoriesPage` Debit/Credit animations with preserved scroll and collapsible archived categories, a sandboxed 6-step auto-launching Category Tutorial with Help & tutorials replay, a dedicated **Categories** view in Analytics (Share donut & Compare bar charts, ranked comparisons, insights sheet, and Spark-cached period counts), and synced per-account default-hidden amount visibility across Home and Analytics.
 - Integrated custom transaction categories, adaptive Credit/Debit/Accounts analytics and resumable account deletion on dev.
 - Added branded PDF reports with date, type, wallet and category filtering while preserving CSV, JSON and encrypted backup.
 - Added reviewed text-based PDF statement imports through the existing atomic ledger engine, with password support and duplicate checks.

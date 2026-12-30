@@ -1,7 +1,9 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/data/fake_repositories.dart';
+import 'package:trackx/features/analytics/analytics_charts.dart';
 import 'package:trackx/features/analytics/analytics_page.dart';
 import 'package:trackx/features/analytics/cash_flow.dart';
 import 'package:trackx/features/categories/categories.dart';
@@ -496,4 +498,227 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Categories analytics view renders distribution & comparison charts, masks amounts by default, opens insights sheet, and reuses cached window without extra reads',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+
+      final now = DateTime.now().toUtc();
+      final lastMonth = shiftReport(ReportPeriod.monthly, now, -1);
+      final ledger = _CountingLedger([
+        _entry(
+          id: 'd1',
+          kind: EntryKind.debit,
+          paise: 150000,
+          categoryId: 'cat_db_food',
+          categoryNameSnapshot: 'Food',
+          note: 'Groceries & lunch',
+          occurredAt: now.subtract(const Duration(hours: 2)),
+        ),
+        _entry(
+          id: 'd2',
+          kind: EntryKind.debit,
+          paise: 50000,
+          categoryId: 'cat_db_petrol_fuel',
+          categoryNameSnapshot: 'Petrol / Fuel',
+          note: 'Fuel',
+          occurredAt: now.subtract(const Duration(hours: 1)),
+        ),
+        _entry(
+          id: 'd_uncat',
+          kind: EntryKind.debit,
+          paise: 50000,
+          note: 'Unassigned coffee',
+          occurredAt: now.subtract(const Duration(minutes: 40)),
+        ),
+        _entry(
+          id: 't_excl',
+          kind: EntryKind.transfer,
+          paise: 99900,
+          destinationId: 'digital',
+          occurredAt: now.subtract(const Duration(minutes: 20)),
+        ),
+        _entry(
+          id: 'd_prev',
+          kind: EntryKind.debit,
+          paise: 100000,
+          categoryId: 'cat_db_food',
+          categoryNameSnapshot: 'Food',
+          occurredAt: lastMonth,
+        ),
+        _entry(
+          id: 'c1',
+          kind: EntryKind.credit,
+          paise: 400000,
+          categoryId: 'cat_cr_salary',
+          categoryNameSnapshot: 'Salary',
+          occurredAt: now.subtract(const Duration(hours: 3)),
+        ),
+      ]);
+      final catRepo = _CountingCategoryRepo(DefaultCategoryCatalog.allDefaults);
+
+      ({EntryKind? kind, String? categoryId})? openedLogs;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: Scaffold(
+            body: AnalyticsPage(
+              ledger: ledger,
+              home: const HomeViewModel(
+                wallet: FakeWalletRepository(
+                  WalletBalance(cashPaise: 300000, digitalPaise: 0),
+                ),
+                profile: FakeProfileRepository('Sam'),
+              ),
+              categories: catRepo,
+              initialPeriod: ReportPeriod.monthly.name,
+              active: true,
+              cacheRevision: 0,
+              onOpenLogs: ({kind, walletId, categoryId, range}) {
+                openedLogs = (kind: kind, categoryId: categoryId);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final readsAfterInitialLoad = ledger.reads;
+      final catReadsAfterInitialLoad = catRepo.reads;
+
+      // Switch to Categories view — fetches previous period once and reuses current & categories cache.
+      await tester.tap(find.text('Categories'));
+      await tester.pumpAndSettle();
+      expect(ledger.reads, readsAfterInitialLoad + 1);
+      expect(catRepo.reads, catReadsAfterInitialLoad);
+      final readsAfterCategories = ledger.reads;
+
+      // Masked by default (Decision A2): amounts hidden, % share & category names visible.
+      expect(find.textContaining('₹1,500.00'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Balance hidden')), findsWidgets);
+      expect(find.text('1 entry · 60.0%'), findsAtLeastNWidgets(1));
+      expect(find.text('Food'), findsAtLeastNWidgets(1));
+      expect(find.text('Uncategorized: 1 entry · 20.0%'), findsOneWidget);
+      expect(find.byType(PieChart), findsOneWidget);
+
+      // Reveal via header toggle -> exact INR amounts appear.
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
+      expect(find.text('Total categorized expenditure'), findsOneWidget);
+      expect(find.text('₹2,000.00'), findsOneWidget);
+      expect(find.text('₹1,500.00'), findsAtLeastNWidgets(1));
+      expect(find.text('+150% vs prev'), findsOneWidget);
+      expect(find.text('+50% vs prev'), findsOneWidget);
+
+      // Switch to Bar comparison chart.
+      final outerScroll = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Compare'),
+        150,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compare'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byType(CategoryComparisonBarChart),
+        150,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(CategoryComparisonBarChart), findsOneWidget);
+
+      // Switch to Credit categories -> shows Salary ₹4,000.00 without Debit leak.
+      await tester.scrollUntilVisible(
+        find.text('Credit categories'),
+        -200,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Credit categories'));
+      await tester.pumpAndSettle();
+      expect(find.text('₹4,000.00'), findsAtLeastNWidgets(1));
+      expect(find.text('Salary'), findsAtLeastNWidgets(1));
+
+      // Switch to Debit tab and back to Categories -> zero extra reads (full window hit).
+      await tester.scrollUntilVisible(
+        find.text('Accounts'),
+        -200,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Debit').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Categories'));
+      await tester.pumpAndSettle();
+      expect(ledger.reads, readsAfterCategories);
+      expect(catRepo.reads, catReadsAfterInitialLoad);
+
+      // Inspect Food category insights sheet -> open filtered Logs.
+      await tester.scrollUntilVisible(
+        find.text('Debit categories'),
+        150,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Debit categories'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Ranked categories'),
+        150,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('1 entry · 60.0%'),
+        150,
+        scrollable: outerScroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1 entry · 60.0%').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Average amount'), findsOneWidget);
+      expect(find.text('Spending trend'), findsOneWidget);
+      expect(find.text('Groceries & lunch'), findsOneWidget);
+      expect(find.text('View in Logs'), findsOneWidget);
+
+      await tester.tap(find.text('View in Logs'));
+      await tester.pumpAndSettle();
+      expect(openedLogs, (kind: EntryKind.debit, categoryId: 'cat_db_food'));
+      semantics.dispose();
+    },
+  );
+}
+
+class _CountingLedger extends _TestLedger {
+  _CountingLedger(super.entries);
+  int reads = 0;
+
+  @override
+  Future<LedgerPage> fetchPage({
+    DateTime? start,
+    DateTime? end,
+    LedgerCursor? after,
+    int limit = 100,
+  }) {
+    reads++;
+    return super.fetchPage(start: start, end: end, after: after, limit: limit);
+  }
+}
+
+class _CountingCategoryRepo extends _TestCategoryRepo {
+  _CountingCategoryRepo(super.items);
+  int reads = 0;
+
+  @override
+  Future<List<TransactionCategory>> fetchCategories({
+    CategoryKind? kind,
+    bool includeArchived = true,
+  }) {
+    reads++;
+    return super.fetchCategories(kind: kind, includeArchived: includeArchived);
+  }
 }

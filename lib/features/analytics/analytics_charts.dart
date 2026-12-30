@@ -11,15 +11,20 @@ import '../categories/category_selector.dart';
 import '../home/home_view_model.dart';
 import 'cash_flow.dart';
 
+String _maskedRupees(int paise, {required bool showAmounts}) =>
+    showAmounts ? formatRupees(paise) : '₹ ••••.••';
+
 class CreditDebitBarChart extends StatefulWidget {
   const CreditDebitBarChart({
     super.key,
     required this.buckets,
     required this.label,
+    this.showAmounts = true,
   });
 
   final List<CashFlowBucket> buckets;
   final String Function(DateTime) label;
+  final bool showAmounts;
 
   @override
   State<CreditDebitBarChart> createState() => _CreditDebitBarChartState();
@@ -151,7 +156,7 @@ class _CreditDebitBarChartState extends State<CreditDebitBarChart> {
                                   ? 'Credit'
                                   : 'Debit';
                               return BarTooltipItem(
-                                '$direction ${formatRupees(amount)}',
+                                '$direction ${_maskedRupees(amount, showAmounts: widget.showAmounts)}',
                                 TrackXTypography.chartTooltip(
                                   theme.textTheme,
                                   colors.onSurface,
@@ -211,6 +216,7 @@ class BalanceTrendCard extends StatelessWidget {
     required this.balance,
     required this.label,
     required this.now,
+    this.showAmounts = true,
     this.onRecordTransaction,
   });
 
@@ -218,6 +224,7 @@ class BalanceTrendCard extends StatelessWidget {
   final WalletBalance? balance;
   final String Function(DateTime) label;
   final DateTime now;
+  final bool showAmounts;
   final VoidCallback? onRecordTransaction;
 
   @override
@@ -277,19 +284,20 @@ class BalanceTrendCard extends StatelessWidget {
             runSpacing: TrackXSpace.xs,
             children: [
               Text(
-                'Start ${formatRupees(points.first.totalPaise)}',
+                'Start ${_maskedRupees(points.first.totalPaise, showAmounts: showAmounts)}',
                 style: figures,
               ),
               Text(
-                'Latest ${formatRupees(points.last.totalPaise)}',
+                'Latest ${_maskedRupees(points.last.totalPaise, showAmounts: showAmounts)}',
                 style: figures.copyWith(color: lineColor),
               ),
             ],
           ),
           const SizedBox(height: TrackXSpace.m),
           Semantics(
-            label:
-                'Balance trend chart from ${formatRupees(points.first.totalPaise)} to ${formatRupees(points.last.totalPaise)}.',
+            label: showAmounts
+                ? 'Balance trend chart from ${formatRupees(points.first.totalPaise)} to ${formatRupees(points.last.totalPaise)}.'
+                : 'Balance trend chart. Amounts hidden.',
             child: SizedBox(
               height: 180,
               child: RepaintBoundary(
@@ -336,7 +344,7 @@ class BalanceTrendCard extends StatelessWidget {
                         getTooltipItems: (spots) => [
                           for (final spot in spots)
                             LineTooltipItem(
-                              '${label(points[spot.x.toInt()].timestamp)} · ${formatRupees(points[spot.x.toInt()].totalPaise)}',
+                              '${label(points[spot.x.toInt()].timestamp)} · ${_maskedRupees(points[spot.x.toInt()].totalPaise, showAmounts: showAmounts)}',
                               TrackXTypography.chartTooltip(
                                 theme.textTheme,
                                 colors.onSurface,
@@ -391,10 +399,12 @@ class CashDigitalDonutCard extends StatefulWidget {
   const CashDigitalDonutCard({
     super.key,
     required this.balance,
+    this.showAmounts = true,
     this.onRecordTransaction,
   });
 
   final WalletBalance? balance;
+  final bool showAmounts;
   final VoidCallback? onRecordTransaction;
 
   @override
@@ -500,7 +510,7 @@ class _CashDigitalDonutCardState extends State<CashDigitalDonutCard> {
                       children: [
                         Text('Total', style: theme.textTheme.labelSmall),
                         Text(
-                          formatRupees(total),
+                          _maskedRupees(total, showAmounts: widget.showAmounts),
                           style: TrackXTypography.financial(
                             theme.textTheme.titleSmall!,
                           ),
@@ -517,7 +527,7 @@ class _CashDigitalDonutCardState extends State<CashDigitalDonutCard> {
             color: cashColor,
             label: 'Cash',
             value:
-                '${formatRupees(cash)}${validProportions ? ' · $cashShare%' : ''}',
+                '${_maskedRupees(cash, showAmounts: widget.showAmounts)}${validProportions ? ' · $cashShare%' : ''}',
             style: figures,
           ),
           const SizedBox(height: TrackXSpace.xs),
@@ -525,7 +535,7 @@ class _CashDigitalDonutCardState extends State<CashDigitalDonutCard> {
             color: digitalColor,
             label: digitalLabel,
             value:
-                '${formatRupees(digital)}${validProportions ? ' · $digitalShare%' : ''}',
+                '${_maskedRupees(digital, showAmounts: widget.showAmounts)}${validProportions ? ' · $digitalShare%' : ''}',
             style: figures,
           ),
         ],
@@ -539,11 +549,13 @@ class SpendingByMethodCard extends StatelessWidget {
     super.key,
     required this.cashDebitPaise,
     required this.digitalDebitPaise,
+    this.showAmounts = true,
     this.onRecordTransaction,
   });
 
   final int cashDebitPaise;
   final int digitalDebitPaise;
+  final bool showAmounts;
   final VoidCallback? onRecordTransaction;
 
   @override
@@ -584,6 +596,7 @@ class SpendingByMethodCard extends StatelessWidget {
             percent: cashPercent,
             fraction: cashDebitPaise / total,
             color: cashColor,
+            showAmounts: showAmounts,
           ),
           const SizedBox(height: TrackXSpace.m),
           _MethodBar(
@@ -592,6 +605,7 @@ class SpendingByMethodCard extends StatelessWidget {
             percent: digitalPercent,
             fraction: digitalDebitPaise / total,
             color: digitalColor,
+            showAmounts: showAmounts,
           ),
           if (cashDebitPaise != digitalDebitPaise) ...[
             const SizedBox(height: TrackXSpace.m),
@@ -615,6 +629,7 @@ class _MethodBar extends StatelessWidget {
     required this.percent,
     required this.fraction,
     required this.color,
+    required this.showAmounts,
   });
 
   final String label;
@@ -622,6 +637,7 @@ class _MethodBar extends StatelessWidget {
   final int percent;
   final double fraction;
   final Color color;
+  final bool showAmounts;
 
   @override
   Widget build(BuildContext context) {
@@ -630,7 +646,9 @@ class _MethodBar extends StatelessWidget {
     final figures = TrackXTypography.financial(theme.textTheme.bodyMedium!);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
-      label: '$label spending ${formatRupees(amountPaise)}, $percent percent',
+      label: showAmounts
+          ? '$label spending ${formatRupees(amountPaise)}, $percent percent'
+          : '$label spending $percent percent, amount hidden',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -644,7 +662,7 @@ class _MethodBar extends StatelessWidget {
               children: [
                 Text(label, style: theme.textTheme.titleSmall),
                 Text(
-                  '${formatRupees(amountPaise)} · $percent%',
+                  '${_maskedRupees(amountPaise, showAmounts: showAmounts)} · $percent%',
                   style: figures,
                 ),
               ],
@@ -717,10 +735,12 @@ class MultiWalletDistributionCard extends StatefulWidget {
   const MultiWalletDistributionCard({
     super.key,
     required this.balance,
+    this.showAmounts = true,
     this.onRecordTransaction,
   });
 
   final WalletBalance balance;
+  final bool showAmounts;
   final VoidCallback? onRecordTransaction;
 
   @override
@@ -816,7 +836,7 @@ class _MultiWalletDistributionCardState
                       children: [
                         Text('Total', style: theme.textTheme.labelSmall),
                         Text(
-                          formatRupees(total),
+                          _maskedRupees(total, showAmounts: widget.showAmounts),
                           style: TrackXTypography.financial(
                             theme.textTheme.titleSmall!,
                           ),
@@ -835,13 +855,13 @@ class _MultiWalletDistributionCardState
               color: items[i].color,
               label: items[i].label,
               value:
-                  '${formatRupees(items[i].balancePaise)}${validProportions ? ' · ${(100 * items[i].balancePaise / total).round()}%' : ''}',
+                  '${_maskedRupees(items[i].balancePaise, showAmounts: widget.showAmounts)}${validProportions ? ' · ${(100 * items[i].balancePaise / total).round()}%' : ''}',
               style: figures,
             ),
           ],
           const SizedBox(height: TrackXSpace.s),
           Text(
-            'Combined Digital subtotal: ${formatRupees(wallet.digitalPaise)}',
+            'Combined Digital subtotal: ${_maskedRupees(wallet.digitalPaise, showAmounts: widget.showAmounts)}',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -856,12 +876,14 @@ class WalletComparisonCard extends StatefulWidget {
   const WalletComparisonCard({
     super.key,
     required this.breakdown,
+    this.showAmounts = true,
     this.selectedWalletId,
     this.onSelectWallet,
     this.onRecordTransaction,
   });
 
   final List<WalletPeriodStats> breakdown;
+  final bool showAmounts;
   final String? selectedWalletId;
   final ValueChanged<String?>? onSelectWallet;
   final VoidCallback? onRecordTransaction;
@@ -990,7 +1012,7 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
                                   ? stat.creditPaise
                                   : stat.debitPaise;
                               return BarTooltipItem(
-                                '${stat.label}\n$direction ${formatRupees(paise)}',
+                                '${stat.label}\n$direction ${_maskedRupees(paise, showAmounts: widget.showAmounts)}',
                                 TrackXTypography.chartTooltip(
                                   theme.textTheme,
                                   colors.onSurface,
@@ -1076,7 +1098,7 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
                             ],
                           ),
                           Text(
-                            'In ${formatRupees(stat.creditPaise)} · Out ${formatRupees(stat.debitPaise)}',
+                            'In ${_maskedRupees(stat.creditPaise, showAmounts: widget.showAmounts)} · Out ${_maskedRupees(stat.debitPaise, showAmounts: widget.showAmounts)}',
                             style: TrackXTypography.financial(
                               theme.textTheme.bodySmall!,
                             ).copyWith(color: colors.onSurfaceVariant),
@@ -1089,6 +1111,7 @@ class _WalletComparisonCardState extends State<WalletComparisonCard> {
                       children: [
                         FinanceAmount(
                           stat.netPaise,
+                          visible: widget.showAmounts,
                           style: theme.textTheme.titleSmall,
                         ),
                         Text(
@@ -1115,11 +1138,13 @@ class FlowTrendLineChart extends StatefulWidget {
     required this.buckets,
     required this.isCredit,
     required this.label,
+    this.showAmounts = true,
   });
 
   final List<CashFlowBucket> buckets;
   final bool isCredit;
   final String Function(DateTime) label;
+  final bool showAmounts;
 
   @override
   State<FlowTrendLineChart> createState() => _FlowTrendLineChartState();
@@ -1197,7 +1222,7 @@ class _FlowTrendLineChartState extends State<FlowTrendLineChart> {
                         getTooltipItems: (spots) => [
                           for (final s in spots)
                             LineTooltipItem(
-                              '${widget.label(buckets[s.spotIndex].start)}\n${formatRupees(_val(buckets[s.spotIndex]))}',
+                              '${widget.label(buckets[s.spotIndex].start)}\n${_maskedRupees(_val(buckets[s.spotIndex]), showAmounts: widget.showAmounts)}',
                               TrackXTypography.financial(
                                 theme.textTheme.labelSmall!,
                               ).copyWith(color: Colors.white),
@@ -1239,6 +1264,7 @@ class CategoryDistributionCard extends StatefulWidget {
     required this.stats,
     required this.totalPaise,
     required this.isCredit,
+    this.showAmounts = true,
     this.selectedCategoryId,
     this.onTapCategory,
   });
@@ -1246,6 +1272,7 @@ class CategoryDistributionCard extends StatefulWidget {
   final List<CategoryPeriodStats> stats;
   final int totalPaise;
   final bool isCredit;
+  final bool showAmounts;
   final String? selectedCategoryId;
   final ValueChanged<CategoryPeriodStats>? onTapCategory;
 
@@ -1461,6 +1488,7 @@ class _CategoryDistributionCardState extends State<CategoryDistributionCard> {
                           ),
                           FinanceAmount(
                             item.totalPaise,
+                            visible: widget.showAmounts,
                             style: theme.textTheme.titleSmall?.copyWith(
                               color: barAccent,
                             ),
@@ -1498,11 +1526,13 @@ class WalletFlowBreakdownCard extends StatelessWidget {
     super.key,
     required this.stats,
     required this.isCredit,
+    this.showAmounts = true,
     this.onTapWallet,
   });
 
   final List<WalletPeriodStats> stats;
   final bool isCredit;
+  final bool showAmounts;
   final ValueChanged<WalletPeriodStats>? onTapWallet;
 
   @override
@@ -1563,6 +1593,7 @@ class WalletFlowBreakdownCard extends StatelessWidget {
                           const SizedBox(width: TrackXSpace.s),
                           FinanceAmount(
                             isCredit ? w.creditPaise : w.debitPaise,
+                            visible: showAmounts,
                             style: theme.textTheme.titleSmall?.copyWith(
                               color: accent,
                             ),
@@ -1601,12 +1632,14 @@ class WalletBalanceTrendCard extends StatelessWidget {
     required this.walletLabel,
     required this.accent,
     required this.label,
+    this.showAmounts = true,
   });
 
   final List<BalancePoint> points;
   final String walletLabel;
   final Color accent;
   final String Function(DateTime) label;
+  final bool showAmounts;
 
   @override
   Widget build(BuildContext context) {
@@ -1664,7 +1697,7 @@ class WalletBalanceTrendCard extends StatelessWidget {
                   getTooltipItems: (spots) => [
                     for (final s in spots)
                       LineTooltipItem(
-                        '$walletLabel · ${label(points[s.spotIndex].timestamp)}\n${formatRupees(points[s.spotIndex].totalPaise)}',
+                        '$walletLabel · ${label(points[s.spotIndex].timestamp)}\n${_maskedRupees(points[s.spotIndex].totalPaise, showAmounts: showAmounts)}',
                         TrackXTypography.financial(theme.textTheme.labelSmall!)
                             .copyWith(color: Colors.white),
                       ),
@@ -1691,6 +1724,169 @@ class WalletBalanceTrendCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Interactive bar comparison for top active categories using `fl_chart`.
+class CategoryComparisonBarChart extends StatefulWidget {
+  const CategoryComparisonBarChart({
+    super.key,
+    required this.stats,
+    required this.totalPaise,
+    this.showAmounts = true,
+    this.onTapCategory,
+  });
+
+  final List<CategoryPeriodStats> stats;
+  final int totalPaise;
+  final bool showAmounts;
+  final ValueChanged<CategoryPeriodStats>? onTapCategory;
+
+  @override
+  State<CategoryComparisonBarChart> createState() =>
+      _CategoryComparisonBarChartState();
+}
+
+class _CategoryComparisonBarChartState
+    extends State<CategoryComparisonBarChart> {
+  int? _touched;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final brightness = theme.brightness;
+    final items = widget.stats
+        .where((s) => s.totalPaise > 0)
+        .take(8)
+        .toList(growable: false);
+    if (items.isEmpty || widget.totalPaise <= 0) {
+      return const SizedBox.shrink();
+    }
+    final highest = items.first.totalPaise;
+
+    return Semantics(
+      label: 'Category comparison bar chart',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = max(constraints.maxWidth, items.length * 64.0);
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              height: 220,
+              child: RepaintBoundary(
+                child: BarChart(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  BarChartData(
+                    minY: 0,
+                    maxY: max(1.0, highest / 100 * 1.15),
+                    borderData: FlBorderData(show: false),
+                    gridData: const FlGridData(drawVerticalLine: false),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(),
+                      leftTitles: const AxisTitles(),
+                      rightTitles: const AxisTitles(),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 42,
+                          getTitlesWidget: (value, meta) {
+                            final idx = value.toInt();
+                            if (idx < 0 || idx >= items.length) {
+                              return const SizedBox.shrink();
+                            }
+                            final item = items[idx];
+                            final short = item.name.length > 9
+                                ? '${item.name.substring(0, 8)}…'
+                                : item.name;
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    item.icon.iconData,
+                                    size: 13,
+                                    color: item.color.resolve(brightness),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    short,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    barTouchData: BarTouchData(
+                      touchCallback: (event, response) {
+                        final idx = event.isInterestedForInteractions
+                            ? response?.spot?.touchedBarGroupIndex
+                            : null;
+                        if (idx != _touched) setState(() => _touched = idx);
+                        if (event is FlTapUpEvent &&
+                            idx != null &&
+                            idx >= 0 &&
+                            idx < items.length) {
+                          widget.onTapCategory?.call(items[idx]);
+                        }
+                      },
+                      touchTooltipData: BarTouchTooltipData(
+                        fitInsideHorizontally: true,
+                        fitInsideVertically: true,
+                        getTooltipColor: (_) => colors.surfaceContainerHigh,
+                        getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                          final item = items[group.x];
+                          final share = widget.totalPaise == 0
+                              ? 0
+                              : (item.totalPaise * 100 / widget.totalPaise)
+                                    .toStringAsFixed(0);
+                          return BarTooltipItem(
+                            '${item.name}\n${_maskedRupees(item.totalPaise, showAmounts: widget.showAmounts)} · $share%',
+                            TrackXTypography.chartTooltip(
+                              theme.textTheme,
+                              colors.onSurface,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    barGroups: [
+                      for (var i = 0; i < items.length; i++)
+                        BarChartGroupData(
+                          x: i,
+                          barRods: [
+                            BarChartRodData(
+                              toY: items[i].totalPaise / 100,
+                              width: 18,
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(6),
+                              ),
+                              color: (_touched == null || _touched == i)
+                                  ? items[i].color.resolve(brightness)
+                                  : items[i].color
+                                        .resolve(brightness)
+                                        .withValues(alpha: 0.38),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
