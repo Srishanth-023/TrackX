@@ -112,6 +112,8 @@ class E2eeMigrationCoordinator {
     }
 
     E2eeKeyring keyring;
+    String? freshRecoveryKey;
+    String? freshRecoveryKeyId;
     if (status.mode == AccountEncryptionMode.migrating) {
       if (session.keyring != null && session.keyring!.uid == uid) {
         keyring = session.keyring!;
@@ -144,6 +146,8 @@ class E2eeMigrationCoordinator {
         recoveryEntropy: recoveryEntropy,
       );
       keyring = prepared.keyring;
+      freshRecoveryKey = prepared.formattedRecoveryKey;
+      freshRecoveryKeyId = prepared.envelope.recoveryKeyId;
       final encDevice = await _codec.encryptDocument(
         keyring: keyring,
         domain: E2eeDomain.devices,
@@ -697,6 +701,13 @@ class E2eeMigrationCoordinator {
       }),
     );
 
+    if (freshRecoveryKey != null && freshRecoveryKeyId != null) {
+      await e2eeRepo.syncCloudRecoveryBackup(
+        recoveryKey: freshRecoveryKey,
+        recoveryKeyId: freshRecoveryKeyId,
+        activeKeyVersion: keyring.activeKeyVersion,
+      );
+    }
     report(
       MigrationStage.completed,
       'Migration complete ($totalMigrated records encrypted).',

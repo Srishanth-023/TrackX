@@ -9,6 +9,7 @@ import 'app/app_environment.dart';
 import 'app/firebase_build_options.dart';
 import 'app/trackx_app.dart';
 import 'core/app_reliability.dart';
+import 'core/e2ee/e2ee_cloud_recovery_android.dart';
 import 'core/e2ee/e2ee_key_storage_android.dart';
 import 'core/e2ee/e2ee_session.dart';
 import 'data/app_recovery_store.dart';
@@ -158,6 +159,7 @@ Future<AppDependencies> _initialize() async {
       : await configureFirebaseCloud(FirebaseBuildOptions.cloud(environment));
   final e2eeSession = E2eeSessionController(
     storage: const AndroidDeviceKeyStorage(),
+    cloudRecovery: const AndroidBlockStoreRecoveryStore(),
   );
   final accountSetup = FirebaseAccountSetupRepository(
     firebase.firestore,

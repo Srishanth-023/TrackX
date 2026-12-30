@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_reliability.dart';
+import '../core/e2ee/e2ee_cloud_recovery.dart';
 import '../data/app_recovery_store.dart';
 import '../data/firebase_e2ee_repository.dart';
 import '../features/analytics/analytics_page.dart';
@@ -206,7 +207,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ? 'Save a recovery backup'
         : 'Protect existing history';
     final detail = pendingBackup
-        ? 'Back up your recovery key or set a passphrase so losing this device never locks your encrypted data.'
+        ? (e2ee.cloudBackupStaged
+              ? 'Device backup is staged via Block Store (cloud sync not verified). Save your key or passphrase so losing this phone never locks your data.'
+              : e2ee.cloudCapability == CloudRecoveryCapability.e2eeUnavailable
+              ? 'Automatic Block Store backup needs a screen lock. Back up your recovery key or set a passphrase below.'
+              : 'Back up your recovery key or set a passphrase so losing this device never locks your encrypted data.')
         : 'Set up a recovery backup to upgrade your existing account to automatic encryption.';
     return FinancePanel(
       child: Row(
