@@ -63,6 +63,7 @@ class HomePage extends StatefulWidget {
     this.blockedByOtherOperation = false,
     this.onProfile,
     this.onManageWallets,
+    this.onOpenCategories,
     this.onOpenDebts,
     this.debts,
     this.categories,
@@ -74,6 +75,8 @@ class HomePage extends StatefulWidget {
     this.onTutorialSnackBarChanged,
     this.defaultWalletId,
     this.visibilityScope,
+    this.amountsVisible,
+    this.onToggleAmountsVisible,
     this.protectionBanner,
   });
 
@@ -91,6 +94,7 @@ class HomePage extends StatefulWidget {
   final bool blockedByOtherOperation;
   final VoidCallback? onProfile;
   final VoidCallback? onManageWallets;
+  final VoidCallback? onOpenCategories;
   final VoidCallback? onOpenDebts;
   final DebtRepository? debts;
   final CategoryRepository? categories;
@@ -102,6 +106,8 @@ class HomePage extends StatefulWidget {
   final ValueChanged<bool>? onTutorialSnackBarChanged;
   final String? defaultWalletId;
   final ({String scope, String uid})? visibilityScope;
+  final bool? amountsVisible;
+  final VoidCallback? onToggleAmountsVisible;
   final Widget? protectionBanner;
 
   @override
@@ -119,6 +125,7 @@ class _HomePageState extends State<HomePage> {
   late LedgerIntent? _unconfirmed = widget.initialPending;
   bool _showBalance = false;
   bool _visibilityChanged = false;
+  bool get _effectiveShowBalance => widget.amountsVisible ?? _showBalance;
   Timer? _successTimer;
   Timer? _undoTimer;
   static const _preferences = MethodChannel('trackx/transaction-preferences');
@@ -174,6 +181,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadVisibility() async {
+    if (widget.amountsVisible != null) return;
     final scope = widget.visibilityScope;
     if (scope == null || widget.tutorialKeyFor != null) return;
     try {
@@ -195,6 +203,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _toggleVisibility() async {
+    if (widget.onToggleAmountsVisible != null) {
+      if (_effectiveShowBalance && _undoNotice != null) _undoNotice?.close();
+      widget.onToggleAmountsVisible!();
+      return;
+    }
     _visibilityChanged = true;
     if (_showBalance && _undoNotice != null) _undoNotice?.close();
     setState(() => _showBalance = !_showBalance);
@@ -421,7 +434,9 @@ class _HomePageState extends State<HomePage> {
   void _offerUndo(LedgerIntent saved, {WalletBalance? balance}) {
     final label = saved.kind == EntryKind.credit ? 'Credited' : 'Debited';
     final direction = saved.kind == EntryKind.credit ? 'to' : 'from';
-    final amount = _showBalance ? ' ${formatRupees(saved.amountPaise)}' : '';
+    final amount = _effectiveShowBalance
+        ? ' ${formatRupees(saved.amountPaise)}'
+        : '';
     final walletName =
         saved.walletNameSnapshot ??
         balance?.nameFor(saved.walletId) ??
@@ -504,7 +519,7 @@ class _HomePageState extends State<HomePage> {
           intent: intent,
           repository: ledger,
           onUnconfirmed: _setUnconfirmed,
-          showAmount: _showBalance,
+          showAmount: _effectiveShowBalance,
         ),
       );
     } finally {
@@ -625,7 +640,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         child: _HeroBalance(
                           balance: balance,
-                          visible: _showBalance,
+                          visible: _effectiveShowBalance,
                           outstandingDebtPaise: _outstandingDebtPaise,
                           showDebtSummary: widget.debts != null,
                           onTapMoneyToReceive: widget.onOpenDebts,
@@ -665,7 +680,7 @@ class _HomePageState extends State<HomePage> {
                                 label: 'Cash',
                                 icon: Icons.payments_outlined,
                                 paise: balance.cashPaise,
-                                visible: _showBalance,
+                                visible: _effectiveShowBalance,
                                 onEdit: canWrite
                                     ? () => _open(
                                         EntryKind.adjustment,
@@ -684,7 +699,7 @@ class _HomePageState extends State<HomePage> {
                                       ? Icons.account_balance_wallet_outlined
                                       : onlyDigital.icon.iconData,
                                   paise: onlyDigital.balancePaise,
-                                  visible: _showBalance,
+                                  visible: _effectiveShowBalance,
                                   onEdit: canWrite
                                       ? () => _open(
                                           EntryKind.adjustment,
@@ -721,7 +736,7 @@ class _HomePageState extends State<HomePage> {
                                 countBadge: '${balance.digitalWallets.length}',
                                 icon: Icons.account_balance_wallet_outlined,
                                 paise: balance.digitalPaise,
-                                visible: _showBalance,
+                                visible: _effectiveShowBalance,
                                 expanded: _digitalExpanded,
                                 reduceMotion: reduceMotion,
                                 onTap: () => setState(
@@ -735,7 +750,7 @@ class _HomePageState extends State<HomePage> {
                                     icon: dw.icon.iconData,
                                     accent: dw.color.resolve(theme.brightness),
                                     paise: dw.balancePaise,
-                                    visible: _showBalance,
+                                    visible: _effectiveShowBalance,
                                     compact: true,
                                     onEdit: canWrite
                                         ? () => _open(
@@ -818,7 +833,8 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ],
                       ),
-                      if (widget.ledger != null) ...[
+                      if (widget.ledger != null ||
+                          widget.onOpenCategories != null) ...[
                         const SizedBox(height: TrackXSpace.s),
                         Align(
                           alignment: AlignmentDirectional.centerEnd,
@@ -827,7 +843,24 @@ class _HomePageState extends State<HomePage> {
                             runSpacing: TrackXSpace.xs,
                             alignment: WrapAlignment.end,
                             children: [
-                              if (widget.debts != null)
+                              if (widget.onOpenCategories != null)
+                                OutlinedButton.icon(
+                                  key: widget.tutorialKeyFor?.call(
+                                    TutorialTargetId.categoriesShortcut,
+                                  ),
+                                  onPressed:
+                                      _unconfirmed == null &&
+                                          !widget.blockedByOtherOperation &&
+                                          !_editing
+                                      ? () {
+                                          HapticFeedback.selectionClick();
+                                          widget.onOpenCategories!();
+                                        }
+                                      : null,
+                                  icon: const Icon(Icons.category_outlined),
+                                  label: const Text('Categories'),
+                                ),
+                              if (widget.debts != null && widget.ledger != null)
                                 OutlinedButton.icon(
                                   key: widget.tutorialKeyFor?.call(
                                     TutorialTargetId.debtAndReceiveSection,
@@ -838,19 +871,20 @@ class _HomePageState extends State<HomePage> {
                                   icon: const Icon(Icons.handshake_outlined),
                                   label: const Text('Debt'),
                                 ),
-                              OutlinedButton.icon(
-                                key: widget.tutorialKeyFor?.call(
-                                  TutorialTargetId.transferButton,
+                              if (widget.ledger != null)
+                                OutlinedButton.icon(
+                                  key: widget.tutorialKeyFor?.call(
+                                    TutorialTargetId.transferButton,
+                                  ),
+                                  onPressed: canWrite
+                                      ? () => _open(
+                                          EntryKind.transfer,
+                                          balance: balance,
+                                        )
+                                      : null,
+                                  icon: const Icon(Icons.swap_horiz_rounded),
+                                  label: const Text('Transfer'),
                                 ),
-                                onPressed: canWrite
-                                    ? () => _open(
-                                        EntryKind.transfer,
-                                        balance: balance,
-                                      )
-                                    : null,
-                                icon: const Icon(Icons.swap_horiz_rounded),
-                                label: const Text('Transfer'),
-                              ),
                             ],
                           ),
                         ),
@@ -882,7 +916,7 @@ class _HomePageState extends State<HomePage> {
                                       ),
                                       FinanceAmount(
                                         report.creditPaise,
-                                        visible: _showBalance,
+                                        visible: _effectiveShowBalance,
                                       ),
                                       Text(
                                         'Debits',
@@ -890,7 +924,7 @@ class _HomePageState extends State<HomePage> {
                                       ),
                                       FinanceAmount(
                                         report.debitPaise,
-                                        visible: _showBalance,
+                                        visible: _effectiveShowBalance,
                                       ),
                                     ],
                                   ),
@@ -946,7 +980,7 @@ class _HomePageState extends State<HomePage> {
                                   entry: entry,
                                   wallets: balance,
                                   categories: CategoryRegistry(_categories),
-                                  showAmount: _showBalance,
+                                  showAmount: _effectiveShowBalance,
                                   showDate: true,
                                 ),
                             ],

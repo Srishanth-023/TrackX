@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_reliability.dart';
 import '../data/app_recovery_store.dart';
 import '../data/firebase_e2ee_repository.dart';
 import '../features/analytics/analytics_page.dart';
 import '../features/analytics/cash_flow.dart';
+import '../features/categories/manage_categories_page.dart';
 import '../features/debts/debt_management_page.dart';
 import '../features/home/home_page.dart';
 import '../features/ledger/ledger.dart';
@@ -112,13 +114,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           widget.uid!,
           widget.dependencies.environment?.name ?? 'unknown',
         );
+  static const _transactionPrefs = MethodChannel(
+    'trackx/transaction-preferences',
+  );
   int _debitRequest = 0;
   DebitPrefill? _debitPrefill;
   int _prefillSeq = 1;
   LogsFilterRequest? _logsFilter;
   int _logsFilterSeq = 1;
+  AnalyticsViewRequest? _analyticsViewRequest;
+  int _analyticsViewSeq = 1;
   ({ReportPeriod period, DateTime date})? _notificationReport;
   String? _defaultWalletId;
+  bool _amountsVisible = false;
+  bool _amountsVisibilityChanged = false;
+  Map<String, int>? _cachedCategoryCounts;
+  String? _cachedCategoryCountsLabel;
   E2eeAccountStatus? _e2eeStatus;
   late bool _wasLocked = widget.security?.isLocked ?? false;
   late final TutorialController _tutorial = TutorialController(
@@ -128,6 +139,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _select(_Destination.values[index]);
       }
     },
+    onNavigateToAnalyticsCategories: () {
+      if (!mounted) return;
+      _select(_Destination.analytics);
+      setState(() {
+        _analyticsViewRequest = (
+          token: _analyticsViewSeq++,
+          view: AnalyticsView.categories,
+        );
+      });
+    },
+    onCategoryTutorialCompleted: () {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Category tutorial completed.')),
+        );
+    },
     onSandboxChanged: () {
       if (mounted) _invalidate();
     },
@@ -135,6 +164,43 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   String get _preferenceScope =>
       widget.tutorialScope ?? widget.dependencies.environment?.name ?? 'app';
+
+  Future<void> _loadAmountsVisibility() async {
+    final uid = widget.uid;
+    if (uid == null) return;
+    final scope = _preferenceScope;
+    try {
+      final visible = await _transactionPrefs.invokeMethod<bool>(
+        'readBalanceVisibility',
+        {'scope': scope, 'uid': uid},
+      );
+      if (!mounted || widget.uid != uid || _amountsVisibilityChanged) return;
+      setState(() => _amountsVisible = visible ?? false);
+    } on PlatformException {
+      // Keep amounts hidden if preferences fail to read.
+    } on MissingPluginException {
+      // Host widget tests may not register native channel handlers.
+    }
+  }
+
+  Future<void> _toggleAmountsVisible() async {
+    _amountsVisibilityChanged = true;
+    final next = !_amountsVisible;
+    setState(() => _amountsVisible = next);
+    final uid = widget.uid;
+    if (uid == null) return;
+    try {
+      await _transactionPrefs.invokeMethod<void>('writeBalanceVisibility', {
+        'scope': _preferenceScope,
+        'uid': uid,
+        'visible': next,
+      });
+    } on PlatformException {
+      // Session visibility remains updated.
+    } on MissingPluginException {
+      // Host widget tests may not register native channel handlers.
+    }
+  }
 
   Future<void> _loadDefaultWallet() async {
     final uid = widget.uid;
@@ -268,6 +334,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           widget.uid != null && widget.dependencies.remindersFor != null,
       hasSecurity: widget.security != null,
       hasExport: widget.uid != null && widget.dependencies.exportFor != null,
+      hasCategories:
+          widget.uid != null && widget.dependencies.categoriesFor != null,
     );
     if (widget.uid != null && widget.tutorialStorage != null) {
       unawaited(
@@ -280,6 +348,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     }
     unawaited(_loadDefaultWallet());
+    unawaited(_loadAmountsVisibility());
     unawaited(_loadE2eeStatus());
     final notices = _notices;
     if (notices == null) return;
@@ -296,6 +365,34 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   LedgerIntent? _pending;
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.security != widget.security) {
+      oldWidget.security?.removeListener(_onSecurityChanged);
+      widget.security?.addListener(_onSecurityChanged);
+      _wasLocked = widget.security?.isLocked ?? false;
+    }
+    if (oldWidget.uid != widget.uid ||
+        oldWidget.tutorialScope != widget.tutorialScope) {
+      _amountsVisible = false;
+      _amountsVisibilityChanged = false;
+      _defaultWalletId = null;
+      _cachedCategoryCounts = null;
+      _cachedCategoryCountsLabel = null;
+      _analyticsViewRequest = null;
+      _monthly.value = null;
+      if (widget.uid != null && widget.tutorialStorage != null) {
+        unawaited(_tutorial.bindAccount(_preferenceScope, widget.uid!));
+      } else {
+        _tutorial.unbindAccount();
+      }
+      unawaited(_loadDefaultWallet());
+      unawaited(_loadAmountsVisibility());
+      unawaited(_loadE2eeStatus());
+    }
+  }
 
   Future<void> _bindNotices(AccountNotifications notices) async {
     await notices.call<void>('bind');
@@ -517,12 +614,52 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _invalidate({bool home = true, bool logs = true}) {
     _monthly.value = null;
+    _cachedCategoryCounts = null;
+    _cachedCategoryCountsLabel = null;
     setState(() {
       if (home) _homeRevision++;
       if (logs) _logsRevision++;
       _analyticsRevision++;
     });
     unawaited(_syncAndConsumeReminders());
+  }
+
+  Future<void> _openCategories() async {
+    if (_tutorial.isCategoryTutorialActive &&
+        _tutorial.currentStep?.id == TutorialStepId.catShortcut) {
+      _tutorial.nextStep();
+      return;
+    }
+    final uid = widget.uid;
+    final repo = _tutorial.isWalkthroughActive && _tutorial.sandbox != null
+        ? _tutorial.sandbox!
+        : (uid == null ? null : widget.dependencies.categoriesFor?.call(uid));
+    if (repo == null || _unconfirmedHome || _unconfirmedLog) return;
+    if (!_tutorial.isWalkthroughActive &&
+        _tutorial.shouldAutoLaunchCategoryTutorial) {
+      _select(_Destination.home);
+      _tutorial.startCategoryTutorial();
+      return;
+    }
+    if (_tutorial.isWalkthroughActive) {
+      _tutorial.setInteractiveModalOpen(true);
+    }
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ManageCategoriesPage(
+            repository: repo,
+            cachedCounts: _cachedCategoryCounts,
+            cachedCountsLabel: _cachedCategoryCountsLabel,
+            onChanged: _invalidate,
+          ),
+        ),
+      );
+    } finally {
+      if (_tutorial.isWalkthroughActive) {
+        _tutorial.setInteractiveModalOpen(false);
+      }
+    }
   }
 
   Future<void> _openDebts() async {
@@ -701,6 +838,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : widget.dependencies.categoriesFor?.call(widget.uid!));
         final availableFeatures = <FeatureTutorialId>{
           FeatureTutorialId.walletsAndBalances,
+          if (widget.uid != null && widget.dependencies.categoriesFor != null)
+            FeatureTutorialId.categories,
           FeatureTutorialId.creditsAndDebits,
           FeatureTutorialId.transfers,
           if (widget.uid != null && widget.dependencies.debtsFor != null)
@@ -733,6 +872,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           !inTutorial && widget.dependencies.hasSampleData,
                       ledger: inTutorial ? sandbox! : widget.ledger,
                       defaultWalletId: inTutorial ? null : _defaultWalletId,
+                      amountsVisible: inTutorial ? true : _amountsVisible,
+                      onToggleAmountsVisible: inTutorial
+                          ? null
+                          : _toggleAmountsVisible,
                       visibilityScope: widget.uid == null
                           ? null
                           : (scope: _preferenceScope, uid: widget.uid!),
@@ -769,6 +912,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           : _openManageWallets,
                       debts: activeDebts,
                       categories: activeCategories,
+                      onOpenCategories: activeCategories == null
+                          ? null
+                          : _openCategories,
                       onOpenDebts: activeDebts == null ? null : _openDebts,
                       onViewLogs: () => _select(_Destination.logs),
                       onLedgerChanged: () => _invalidate(home: false),
@@ -792,6 +938,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       notificationReport: inTutorial
                           ? null
                           : _notificationReport,
+                      requestedView: _analyticsViewRequest,
+                      amountsVisible: inTutorial ? true : _amountsVisible,
+                      onToggleAmountsVisible: inTutorial
+                          ? null
+                          : _toggleAmountsVisible,
+                      onCategoryCountsLoaded: inTutorial
+                          ? null
+                          : (counts, label) {
+                              _cachedCategoryCounts = counts;
+                              _cachedCategoryCountsLabel = label;
+                            },
                       onPeriodChanged: (period) {
                         if (inTutorial) return;
                         _reportPeriod = period.name;
@@ -823,6 +980,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       tutorialPeriodKey: inTutorial
                           ? _tutorial.keyFor(
                               TutorialTargetId.analyticsPeriodSelector,
+                            )
+                          : null,
+                      tutorialCategoriesKey: inTutorial
+                          ? _tutorial.keyFor(
+                              TutorialTargetId.analyticsCategoriesView,
                             )
                           : null,
                     ),
@@ -880,6 +1042,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                       onWalletsChanged: _invalidate,
                       onCategoriesChanged: _invalidate,
+                      onOpenCategories:
+                          widget.uid == null ||
+                              widget.dependencies.categoriesFor == null
+                          ? null
+                          : _openCategories,
                       onCustomReminders:
                           widget.uid == null ||
                               widget.dependencies.remindersFor == null
@@ -919,6 +1086,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           : null,
                       onReplayWalkthrough: () =>
                           _tutorial.startWalkthrough(skipWelcome: false),
+                      onReplayCategoryTutorial:
+                          widget.uid == null ||
+                              widget.dependencies.categoriesFor == null
+                          ? null
+                          : () => _tutorial.startCategoryTutorial(),
                       availableFeatureTutorials: availableFeatures,
                       onFeatureTutorial: widget.tutorialStorage == null
                           ? null
@@ -1037,6 +1209,44 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            if (inTutorial &&
+                (_tutorial.currentStep?.showsCategoriesOverlay ?? false))
+              Positioned.fill(
+                child: PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (didPop) return;
+                    if (_tutorial.canGoBack) {
+                      _tutorial.previousStep();
+                    } else {
+                      _tutorial.skipWalkthrough();
+                    }
+                  },
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: ManageCategoriesPage(
+                      repository: sandbox!,
+                      onBackPressed: () {
+                        if (_tutorial.canGoBack) {
+                          _tutorial.previousStep();
+                        } else {
+                          _tutorial.skipWalkthrough();
+                        }
+                      },
+                      onModalChanged: _tutorial.setInteractiveModalOpen,
+                      tutorialKindKey: _tutorial.keyFor(
+                        TutorialTargetId.categoriesKindTabs,
+                      ),
+                      tutorialAddKey: _tutorial.keyFor(
+                        TutorialTargetId.categoriesAddButton,
+                      ),
+                      tutorialFirstItemKey: _tutorial.keyFor(
+                        TutorialTargetId.categoriesManageList,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_tutorial.isWalkthroughActive)
               TutorialOverlay(controller: _tutorial),
           ],
