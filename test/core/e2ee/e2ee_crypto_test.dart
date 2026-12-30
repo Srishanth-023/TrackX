@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/core/e2ee/e2ee_cloud_recovery.dart';
 import 'package:trackx/core/e2ee/e2ee_crypto.dart';
 import 'package:trackx/core/e2ee/e2ee_document_codec.dart';
 import 'package:trackx/core/e2ee/e2ee_session.dart';
@@ -566,6 +567,296 @@ void main() {
       await session.clearCurrentAccount();
       expect(session.hasDeviceKeys, isFalse);
       zeroBytes(mek);
+    });
+
+    test('Block Store backup requires E2EE availability, isolates accounts/scopes, never claims verified cloud sync, and cleans up on wipe', () async {
+      final storage = InMemoryDeviceKeyStorage();
+      final cloud = InMemoryCloudRecoveryBackupStore();
+      final session = E2eeSessionController(
+        storage: storage,
+        cloudRecovery: cloud,
+        crypto: crypto,
+      );
+      final keyA = RecoveryKeyCodec.generateFormatted(Random(21));
+      final keyIdA = await crypto.deriveRecoveryKeyId(
+        recoveryEntropy: RecoveryKeyCodec.decode(keyA),
+        uid: 'uid_a',
+      );
+      final keyB = RecoveryKeyCodec.generateFormatted(Random(22));
+      final keyIdB = await crypto.deriveRecoveryKeyId(
+        recoveryEntropy: RecoveryKeyCodec.decode(keyB),
+        uid: 'uid_b',
+      );
+      final mekA = crypto.generateMasterKey();
+      final krA = E2eeKeyring(
+        uid: 'uid_a',
+        deviceId: 'dv_${'a1' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: mekA},
+        crypto: crypto,
+      );
+
+      // 1. Refuse storing recovery material when E2EE is unavailable (e.g. no screen lock).
+      cloud.availability = const CloudRecoveryAvailability(
+        playServicesAvailable: true,
+        e2eeAvailable: false,
+        capability: CloudRecoveryCapability.e2eeUnavailable,
+      );
+      final refused = await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 1000,
+        ),
+      );
+      expect(refused.saved, isFalse);
+      expect(refused.cloudSyncVerified, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNull);
+
+      // 2. When E2EE is available, staging succeeds locally with cloudSyncVerified == false
+      //    and leaves offline recovery reminder intact (`hasPendingRecoveryBackup == true`).
+      cloud.availability = const CloudRecoveryAvailability(
+        playServicesAvailable: true,
+        e2eeAvailable: true,
+        capability: CloudRecoveryCapability.supported,
+      );
+      await session.bindAccount('production', 'uid_a', unlock: false);
+      await session.saveUnlockedKeyring(
+        'production',
+        'uid_a',
+        krA,
+        recoveryBackedUp: false,
+        pendingRecoveryKey: keyA,
+      );
+      final staged = await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 2000,
+        ),
+      );
+      await session.recordCloudBackupResult(staged);
+      expect(staged.saved, isTrue);
+      expect(staged.cloudSyncVerified, isFalse);
+      expect(session.cloudBackupStaged, isTrue);
+      expect(session.hasPendingRecoveryBackup, isTrue);
+
+      // Seed another account + scope to prove isolation across wipes.
+      await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_b',
+          recoveryKeyId: keyIdB,
+          activeKeyVersion: 1,
+          recoveryKey: keyB,
+          updatedAtMs: 2000,
+        ),
+      );
+      await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'emulator',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 2000,
+        ),
+      );
+
+      // Wrong UID / wrong scope / corrupt entry rejection.
+      expect(
+        CloudRecoveryRecord.tryParse(
+          cloud.rawEntry('production', 'uid_a')!,
+          expectedScope: 'production',
+          expectedUid: 'uid_b',
+        ),
+        isNull,
+      );
+      expect(
+        CloudRecoveryRecord.tryParse(
+          cloud.rawEntry('production', 'uid_a')!,
+          expectedScope: 'emulator',
+          expectedUid: 'uid_a',
+        ),
+        isNull,
+      );
+      cloud.seedCorrupt('production', 'uid_corrupt', '{bad-json');
+      final corruptRead = await cloud.retrieve('production', 'uid_corrupt');
+      expect(corruptRead.record, isNull);
+      expect(corruptRead.status, 'corrupt');
+
+      // 3. Routine Sign out (lock()) preserves Keystore + Block Store.
+      session.lock();
+      expect(session.isUnlocked, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNotNull);
+      await session.unlockFromStorage();
+      expect(session.isUnlocked, isTrue);
+      expect(session.cloudBackupStaged, isTrue);
+
+      // 4. Clear Local Data wipes BOTH Keystore and Block Store for the active account only.
+      await session.clearCurrentAccount();
+      expect(session.hasDeviceKeys, isFalse);
+      expect(session.cloudBackupStaged, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNull);
+      expect(cloud.rawEntry('production', 'uid_b'), isNotNull);
+      expect(cloud.rawEntry('emulator', 'uid_a'), isNotNull);
+
+      // 5. eraseAccount wipes target account Block Store cleanly.
+      await session.eraseAccount('production', 'uid_b');
+      expect(cloud.rawEntry('production', 'uid_b'), isNull);
+
+      zeroBytes(mekA);
+    });
+
+    test('Block Store backup requires E2EE availability, isolates accounts/scopes, never claims verified cloud sync, and cleans up on wipe', () async {
+      final storage = InMemoryDeviceKeyStorage();
+      final cloud = InMemoryCloudRecoveryBackupStore();
+      final session = E2eeSessionController(
+        storage: storage,
+        cloudRecovery: cloud,
+        crypto: crypto,
+      );
+      final keyA = RecoveryKeyCodec.generateFormatted(Random(21));
+      final keyIdA = await crypto.deriveRecoveryKeyId(
+        recoveryEntropy: RecoveryKeyCodec.decode(keyA),
+        uid: 'uid_a',
+      );
+      final keyB = RecoveryKeyCodec.generateFormatted(Random(22));
+      final keyIdB = await crypto.deriveRecoveryKeyId(
+        recoveryEntropy: RecoveryKeyCodec.decode(keyB),
+        uid: 'uid_b',
+      );
+      final mekA = crypto.generateMasterKey();
+      final krA = E2eeKeyring(
+        uid: 'uid_a',
+        deviceId: 'dv_${'a1' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: mekA},
+        crypto: crypto,
+      );
+
+      // 1. Refuse storing recovery material when E2EE is unavailable (e.g. no screen lock).
+      cloud.availability = const CloudRecoveryAvailability(
+        playServicesAvailable: true,
+        e2eeAvailable: false,
+        capability: CloudRecoveryCapability.e2eeUnavailable,
+      );
+      final refused = await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 1000,
+        ),
+      );
+      expect(refused.saved, isFalse);
+      expect(refused.cloudSyncVerified, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNull);
+
+      // 2. When E2EE is available, staging succeeds locally with cloudSyncVerified == false
+      //    and leaves offline recovery reminder intact (`hasPendingRecoveryBackup == true`).
+      cloud.availability = const CloudRecoveryAvailability(
+        playServicesAvailable: true,
+        e2eeAvailable: true,
+        capability: CloudRecoveryCapability.supported,
+      );
+      await session.bindAccount('production', 'uid_a', unlock: false);
+      await session.saveUnlockedKeyring(
+        'production',
+        'uid_a',
+        krA,
+        recoveryBackedUp: false,
+        pendingRecoveryKey: keyA,
+      );
+      final staged = await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 2000,
+        ),
+      );
+      await session.recordCloudBackupResult(staged);
+      expect(staged.saved, isTrue);
+      expect(staged.cloudSyncVerified, isFalse);
+      expect(session.cloudBackupStaged, isTrue);
+      expect(session.hasPendingRecoveryBackup, isTrue);
+
+      // Seed another account + scope to prove isolation across wipes.
+      await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'production',
+          uid: 'uid_b',
+          recoveryKeyId: keyIdB,
+          activeKeyVersion: 1,
+          recoveryKey: keyB,
+          updatedAtMs: 2000,
+        ),
+      );
+      await cloud.backup(
+        CloudRecoveryRecord(
+          scope: 'emulator',
+          uid: 'uid_a',
+          recoveryKeyId: keyIdA,
+          activeKeyVersion: 1,
+          recoveryKey: keyA,
+          updatedAtMs: 2000,
+        ),
+      );
+
+      // Wrong UID / wrong scope / corrupt entry rejection.
+      expect(
+        CloudRecoveryRecord.tryParse(
+          cloud.rawEntry('production', 'uid_a')!,
+          expectedScope: 'production',
+          expectedUid: 'uid_b',
+        ),
+        isNull,
+      );
+      expect(
+        CloudRecoveryRecord.tryParse(
+          cloud.rawEntry('production', 'uid_a')!,
+          expectedScope: 'emulator',
+          expectedUid: 'uid_a',
+        ),
+        isNull,
+      );
+      cloud.seedCorrupt('production', 'uid_corrupt', '{bad-json');
+      final corruptRead = await cloud.retrieve('production', 'uid_corrupt');
+      expect(corruptRead.record, isNull);
+      expect(corruptRead.status, 'corrupt');
+
+      // 3. Routine Sign out (lock()) preserves Keystore + Block Store.
+      session.lock();
+      expect(session.isUnlocked, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNotNull);
+      await session.unlockFromStorage();
+      expect(session.isUnlocked, isTrue);
+      expect(session.cloudBackupStaged, isTrue);
+
+      // 4. Clear Local Data wipes BOTH Keystore and Block Store for the active account only.
+      await session.clearCurrentAccount();
+      expect(session.hasDeviceKeys, isFalse);
+      expect(session.cloudBackupStaged, isFalse);
+      expect(cloud.rawEntry('production', 'uid_a'), isNull);
+      expect(cloud.rawEntry('production', 'uid_b'), isNotNull);
+      expect(cloud.rawEntry('emulator', 'uid_a'), isNotNull);
+
+      // 5. eraseAccount wipes target account Block Store cleanly.
+      await session.eraseAccount('production', 'uid_b');
+      expect(cloud.rawEntry('production', 'uid_b'), isNull);
+
+      zeroBytes(mekA);
     });
   });
 }

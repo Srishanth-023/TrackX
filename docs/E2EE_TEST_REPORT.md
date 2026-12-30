@@ -1,28 +1,29 @@
 # TrackX — E2EE Test Report
 
-**Branch:** `dev` (incorporating `feature/end-to-end-encryption` `22ac9d7` and `feature/transparent-e2ee` `c967cb1`)  
-**Environments Verified:** Host Flutter VM (`flutter test`), Firebase Auth & Firestore Emulators (`demo-trackx`), Android Emulator (`Pixel_10` / `emulator-5554`), Dependency Advisory Audit (`trackx-maintenance.ps1 -Advisories`), and Testing / Production Unsigned Release Gradle Builds (`scripts/trackx-build.ps1`)
+**Branch:** `feature/automatic-e2ee-recovery` (branched from `dev` `10847b1`)  
+**Environments Verified:** Host Flutter VM (`flutter test`), Firebase Auth & Firestore Emulators (`demo-trackx`), Android Emulator (`Pixel_10` / `emulator-5554`), Real USB Device (`10BEAY0E8X00393` — Vivo `V2403i`, Android 16 SDK 36, Google Play Services `26.49.34`), Dependency Advisory Audit (`trackx-maintenance.ps1 -Advisories`), and Testing / Production Unsigned Release Gradle Builds (`scripts/trackx-build.ps1`)
 
 ---
 
-## 1. Automated Test Summary (`dev`)
+## 1. Automated Test Summary (`feature/automatic-e2ee-recovery`)
 
 | Suite / Command | Scope | Result | Notes |
 |---|---|---|---|
 | `./scripts/trackx-maintenance.ps1 -Advisories` | Flutter `3.47.8` / Dart `3.13.7` pin parity + OSV + npm audit | **Pass** | `SDK pins match Flutter 3.47.8 and Dart 3.13.7`; `0` of `62` Pub advisories; `0` high/critical npm advisories |
-| `flutter pub get --enforce-lockfile` | Lockfile determinism without upgrading app deps | **Pass** | Only `sdks:` floor aligned to `>=3.13.7 <4.0.0` / `>=3.47.8` |
-| `dart format --output=none --set-exit-if-changed lib test integration_test` | All Dart files (`lib`, `test`, `integration_test`) | **Pass** | Clean formatting across all source & test files |
+| `dart format --output=none --set-exit-if-changed lib test integration_test` | All Dart files (`lib`, `test`, `integration_test`) | **Pass** | Clean formatting (`148 files`) |
 | `flutter analyze --no-pub` | Static analysis across repository | **Pass (0 issues)** | Zero errors, warnings, or lints |
-| `flutter test --no-pub` | Full host unit, ViewModel, crypto, export, import, tutorial, responsive, & widget suites | **208 / 208 passed** | Includes NIST/RFC crypto vectors, `Argon2id` passphrase wrap/unwrap, inline backup/passphrase & Clear Local Data warning, Recovery Kit PDF, and `e2ee_performance_test.dart` |
-| `npm --prefix rules-tests run test:emulator` | Firestore Security Rules & E2EE/migration invariants | **33 / 33 passed** | Verifies owner isolation, `v1`/`v2` coexistence + `v3` anti-downgrade, migration lock, atomic batch coupling, replay/reversal guards, keyless deletion, and `passphraseKdf`/`passphraseSlots` rules |
-| `integration_test/e2ee_emulator_e2e_test.dart` (`TRACKX_ENV=emulator`) | Device + Firebase Emulator E2EE lifecycle (`emulator-5554`) | **1 / 1 passed** | Canary zero-knowledge inspection (`v3` & `v2->v3`), new-device unlock (Recovery Key & Passphrase), revocation + `v1->v2` key rotation, Recovery Key rotation, keyless deletion (`404`) |
-| `integration_test/firebase_emulator_test.dart` (`TRACKX_ENV=emulator`) | Device + Firebase Emulator core financial E2EE + `v1->v2` coexistence (`emulator-5554`) | **2 / 2 passed** | Test 1: E2EE `v3` auto-init, Credit/Debit/Adjustment/Edit/Transfer/Undo, Analytics, Logs, Clear Local Data Recovery Warning + Device Unlock, crash recovery; Test 2: legacy `v1->v2` 5-wallet coexistence |
-| `integration_test/mock_workspace_test.dart` | Device Mock E2E (`emulator-5554`) | **3 / 3 passed** | Encrypted `.txbak` tamper rejection, offline persistence, multi-wallet `v1->v2`, transfers, custom reminders |
-| `integration_test/app_security_device_test.dart` | Device Android Keystore PIN & screen security (`emulator-5554`) | **2 / 2 passed** | Keystore PIN cooldown, account/stream isolation, `FLAG_SECURE`, Forgot PIN recovery |
-| `integration_test/pdf_statement_device_test.dart` | Device Android `PdfRenderer` statement parser (`emulator-5554`) | **1 / 1 passed** | Multi-page synthetic PDF extraction & malformed input rejection |
-| `integration_test/notifications_test.dart` | Device notification preference scoping (`emulator-5554`) | **1 / 1 passed** | Executed with `POST_NOTIFICATIONS` granted on `com.srishanth.trackx.testing` |
-| `scripts/trackx-build.ps1 -Environment mock -Unsigned` | Testing Mock APK build & verification | **Passed** | `trackx-testing-v0.2.0-alpha.1+2-mock-3c1ba8952f6a.apk` (`com.srishanth.trackx.testing`) |
-| `scripts/trackx-build.ps1 -Version 1.0.9 -UnsignedVerification -Yes` | Production Unsigned Isolation APK + Play AAB build | **Passed** | `app-production-release.apk` (`25,289,489` bytes, SHA-256 `d5ae027972598cc1bb04c3d991dcd272167abcc7e55bd52c79899f1bb165ec4e`) + `app-production-release.aab` (`26,490,098` bytes); zero mock/emulator markers |
+| `flutter test --no-pub` | Full host unit, ViewModel, crypto, Block Store model/session, UI, & benchmark suites | **211 / 211 passed** | Includes Block Store model/checksum validation, session sign-out vs Clear Local Data / erase semantics, `E2eeSettingsPage` staged vs missing-screen-lock status rendering, and `e2ee_performance_test.dart` |
+| `npm --prefix rules-tests run test:emulator` | Firestore Security Rules & E2EE/migration invariants | **33 / 33 passed** | Note: an earlier parallel run failed once on the timing-sensitive `concurrent 5th digital wallet` race (`firestore.test.js:746`); isolated re-run passed `33 / 33` |
+| `integration_test/e2ee_emulator_e2e_test.dart` (`TRACKX_ENV=emulator`, `Pixel_10` AVD) | Device + Firebase Emulator E2EE + native `trackx/e2ee-blockstore` channel (`emulator-5554`) | **1 / 1 passed** | Covers Parts A–F: canary zero-knowledge inspection, new-device unlock, revocation + rotation, `v2->v3` migration, keyless deletion, and native Block Store E2EE gating, auto-recovery on Keystore wipe, wrong-UID isolation, rotation replacement, and erase cleanup |
+| `integration_test/firebase_emulator_test.dart` (`TRACKX_ENV=emulator`, `Pixel_10` AVD) | Device + Firebase Emulator core financial E2EE + `v1->v2` coexistence (`emulator-5554`) | **2 / 2 passed** | Test 1: E2EE `v3` flows & Clear Local Data warning; Test 2: legacy `v1->v2` coexistence |
+| `integration_test/mock_workspace_test.dart` (`Pixel_10` AVD) | Device Mock E2E (`emulator-5554`) | **3 / 3 passed** | Encrypted `.txbak` tamper rejection, offline persistence, multi-wallet, transfers, reminders |
+| `integration_test/app_security_device_test.dart` (`Pixel_10` AVD) | Device Android Keystore PIN & screen security (`emulator-5554`) | **2 / 2 passed** | Keystore PIN cooldown, account/stream isolation, `FLAG_SECURE`, Forgot PIN recovery |
+| `integration_test/pdf_statement_device_test.dart` (`Pixel_10` AVD) | Device Android `PdfRenderer` statement parser (`emulator-5554`) | **1 / 1 passed** | Multi-page synthetic PDF extraction & malformed input rejection |
+| `integration_test/notifications_test.dart` (`Pixel_10` AVD) | Device notification preference scoping (`emulator-5554`) | **1 / 1 passed** | Executed with `POST_NOTIFICATIONS` granted on `com.srishanth.trackx.testing` |
+| **Real-device in-place upgrade (`10BEAY0E8X00393`)** | Upgrade `com.srishanth.trackx.testing` `versionCode 2 -> 3` without uninstalling | **Passed** | Preserved all 6 `shared_prefs` files; Play Store `com.srishanth.trackx` (`0.1.1+1`) untouched |
+| **Real-device GMS Block Store reinstall persistence (`10BEAY0E8X00393`)** | Live GMS `26.49.34` on Android 16: `isEndToEndEncryptionAvailable()`, `storeBytes()`, full `adb uninstall com.srishanth.trackx.testing` + reinstall, `retrieveBytes()`, wrong-UID miss, `deleteBytes()` | **Passed** | `gms=true e2ee=true cap=supported`, staged `233` bytes (`cloudSyncVerified=false`), persisted across real uninstall/reinstall (`found=true match=true keyIdMatch=true`), wiped cleanly on `delete()` (`found=false`) |
+| `scripts/trackx-build.ps1 -Environment mock -Unsigned` | Testing Mock APK build & verification | **Passed** | `trackx-testing-v0.2.0-alpha.1+2-mock-99254b1c2748.apk` (`com.srishanth.trackx.testing`) |
+| `scripts/trackx-build.ps1 -Version 1.0.9 -UnsignedVerification -Yes` | Production Unsigned Isolation APK + Play AAB build | **Passed** | `app-production-release.apk` (`25,289,819` bytes, SHA-256 `2ef8cf89adb1c8754b22c6d07a839ec414c8a1091523ef3411a250ae14ba6209`) + `app-production-release.aab` (`26,513,978` bytes) |
 
 ---
 
@@ -37,5 +38,5 @@
 
 ## 3. Remaining External / Hardware Verification Scope
 
-- Device integration tests ran on Android AVD `Pixel_10` (`emulator-5554`, `com.srishanth.trackx.testing`) against `mock` and `demo-trackx` Firebase Emulators (`user` Play Store package `com.srishanth.trackx` untouched).
-- Cloud staging smoke verification (`TRACKX_STAGING_PROJECT_ID`), live `BiometricPrompt` hardware prompts, and release-signed Play Integrity attestation against a real cloud project remain pending dedicated staging project provisioning and owner-approved production rollout.
+- Full Firebase-connected E2EE suites passed on `Pixel_10` AVD (`emulator-5554`, `10/10`); on the USB Vivo `V2403i` (`10BEAY0E8X00393`), in-place upgrade (`v2 -> v3`) and live GMS Block Store `storeBytes` -> uninstall/reinstall `retrieveBytes` -> `deleteBytes` passed, while running `e2ee_emulator_e2e_test.dart` over USB `adb reverse` dropped at the phone's 30-second sleep timeout (`Service has disappeared`, passing cleanly on AVD).
+- **Cross-device Google cloud restore** (reinstalling via Google account cloud sync on a separate physical device) and **cloud staging (`TRACKX_STAGING_PROJECT_ID`)** remain unverified by live hardware transfer because Block Store exposes no synchronous cloud-sync verification API. Production Firebase deployment and `dev` merge await owner approval.

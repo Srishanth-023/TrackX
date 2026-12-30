@@ -26,21 +26,21 @@
 
 ## 3. Lifecycle Flows
 
-### 3.1 Transparent New Encrypted Account Setup
+### 3.1 Transparent New Encrypted Account Setup & Block Store Staging
 1. User completes Firebase Auth sign-up (`Create account`).
 2. `SessionGate` detects `!initialized`, automatically generates a fresh 256-bit CSPRNG `MEK` (`keyVersion = 1`) and 256-bit CSPRNG Recovery Key locally (`prepareNewKeyMaterial()`), wraps `MEK` into `users/{uid}/encryption/keyEnvelope`, registers the device under `devices/{deviceId}`, and atomically initializes encrypted `users/{uid}` and `wallets/current` (`schemaVersion: 3`). Duplicate concurrent writes fail closed if `recoveryKeyId` differs.
-3. The device seals `MEK` **and** a temporary device-only `pendingRecoveryKey` inside hardware-backed `AndroidKeyStore` (`noBackupFilesDir`, `recoveryBackedUp: false`) and routes directly to **Home**.
-4. A non-blocking banner on Home and **Settings → Security → Data protection** invites the user to save their Recovery Kit PDF / copy the key or configure an optional Argon2id Recovery Passphrase; once confirmed, `pendingRecoveryKey` is scrubbed cleanly from Android Keystore (`markRecoveryBackedUp`).
+3. The device seals `MEK` **and** a temporary device-only `pendingRecoveryKey` inside hardware-backed `AndroidKeyStore` (`noBackupFilesDir`, `recoveryBackedUp: false`), stages the recovery record in Google Play Services Block Store (`tkx_e2ee_v1_<sha256(scope:uid)>`) **only if `isEndToEndEncryptionAvailable() == true`** (`setShouldBackupToCloud(true)`), and routes directly to **Home**. Because `storeBytes()` returns only local bytes saved (`cloudSyncVerified: false`), `recoveryBackedUp` stays `false` until offline confirmation or a Recovery Passphrase is saved.
+4. A non-blocking banner on Home and **Settings → Security → Data protection** accurately shows whether automatic Block Store backup is staged (or unavailable without a screen lock / Play Services) and invites the user to save their Recovery Kit PDF / copy the key or configure an optional Argon2id Recovery Passphrase; confirming `"I saved it offline"` scrubs `pendingRecoveryKey` from Android Keystore (`markRecoveryBackedUp`) while leaving the `(scope, uid)` Block Store entry managed alongside key rotation/revocation.
 
 ### 3.1b Sign-Out vs. Clear Local Data
-- **Ordinary Sign out:** Calls `E2eeSessionController.lock()`, zeroing decrypted RAM keys cleanly while retaining the `(scope, uid)`-bound `AndroidKeyStore` record on this authorized device so signing back in restores transparently without re-entering recovery credentials. Other signed-in accounts cannot unwrap it (`AAD = e2ee:<scope>:<uid>`).
-- **Clear Local Data / Account Deletion / Revocation:** Wipes the sealed device record (`clearCurrentAccount` / `eraseAccount`). Clear Local Data warns explicitly before destroying keys if recovery backup has not yet been confirmed.
+- **Ordinary Sign out:** Calls `E2eeSessionController.lock()`, zeroing decrypted RAM keys cleanly while retaining the `(scope, uid)`-bound `AndroidKeyStore` and Block Store records on this authorized device so signing back in restores transparently without re-entering recovery credentials. Other signed-in accounts cannot unwrap Keystore (`AAD = e2ee:<scope>:<uid>`) or match the Block Store UID/key ID.
+- **Clear Local Data / Account Deletion / Revocation:** Wipes both the sealed Keystore record **and** deletes the `(scope, uid)` Block Store entry (`clearCurrentAccount` / `eraseAccount` / revocation detection). Clear Local Data warns explicitly (mentioning removal of the device Block Store backup) before destroying unbacked-up keys.
 
-### 3.2 New Device Authorization (Recovery Key or Optional Passphrase)
-1. Returning user signs in with Firebase Auth on a new phone (`TrackXE2eeKeyStore` has no record for `(scope, uid)`).
-2. `E2eeSessionController` detects missing device keys (`!hasDeviceKeys`) for an E2EE account (`schemaVersion >= 3`) and routes to **Authorize this device**.
-3. User enters their 14-group Recovery Key (`RecoveryKeyCodec.decode` checks checksum offline) **or** switches to their optional **Argon2id Recovery Passphrase** if configured (`keyEnvelope.hasPassphraseRecovery`).
-4. Client unwraps all key epochs `1..activeKeyVersion`, registers a new `dv_<24hex>` entry, seals the keyring locally, and proceeds to Home.
+### 3.2 Reinstall Auto-Recovery & New Device Authorization
+1. Returning user signs in with Firebase Auth on a reinstalled app or compatible Android device where `TrackXE2eeKeyStore` has no record for `(scope, uid)`.
+2. `SessionGate` detects missing local Keystore keys (`!hasDeviceKeys`) for an E2EE account (`schemaVersion >= 3`) and first calls `FirebaseE2eeRepository.tryAutoRecoverFromCloudBackup(...)`.
+3. If GMS Block Store returns a valid record matching `(scope, uid)`, Crockford Base32 checksum, and active `keyEnvelope.recoveryKeyId` (and unwraps every epoch `1..activeKeyVersion`), TrackX registers the restored device entry, seals the keyring in `AndroidKeyStore`, zeroes recovery entropy, and routes directly to **Home** with zero manual prompts.
+4. If Block Store is unavailable, empty, or rejected (e.g., rotated/stale `recoveryKeyId`—cleaned automatically), TrackX routes to **Authorize this device** (`E2eeDeviceUnlockPage`), where the user enters their 14-group Recovery Key (`RecoveryKeyCodec.decode`) or optional **Argon2id Recovery Passphrase** (`keyEnvelope.hasPassphraseRecovery`). Never initializes a replacement MEK over an existing encrypted account.
 
 ### 3.3 Device Revocation & Key Epoch Rotation
 1. In **Settings → Security → End-to-End Encryption → Authorized Devices**, an unlocked user can revoke a lost/old device.

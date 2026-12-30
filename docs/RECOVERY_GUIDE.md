@@ -1,6 +1,6 @@
 # TrackX — End-to-End Encryption Recovery Guide
 
-**Branch:** `feature/transparent-e2ee`  
+**Branch:** `feature/automatic-e2ee-recovery`  
 **Audience:** TrackX users, maintainers, and release support
 
 ---
@@ -29,17 +29,18 @@
 
 ## 3. Initial Transparent Setup & Offline Backup
 
-1. **Immediate start:** When you create a TrackX account, encryption keys and schema `v3` initialize automatically and route straight to **Home**.
-2. **Non-blocking backup reminder:** Until you confirm an offline backup or configure a Recovery Passphrase, Home and **Settings → Security → Data protection** show a non-intrusive backup reminder (`Save a recovery backup`).
-3. **Saving offline:** Open **Back up 256-bit recovery key** (gated by local PIN/biometrics if enabled) to copy your key, save an offline A4 **Recovery Kit PDF** with QR code (`saveRecoveryKitPdfToDevice`), or set a Recovery Passphrase. Confirming **"I saved it offline"** scrubs the local key copy from Android Keystore.
+- **Automatic Android Block Store Backup (Opportunistic Staged Recovery):** On devices with Google Play Services and an active device screen lock (`isEndToEndEncryptionAvailable() == true`), TrackX stages your account-scoped recovery key via Google Play Services Block Store (`setShouldBackupToCloud(true)`). Because Android does not confirm when Google cloud backup finishes or whether phone cloud backup is enabled, Settings displays `Block Store backup staged (cloud sync unverified)` (never `"Backup completed"`) and continues recommending an offline Recovery Key PDF or Recovery Passphrase.
+- **Immediate start:** When you create a TrackX account, encryption keys and schema `v3` initialize automatically, stage Block Store backup if E2EE Block Store is supported, and route straight to **Home**.
+- **Non-blocking backup reminder:** Until you confirm an offline backup or configure a Recovery Passphrase, Home and **Settings → Security → Data protection** show a non-intrusive backup reminder (or warn if automatic Block Store backup requires a screen lock / Play Services).
+- **Saving offline:** Open **Back up 256-bit recovery key** (gated by local PIN/biometrics if enabled) to copy your key, save an offline A4 **Recovery Kit PDF** with QR code (`saveRecoveryKitPdfToDevice`), or set a Recovery Passphrase. Confirming **"I saved it offline"** scrubs the local temporary key copy from Android Keystore.
 
 ---
 
-## 4. Returning on the Same Device vs. New Devices
+## 4. Returning on the Same Device vs. Reinstalls & New Devices
 
-- **Normal Sign Out (Same Authorized Phone):** Signing out wipes decrypted financial keys from RAM (`lock()`) while keeping `(scope, uid)`-bound keys sealed in `AndroidKeyStore`. Signing back into that same account unlocks transparently without re-entering recovery credentials.
-- **New Device / Reinstall / Clear Local Data:** Signing in on an unauthorized device or after **Clear Local Data** routes to **Authorize this device** (`E2eeDeviceUnlockPage`), where you unlock using either your **14-group Recovery Key** or your configured **Recovery Passphrase**.
-- **Clear Local Data Safeguard:** Clearing device data while unbacked up warns explicitly before removing the local key and offers a direct **Back up first** shortcut.
+- **Normal Sign Out (Same Authorized Phone):** Signing out wipes decrypted financial keys from RAM (`lock()`) while keeping `(scope, uid)`-bound keys sealed in `AndroidKeyStore` (and preserving Block Store entry). Signing back into that same account unlocks transparently without re-entering recovery credentials.
+- **App Reinstall / Supported Android Device Transfer:** On reinstall or transfer to a compatible Android phone with your Google backup intact, TrackX checks Google Play Services Block Store first (`tryAutoRecoverFromCloudBackup`). If a matching valid entry is present, TrackX restores access silently; if absent, stale after rotation, or on a different Google account/platform, TrackX falls back to **Authorize this device** (`E2eeDeviceUnlockPage`), where you unlock using your **14-group Recovery Key** or configured **Recovery Passphrase**.
+- **Clear Local Data Safeguard:** Clearing device data while unbacked up warns explicitly before removing both local keys and this device's Block Store backup, offering a direct **Back up first** shortcut.
 
 ---
 
