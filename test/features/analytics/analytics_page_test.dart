@@ -81,6 +81,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byTooltip('Show balances'), findsOneWidget);
+    expect(find.text('₹0.00'), findsNothing);
+    await tester.tap(find.byTooltip('Show balances'));
+    await tester.pumpAndSettle();
+
     expect(find.text('₹0.00'), findsWidgets);
     expect(find.text('No credits or debits in this period.'), findsOneWidget);
     expect(find.text('Balance trend'), findsOneWidget);
@@ -147,6 +152,10 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      expect(find.text('₹200.00 · 100%'), findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
       await tester.pumpAndSettle();
 
       expect(find.byType(BarChart), findsOneWidget);
@@ -304,6 +313,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      expect(find.text('₹50.00'), findsNothing);
+      await tester.tap(find.byTooltip('Show balances'));
       await tester.pumpAndSettle();
       expect(find.text('₹50.00'), findsWidgets);
 

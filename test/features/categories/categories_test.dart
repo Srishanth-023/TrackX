@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trackx/app/trackx_theme.dart';
 import 'package:trackx/data/mock_workspace.dart';
 import 'package:trackx/features/categories/categories.dart';
+import 'package:trackx/features/categories/category_selector.dart';
 import 'package:trackx/features/categories/manage_categories_page.dart';
 import 'package:trackx/features/ledger/ledger.dart';
 import 'package:trackx/features/logs/logs_page.dart';
@@ -414,4 +415,118 @@ void main() {
     expect(find.text('Biryani bowl'), findsOneWidget);
     expect(find.text('Paycheck'), findsNothing);
   });
+
+  testWidgets(
+    'ManageCategoriesPage shows cached counts, collapsible archived section, scroll preservation, and CompactCategorySelector fallback',
+    (tester) async {
+      final setup = await _openMockAccount();
+      final repo = setup.workspace.categoriesFor(setup.uid);
+
+      final custom = await repo.createCategory(
+        kind: CategoryKind.debit,
+        name: '  Café & Dining (2026)  ',
+        icon: CategoryIcon.food,
+        color: CategoryColor.amber,
+      );
+      expect(custom.name, 'Café & Dining (2026)');
+      await repo.archiveCategory('cat_db_petrol_fuel');
+
+      // Special characters & max-length boundaries.
+      expect(
+        validateCategoryName(
+          '   ',
+          kind: CategoryKind.debit,
+          existing: const [],
+        ),
+        isNotNull,
+      );
+      expect(
+        validateCategoryName(
+          List.filled(maxCategoryNameLength + 1, 'a').join(),
+          kind: CategoryKind.debit,
+          existing: const [],
+        ),
+        isNotNull,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: ManageCategoriesPage(
+            repository: repo,
+            cachedCounts: {'cat_db_food': 4, 'cat_cr_salary': 2},
+            cachedCountsLabel: 'This month',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Period-specific cached badge appears cleanly without re-querying Firestore.
+      expect(find.text('Default · 4 txs (This month)'), findsOneWidget);
+
+      // Scroll Debit list down, verify custom item & archived header -> offset preserved.
+      await tester.scrollUntilVisible(
+        find.text('Archived (1)'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Custom · 0 txs (This month)'), findsOneWidget);
+      final debitScrollController = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      final savedOffset = debitScrollController.offset;
+      expect(savedOffset, greaterThan(0));
+
+      // Expand collapsible Archived (1) section.
+      expect(find.text('Petrol / Fuel'), findsNothing);
+      await tester.tap(find.text('Archived (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Petrol / Fuel'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Credit categories'),
+        -220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Credit categories'));
+      await tester.pumpAndSettle();
+      expect(find.text('Default · 2 txs (This month)'), findsOneWidget);
+
+      await tester.tap(find.text('Debit categories'));
+      await tester.pumpAndSettle();
+      expect(debitScrollController.offset, greaterThan(0));
+
+      // CompactCategorySelector handles archived/missing category safely.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: trackxTheme(Brightness.light),
+          home: Scaffold(
+            body: Column(
+              children: [
+                CompactCategorySelector(
+                  kind: CategoryKind.debit,
+                  categories: await repo.fetchCategories(),
+                  selectedId: 'cat_db_missing_legacy',
+                  snapshotName: null,
+                  onSelected: (_) {},
+                ),
+                CompactCategorySelector(
+                  kind: CategoryKind.debit,
+                  categories: await repo.fetchCategories(),
+                  selectedId: 'cat_db_petrol_fuel',
+                  snapshotName: 'Petrol / Fuel',
+                  onSelected: (_) {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Previous category'), findsOneWidget);
+      expect(find.text('Petrol / Fuel (Archived)'), findsOneWidget);
+    },
+  );
 }

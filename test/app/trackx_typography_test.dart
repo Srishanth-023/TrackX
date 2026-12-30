@@ -174,6 +174,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final maskedChart = tester.widget<BarChart>(find.byType(BarChart));
+      final maskedGroup = maskedChart.data.barGroups.singleWhere(
+        (group) => group.barRods.first.toY > 0,
+      );
+      final maskedTooltip = maskedChart.data.barTouchData.touchTooltipData
+          .getTooltipItem(
+            maskedGroup,
+            maskedGroup.x,
+            maskedGroup.barRods.first,
+            0,
+          )!;
+      expect(maskedTooltip.text, 'Credit ₹ ••••.••');
+      await tester.tap(find.byTooltip('Show balances'));
+      await tester.pumpAndSettle();
       final chartFinder = find.byType(BarChart);
       final chartScroll = tester.widget<SingleChildScrollView>(
         find.ancestor(

@@ -153,6 +153,23 @@ void main() {
 
           await select('Analytics');
           expect(find.text('Yearly'), findsWidgets);
+          final categoriesView = find.text('Categories').last;
+          await Scrollable.ensureVisible(
+            tester.element(categoriesView),
+            alignment: .35,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(categoriesView.hitTestable());
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final overviewTab = find.text('Overview').first;
+          await Scrollable.ensureVisible(
+            tester.element(overviewTab),
+            alignment: .35,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(overviewTab.hitTestable());
+          await tester.pumpAndSettle();
           final weekly = find.widgetWithText(ChoiceChip, 'Weekly');
           await Scrollable.ensureVisible(
             tester.element(weekly),
