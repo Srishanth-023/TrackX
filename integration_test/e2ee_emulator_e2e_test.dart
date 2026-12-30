@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:trackx/core/e2ee/e2ee_cloud_recovery_android.dart';
 import 'package:trackx/core/e2ee/e2ee_crypto.dart';
 import 'package:trackx/core/e2ee/e2ee_key_storage_android.dart';
 import 'package:trackx/core/e2ee/e2ee_session.dart';
@@ -42,7 +43,11 @@ void main() {
       final firestore = firebase.firestore;
       const server = GetOptions(source: Source.server);
       const storage = AndroidDeviceKeyStorage();
-      final session = E2eeSessionController(storage: storage);
+      const cloudStore = AndroidBlockStoreRecoveryStore();
+      final session = E2eeSessionController(
+        storage: storage,
+        cloudRecovery: cloudStore,
+      );
       const scope = 'emulator';
 
       // Helper to inspect ALL Firestore collections under users/{uid} for plaintext leaks.
@@ -532,6 +537,71 @@ void main() {
         ).matches,
         isTrue,
       );
+
+      // Part F: Verify native Android Block Store availability, safe E2EE gate,
+      // auto-recovery on local Keystore wipe (simulated reinstall), cross-UID isolation,
+      // rotation update, and erase cleanup on uidB.
+      final blockAvail = await cloudStore.checkAvailability();
+      final e2eeRepoB = FirebaseE2eeRepository(
+        firestore,
+        uidB,
+        scope: scope,
+        session: session,
+        cloudRecovery: cloudStore,
+      );
+      final envSnapB = await e2eeRepoB.fetchKeyEnvelope();
+      expect(envSnapB, isNotNull);
+
+      final stageRes = await e2eeRepoB.syncCloudRecoveryBackup(
+        recoveryKey: migRecovery,
+        recoveryKeyId: envSnapB!.recoveryKeyId,
+        activeKeyVersion: envSnapB.activeKeyVersion,
+      );
+      expect(stageRes.cloudSyncVerified, isFalse);
+
+      if (blockAvail.e2eeAvailable) {
+        expect(stageRes.saved, isTrue);
+        expect(session.cloudBackupStaged, isTrue);
+
+        // Wrong account UID must NOT see or recover uidB's Block Store record.
+        final wrongAccountRetrieve = await cloudStore.retrieve(
+          scope,
+          'uid_wrong_account',
+        );
+        expect(wrongAccountRetrieve.record, isNull);
+
+        // Wipe local Android Keystore ONLY (keep Block Store intact, simulating reinstall/restore).
+        session.lock();
+        await storage.clearScope(scope, uidB);
+        await session.bindAccount(scope, uidB);
+        expect(session.isUnlocked, isFalse);
+
+        final recovered = await e2eeRepoB.tryAutoRecoverFromCloudBackup(
+          deviceLabel: 'Restored Device Test',
+        );
+        expect(recovered.restored, isTrue);
+        expect(session.isUnlocked, isTrue);
+        final restoredBal = await e2eeSetupB.homeFor(uidB).wallet.readBalance();
+        expect(restoredBal!.cashPaise, 7000);
+        expect(restoredBal.digitalPaise, 40000);
+
+        // Rotating recovery key replaces Block Store record cleanly.
+        final rotatedMigRecovery = RecoveryKeyCodec.generateFormatted();
+        await e2eeRepoB.regenerateRecoveryKey(rotatedMigRecovery);
+        await session.clearCurrentAccount();
+        final afterClear = await cloudStore.retrieve(scope, uidB);
+        expect(afterClear.record, isNull);
+
+        // Unlock cleanly with rotated key via manual fallback (after Clear Local Data).
+        await e2eeRepoB.authorizeWithRecoveryKey(
+          rotatedMigRecovery,
+          deviceLabel: 'Re-authorized Device',
+        );
+        expect(session.isUnlocked, isTrue);
+      } else {
+        // When screen lock / E2EE is unavailable, Block Store backup must be refused cleanly.
+        expect(stageRes.saved, isFalse);
+      }
 
       await session.eraseAccount(scope, uidB);
     },

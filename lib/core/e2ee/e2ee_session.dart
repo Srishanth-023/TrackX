@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'e2ee_cloud_recovery.dart';
 import 'e2ee_crypto.dart';
 
 class DeviceKeyRecord {
@@ -12,6 +13,7 @@ class DeviceKeyRecord {
     this.recoveryBackedUp = true,
     this.pendingRecoveryKey,
     this.passphraseConfigured = false,
+    this.cloudBackupStaged = false,
   });
 
   final String deviceId;
@@ -20,6 +22,7 @@ class DeviceKeyRecord {
   final bool recoveryBackedUp;
   final String? pendingRecoveryKey;
   final bool passphraseConfigured;
+  final bool cloudBackupStaged;
 
   void zeroAll() {
     for (final bytes in masterKeysByVersion.values) {
@@ -35,6 +38,7 @@ class DeviceKeyRecord {
     if (pendingRecoveryKey != null && pendingRecoveryKey!.isNotEmpty)
       'pendingRecoveryKey': pendingRecoveryKey,
     if (passphraseConfigured) 'passphraseConfigured': true,
+    if (cloudBackupStaged) 'cloudBackupStaged': true,
     'keys': {
       for (final entry in masterKeysByVersion.entries)
         entry.key.toString(): base64Encode(entry.value),
@@ -55,6 +59,7 @@ class DeviceKeyRecord {
     final backedUp = decoded['recoveryBackedUp'];
     final pendingKey = decoded['pendingRecoveryKey'];
     final passConfigured = decoded['passphraseConfigured'];
+    final cloudStaged = decoded['cloudBackupStaged'];
     if (deviceId is! String ||
         !RegExp(r'^dv_[0-9a-f]{24}$').hasMatch(deviceId) ||
         active is! int ||
@@ -103,6 +108,7 @@ class DeviceKeyRecord {
           ? pendingKey
           : null,
       passphraseConfigured: passConfigured == true,
+      cloudBackupStaged: cloudStaged == true,
     );
   }
 }
@@ -292,12 +298,17 @@ class E2eeKeyring {
 }
 
 /// Manages active account E2EE state across onboarding, lock/unlock,
-/// recovery authorization, key rotation, and device cleanup.
+/// recovery authorization, key rotation, Block Store backup state, and
+/// device cleanup.
 class E2eeSessionController extends ChangeNotifier {
-  E2eeSessionController({required this.storage, E2eeCryptoEngine? crypto})
-    : crypto = crypto ?? E2eeCryptoEngine();
+  E2eeSessionController({
+    required this.storage,
+    this.cloudRecovery,
+    E2eeCryptoEngine? crypto,
+  }) : crypto = crypto ?? E2eeCryptoEngine();
 
   final DeviceKeyStorage storage;
+  final CloudRecoveryBackupStore? cloudRecovery;
   final E2eeCryptoEngine crypto;
 
   String? _scope;
@@ -307,6 +318,8 @@ class E2eeSessionController extends ChangeNotifier {
   bool _recoveryBackedUp = true;
   String? _pendingRecoveryKey;
   bool _passphraseConfigured = false;
+  bool _cloudBackupStaged = false;
+  CloudRecoveryCapability? _cloudCapability;
 
   String? get scope => _scope;
   String? get uid => _uid;
@@ -316,6 +329,8 @@ class E2eeSessionController extends ChangeNotifier {
   bool get recoveryBackedUp => _recoveryBackedUp;
   String? get pendingRecoveryKey => _pendingRecoveryKey;
   bool get passphraseConfigured => _passphraseConfigured;
+  bool get cloudBackupStaged => _cloudBackupStaged;
+  CloudRecoveryCapability? get cloudCapability => _cloudCapability;
   bool get hasPendingRecoveryBackup =>
       isUnlocked && !_recoveryBackedUp && !_passphraseConfigured;
 
@@ -339,6 +354,7 @@ class E2eeSessionController extends ChangeNotifier {
     _recoveryBackedUp = stored?.recoveryBackedUp ?? true;
     _pendingRecoveryKey = stored?.pendingRecoveryKey;
     _passphraseConfigured = stored?.passphraseConfigured ?? false;
+    _cloudBackupStaged = stored?.cloudBackupStaged ?? false;
     if (stored != null && unlock) {
       _keyring = E2eeKeyring(
         uid: uid,
@@ -367,6 +383,7 @@ class E2eeSessionController extends ChangeNotifier {
     _recoveryBackedUp = stored?.recoveryBackedUp ?? true;
     _pendingRecoveryKey = stored?.pendingRecoveryKey;
     _passphraseConfigured = stored?.passphraseConfigured ?? false;
+    _cloudBackupStaged = stored?.cloudBackupStaged ?? false;
     if (stored != null) {
       _keyring = E2eeKeyring(
         uid: uid,
@@ -397,6 +414,7 @@ class E2eeSessionController extends ChangeNotifier {
     String? pendingRecoveryKey,
     bool clearPendingRecoveryKey = false,
     bool? passphraseConfigured,
+    bool? cloudBackupStaged,
   }) async {
     final wasUnbound = _scope == null && _uid == null;
     final nextBackedUp = recoveryBackedUp ?? _recoveryBackedUp;
@@ -404,6 +422,7 @@ class E2eeSessionController extends ChangeNotifier {
         ? null
         : (pendingRecoveryKey ?? _pendingRecoveryKey);
     final nextPassphrase = passphraseConfigured ?? _passphraseConfigured;
+    final nextCloudStaged = cloudBackupStaged ?? _cloudBackupStaged;
     final base = keyring.exportDeviceRecord();
     final record = DeviceKeyRecord(
       deviceId: base.deviceId,
@@ -412,6 +431,7 @@ class E2eeSessionController extends ChangeNotifier {
       recoveryBackedUp: nextBackedUp,
       pendingRecoveryKey: nextPendingKey,
       passphraseConfigured: nextPassphrase,
+      cloudBackupStaged: nextCloudStaged,
     );
     try {
       await storage.write(scope, uid, record);
@@ -430,6 +450,7 @@ class E2eeSessionController extends ChangeNotifier {
       _recoveryBackedUp = nextBackedUp;
       _pendingRecoveryKey = nextPendingKey;
       _passphraseConfigured = nextPassphrase;
+      _cloudBackupStaged = nextCloudStaged;
       notifyListeners();
     } else if (!identical(_keyring, keyring)) {
       keyring.dispose();
@@ -466,6 +487,41 @@ class E2eeSessionController extends ChangeNotifier {
     );
   }
 
+  void updateCloudAvailability(CloudRecoveryAvailability availability) {
+    if (_cloudCapability == availability.capability) return;
+    _cloudCapability = availability.capability;
+    notifyListeners();
+  }
+
+  Future<void> recordCloudBackupResult(CloudRecoveryBackupResult result) async {
+    _cloudCapability = result.capability;
+    final kr = _keyring;
+    final s = _scope;
+    final u = _uid;
+    if (kr != null &&
+        s != null &&
+        u != null &&
+        _cloudBackupStaged != result.saved) {
+      await saveUnlockedKeyring(s, u, kr, cloudBackupStaged: result.saved);
+      return;
+    }
+    _cloudBackupStaged = result.saved;
+    notifyListeners();
+  }
+
+  Future<void> setCloudBackupStaged(bool staged) async {
+    final kr = _keyring;
+    final s = _scope;
+    final u = _uid;
+    if (kr != null && s != null && u != null) {
+      await saveUnlockedKeyring(s, u, kr, cloudBackupStaged: staged);
+      return;
+    }
+    if (_cloudBackupStaged == staged) return;
+    _cloudBackupStaged = staged;
+    notifyListeners();
+  }
+
   Future<void> clearCurrentAccount() async {
     final scope = _scope;
     final uid = _uid;
@@ -474,10 +530,13 @@ class E2eeSessionController extends ChangeNotifier {
     _recoveryBackedUp = true;
     _pendingRecoveryKey = null;
     _passphraseConfigured = false;
+    _cloudBackupStaged = false;
+    _cloudCapability = null;
     _scope = null;
     _uid = null;
     if (scope != null && uid != null) {
       await storage.clearScope(scope, uid);
+      await cloudRecovery?.delete(scope, uid);
     }
     notifyListeners();
   }
@@ -489,10 +548,13 @@ class E2eeSessionController extends ChangeNotifier {
       _recoveryBackedUp = true;
       _pendingRecoveryKey = null;
       _passphraseConfigured = false;
+      _cloudBackupStaged = false;
+      _cloudCapability = null;
       _scope = null;
       _uid = null;
     }
     await storage.clearScope(scope, uid);
+    await cloudRecovery?.delete(scope, uid);
     notifyListeners();
   }
 

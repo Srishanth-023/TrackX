@@ -1,7 +1,7 @@
 # TrackX — E2EE Security Review & Audit
 
-**Branch:** `dev` (incorporating `feature/end-to-end-encryption` and `feature/transparent-e2ee`)  
-**Review Distinction:** Sections 1–5 document the **internal automated & code-level security review** executed on `dev`. Section 6 states what remains for an **independent external cryptographic and Security Rules assessment**.
+**Branch:** `feature/automatic-e2ee-recovery` (extending `dev`)  
+**Review Distinction:** Sections 1–5 document the **internal automated & code-level security review** executed on `feature/automatic-e2ee-recovery`. Section 6 states what remains for an **independent external cryptographic and Security Rules assessment**.
 
 ---
 
@@ -19,9 +19,10 @@
 
 - **High-entropy Recovery Key:** Auto-generated 256-bit CSPRNG entropy + 24-bit SHA-256 checksum encoded as 14×4 Crockford Base32 (`RecoveryKeyCodec`) + offline A4 PDF/QR Recovery Kit. Single-character typos fail offline; neither Recovery Key nor passphrase plaintext is sent to Firebase; `regenerateRecoveryKey` invalidates prior Recovery Keys while keeping active passphrase slots cleanly updated.
 - **Android Keystore Sealing (`TrackXE2eeKeyStore.kt`):** Device keyrings are serialized and sealed using `AES/GCM/NoPadding` (`128`-bit tag, 12-byte IV, AAD `e2ee:<scope>:<uid>`) under hardware/OS-backed `AndroidKeyStore` key `trackx-e2ee-device-seal-v1`, written via `AtomicFile` inside `Context.noBackupFilesDir` (`trackx-e2ee-v1-<sha256>`), excluded from Android Auto Backup, with plaintext byte arrays zeroed in `finally` blocks.
-- **Session Restoration vs Clear-Data Separation (`E2eeSessionController`):**
-  - Routine **Sign out** invokes `lock()`, zeroing in-memory `_keyring` and clearing `_pendingRecoveryKey` while preserving `(scope, uid)`-sealed Keystore records so routine re-login on the same device restores access transparently without nagging for the recovery key.
-  - Explicit **Clear Local Data** displays a **Recovery warning** when backup is unconfirmed (`Back up first` action) and deletes local Keystore material via `clearCurrentAccount()`. Account deletion (`AccountDeletionOrchestrator`) wipes cloud collections (including `devices` and `encryption`) and calls `eraseAccount()` without requiring decryption keys.
+- **Session Restoration vs Clear-Data & Block Store Separation (`E2eeSessionController` + `TrackXBlockStoreBackup.kt`):**
+  - **Automatic Block Store Staging:** `AndroidBlockStoreRecoveryStore` calls `BlockstoreClient.isEndToEndEncryptionAvailable()` and refuses `storeBytes()` unless GMS returns `true` (`capability == supported`), enforcing device screen-lock E2EE and capping entries at `2048 B` keyed by `tkx_e2ee_v1_<sha256(scope:uid)>`. Because `storeBytes()` only confirms local storage (`cloudSyncVerified: false`), legacy `v1`/`v2` migration stays gated on explicit offline recovery.
+  - **Sign out vs Clear Local Data / Deletion / Revocation:** Routine **Sign out** invokes `lock()`, zeroing in-memory `_keyring` and clearing `_pendingRecoveryKey` while preserving `(scope, uid)`-sealed Keystore and Block Store records for seamless re-login. Explicit **Clear Local Data**, device revocation (`!deviceActive`), and keyless deletion (`AccountDeletionOrchestrator`) remove both Keystore records and the `(scope, uid)` Block Store entry (`clearCurrentAccount` / `eraseAccount`).
+  - **Fail-Closed Cloud Recovery (`tryAutoRecoverFromCloudBackup`):** Rejects mismatched `scope`, `uid`, Recovery Key checksum, or stale rotated `recoveryKeyId` (scrubbing stale entries and zeroing recovery entropy), and never re-initializes a replacement `MEK` over an existing encrypted account.
 - **Local Plaintext Remediation:** `TrackXCustomReminders.kt` seals scheduled reminder stores in `noBackupFilesDir` via `AndroidKeyStore` AES-256-GCM (`trackx-custom-reminders-seal-v1`) and omits sensitive amounts/notes from `AlarmManager` `PendingIntent`s.
 
 ---
@@ -46,8 +47,8 @@ Executed **33 / 33** automated Rules emulator tests (`npm --prefix rules-tests r
 
 ## 5. Build Isolation Verification (Verified)
 
-- `scripts/trackx-build.ps1 -Version 1.0.9 -UnsignedVerification -Yes` verified `app-production-release.apk` (`25,289,489` bytes) is non-debuggable with zero mock or emulator markers in AOT `libapp.so` and `classes*.dex`.
-- Play Store installation (`com.srishanth.trackx`) and production Firebase (`trackx-23`) were **not** modified.
+- `scripts/trackx-build.ps1 -Version 1.0.9 -UnsignedVerification -Yes` verified `app-production-release.apk` (`25,289,819` bytes, SHA-256 `2ef8cf89adb1c8754b22c6d07a839ec414c8a1091523ef3411a250ae14ba6209`) and `app-production-release.aab` (`26,513,978` bytes) are non-debuggable with zero mock or emulator markers in AOT `libapp.so` and `classes*.dex`.
+- Play Store installation (`com.srishanth.trackx` `0.1.1+1`) on USB phone `10BEAY0E8X00393` and production Firebase (`trackx-23`) were **not** modified.
 
 ---
 

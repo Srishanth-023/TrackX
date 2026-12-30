@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../core/e2ee/e2ee_cloud_recovery.dart';
 import '../core/e2ee/e2ee_crypto.dart';
 import '../core/e2ee/e2ee_document_codec.dart';
 import '../core/e2ee/e2ee_session.dart';
@@ -42,10 +43,12 @@ class FirebaseE2eeRepository {
     this.uid, {
     required this.scope,
     required this.session,
+    CloudRecoveryBackupStore? cloudRecovery,
     E2eeCryptoEngine? crypto,
     E2eeDocumentCodec? codec,
   }) : _user = _firestore.collection('users').doc(uid),
        _requests = FirestoreRequests.forDatabase(_firestore),
+       _cloudRecovery = cloudRecovery ?? session.cloudRecovery,
        _crypto = crypto ?? E2eeCryptoEngine(),
        _codec = codec ?? E2eeDocumentCodec(crypto: crypto);
 
@@ -53,6 +56,7 @@ class FirebaseE2eeRepository {
   final String uid;
   final String scope;
   final E2eeSessionController session;
+  final CloudRecoveryBackupStore? _cloudRecovery;
   final DocumentReference<Map<String, dynamic>> _user;
   final FirestoreRequests _requests;
   final E2eeCryptoEngine _crypto;
@@ -227,11 +231,17 @@ class FirebaseE2eeRepository {
           uid: uid,
         );
       }
-      return await _registerAuthorizedDevice(
+      final keyring = await _registerAuthorizedDevice(
         env: env,
         unwrappedKeys: unwrapped,
         deviceLabel: deviceLabel,
       );
+      await syncCloudRecoveryBackup(
+        recoveryKey: RecoveryKeyCodec.encode(entropy),
+        recoveryKeyId: env.recoveryKeyId,
+        activeKeyVersion: env.activeKeyVersion,
+      );
+      return keyring;
     } finally {
       zeroBytes(entropy);
       for (final k in unwrapped.values) {
@@ -288,10 +298,128 @@ class FirebaseE2eeRepository {
     }
   }
 
+  Future<CloudRecoveryAvailability> checkCloudBackupAvailability() async {
+    final store = _cloudRecovery;
+    if (store == null) {
+      const unavailable = CloudRecoveryAvailability(
+        playServicesAvailable: false,
+        e2eeAvailable: false,
+        capability: CloudRecoveryCapability.unavailable,
+      );
+      session.updateCloudAvailability(unavailable);
+      return unavailable;
+    }
+    final avail = await store.checkAvailability();
+    session.updateCloudAvailability(avail);
+    return avail;
+  }
+
+  /// Stores recovery material into the platform E2EE backup store (e.g. Android
+  /// Block Store) strictly when hardware/screen-lock E2EE is available. Never
+  /// treats `saved == true` as proof that an off-device cloud backup uploaded.
+  Future<CloudRecoveryBackupResult> syncCloudRecoveryBackup({
+    required String recoveryKey,
+    required String recoveryKeyId,
+    required int activeKeyVersion,
+  }) async {
+    final store = _cloudRecovery;
+    if (store == null) {
+      const result = CloudRecoveryBackupResult(
+        saved: false,
+        cloudSyncVerified: false,
+        capability: CloudRecoveryCapability.unavailable,
+        status: 'unavailable',
+      );
+      await session.recordCloudBackupResult(result);
+      return result;
+    }
+    final record = CloudRecoveryRecord(
+      scope: scope,
+      uid: uid,
+      recoveryKeyId: recoveryKeyId,
+      activeKeyVersion: activeKeyVersion,
+      recoveryKey: recoveryKey,
+      updatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+    final result = await store.backup(record);
+    await session.recordCloudBackupResult(result);
+    return result;
+  }
+
+  /// Attempts automatic device restoration from the platform E2EE backup store
+  /// after Firebase Authentication. Fails closed on missing, mismatched,
+  /// corrupted, or rotated recovery credentials without replacing the MEK.
+  Future<({bool restored, String status})> tryAutoRecoverFromCloudBackup({
+    required String deviceLabel,
+  }) async {
+    final store = _cloudRecovery;
+    if (store == null) {
+      return (restored: false, status: 'unavailable');
+    }
+    final retrieved = await store.retrieve(scope, uid);
+    if (!retrieved.available || retrieved.record == null) {
+      return (restored: false, status: retrieved.status);
+    }
+    final rec = retrieved.record!;
+    final unwrapped = <int, Uint8List>{};
+    Uint8List? entropy;
+    try {
+      entropy = RecoveryKeyCodec.decode(rec.recoveryKey);
+      final env = await fetchKeyEnvelope();
+      if (env == null) {
+        return (restored: false, status: 'missing_envelope');
+      }
+      final derivedId = await _crypto.deriveRecoveryKeyId(
+        recoveryEntropy: entropy,
+        uid: uid,
+      );
+      if (derivedId != rec.recoveryKeyId || derivedId != env.recoveryKeyId) {
+        await store.delete(scope, uid);
+        await session.setCloudBackupStaged(false);
+        return (restored: false, status: 'stale_or_mismatched_key');
+      }
+      for (final entry in env.slots.entries) {
+        unwrapped[entry.key] = await _crypto.unwrapMekWithRecoveryKey(
+          recoveryEntropy: entropy,
+          slot: entry.value,
+          uid: uid,
+        );
+      }
+      await _registerAuthorizedDevice(
+        env: env,
+        unwrappedKeys: unwrapped,
+        deviceLabel: deviceLabel,
+        recoveryBackedUp: env.hasPassphraseRecovery,
+        pendingRecoveryKey: env.hasPassphraseRecovery ? null : rec.recoveryKey,
+        clearPendingRecoveryKey: env.hasPassphraseRecovery,
+        cloudBackupStaged: true,
+      );
+      return (restored: true, status: 'restored');
+    } on E2eeFailure {
+      await store.delete(scope, uid);
+      await session.setCloudBackupStaged(false);
+      return (restored: false, status: 'invalid_key');
+    } finally {
+      zeroBytes(entropy);
+      for (final k in unwrapped.values) {
+        zeroBytes(k);
+      }
+    }
+  }
+
+  Future<void> clearDeviceCloudRecoveryBackup() async {
+    await _cloudRecovery?.delete(scope, uid);
+    await session.setCloudBackupStaged(false);
+  }
+
   Future<E2eeKeyring> _registerAuthorizedDevice({
     required KeyEnvelopeDocument env,
     required Map<int, Uint8List> unwrappedKeys,
     required String deviceLabel,
+    bool recoveryBackedUp = true,
+    String? pendingRecoveryKey,
+    bool clearPendingRecoveryKey = true,
+    bool cloudBackupStaged = false,
   }) async {
     final deviceId = session.keyring?.deviceId ?? newDeviceId(_crypto);
     final keyring = E2eeKeyring(
@@ -328,9 +456,11 @@ class FirebaseE2eeRepository {
       scope,
       uid,
       keyring,
-      recoveryBackedUp: true,
-      clearPendingRecoveryKey: true,
+      recoveryBackedUp: recoveryBackedUp,
+      pendingRecoveryKey: pendingRecoveryKey,
+      clearPendingRecoveryKey: clearPendingRecoveryKey,
       passphraseConfigured: env.hasPassphraseRecovery,
+      cloudBackupStaged: cloudBackupStaged,
     );
     return keyring;
   }
@@ -433,6 +563,14 @@ class FirebaseE2eeRepository {
         }),
       );
       await session.markRecoveryBackedUp(clearLocalRecoveryCopy: true);
+      final backupRes = await syncCloudRecoveryBackup(
+        recoveryKey: newFormattedRecoveryKey,
+        recoveryKeyId: newKeyId,
+        activeKeyVersion: keyring.activeKeyVersion,
+      );
+      if (!backupRes.saved) {
+        await clearDeviceCloudRecoveryBackup();
+      }
     } finally {
       zeroBytes(newEntropy);
     }
@@ -712,6 +850,11 @@ class FirebaseE2eeRepository {
         uid,
         stagedKeyring,
         passphraseConfigured: nextPassSlots != null,
+      );
+      await syncCloudRecoveryBackup(
+        recoveryKey: formattedRecoveryKey,
+        recoveryKeyId: env.recoveryKeyId,
+        activeKeyVersion: nextVersion,
       );
       return nextVersion;
     } finally {

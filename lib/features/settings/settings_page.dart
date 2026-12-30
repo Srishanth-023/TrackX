@@ -327,8 +327,8 @@ class _SettingsPageState extends State<SettingsPage> {
           : 'TrackX will discard temporary app data and sign out. Your account and saved transactions remain on the server. This device keeps its appearance preference.';
       final e2eeNote = widget.e2ee?.isUnlocked == true
           ? (hasPendingBackup
-                ? '\n\nRecovery warning: You haven’t saved a recovery key or passphrase yet. Clearing this device removes your local encryption key and may permanently lock access unless another authorized device can unlock your account.'
-                : '\n\nNote: This removes encryption keys stored on this device. You will need your recovery key or passphrase to unlock your data next time you sign in here.')
+                ? '\n\nRecovery warning: You haven’t saved an offline recovery key or passphrase yet. Clearing this device removes your local encryption key and device recovery backup (Block Store), which may permanently lock access unless another authorized device can unlock your account.'
+                : '\n\nNote: This removes encryption keys and any device recovery backup stored on this device. You will need your recovery key or passphrase to unlock your data next time you sign in here.')
           : '';
       final approved = await showFinanceSheet<bool>(
         context: context,

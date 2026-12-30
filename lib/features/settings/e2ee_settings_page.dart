@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/finance_widgets.dart';
 import '../../app/trackx_theme.dart';
+import '../../core/e2ee/e2ee_cloud_recovery.dart';
 import '../../core/e2ee/e2ee_crypto.dart';
 import '../../core/e2ee/e2ee_recovery_kit.dart';
 import '../../core/e2ee/e2ee_session.dart';
@@ -46,6 +47,7 @@ class E2eeSettingsPage extends StatefulWidget {
 
 class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
   E2eeAccountStatus? _status;
+  CloudRecoveryAvailability? _cloudAvailability;
   List<AuthorizedDeviceInfo> _devices = const [];
   bool _loading = true;
   bool _busy = false;
@@ -65,12 +67,15 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
     });
     try {
       final status = await widget.e2eeRepository.inspectStatus();
+      final availability = await widget.e2eeRepository
+          .checkCloudBackupAvailability();
       final devices = status.isEncrypted && widget.session.isUnlocked
           ? await widget.e2eeRepository.fetchAuthorizedDevices()
           : const <AuthorizedDeviceInfo>[];
       if (!mounted) return;
       setState(() {
         _status = status;
+        _cloudAvailability = availability;
         _devices = devices;
         _loading = false;
       });
@@ -102,6 +107,36 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
       title: 'Confirm identity',
       subtitle: subtitle,
     );
+  }
+
+  Future<void> _stageBlockStoreBackup() async {
+    final key = widget.session.pendingRecoveryKey;
+    final keyId = _status?.recoveryKeyId;
+    final activeVersion =
+        _status?.activeKeyVersion ?? widget.session.keyring?.activeKeyVersion;
+    if (_busy || key == null || keyId == null || activeVersion == null) return;
+    setState(() => _busy = true);
+    try {
+      final res = await widget.e2eeRepository.syncCloudRecoveryBackup(
+        recoveryKey: key,
+        recoveryKeyId: keyId,
+        activeKeyVersion: activeVersion,
+      );
+      if (res.saved) {
+        _showSnack(
+          'Block Store backup staged on this device. Cloud sync is managed asynchronously by Play Services; keep an offline backup too.',
+        );
+      } else {
+        _showSnack(
+          res.capability == CloudRecoveryCapability.e2eeUnavailable
+              ? 'Set a device screen lock (PIN, pattern, or password) to enable Block Store E2EE backup.'
+              : 'Google Play Services Block Store backup is unavailable on this device.',
+        );
+      }
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _startOrResumeMigration() async {
@@ -645,6 +680,54 @@ class _E2eeSettingsPageState extends State<E2eeSettingsPage> {
                       padding: EdgeInsets.zero,
                       child: Column(
                         children: [
+                          ListTile(
+                            leading: Icon(
+                              widget.session.cloudBackupStaged
+                                  ? Icons.cloud_done_outlined
+                                  : Icons.cloud_off_outlined,
+                            ),
+                            title: Text(
+                              widget.session.cloudBackupStaged
+                                  ? 'Block Store backup staged (cloud sync unverified)'
+                                  : switch (_cloudAvailability?.capability) {
+                                      CloudRecoveryCapability.supported =>
+                                        'Automatic Block Store backup',
+                                      CloudRecoveryCapability.e2eeUnavailable => 'Automatic backup requires a screen lock',
+                                      _ => 'Automatic Block Store backup unavailable',
+                                    },
+                            ),
+                            subtitle: Text(
+                              widget.session.cloudBackupStaged
+                                  ? 'Recovery key encrypted with screen-lock E2EE via Google Block Store. Play Services handles cloud sync asynchronously without an upload confirmation, so an offline backup is still recommended.'
+                                  : switch (_cloudAvailability?.capability) {
+                                      CloudRecoveryCapability.supported =>
+                                        pendingKey != null
+                                            ? 'Available on this device. Tap to stage an encrypted Block Store recovery copy.'
+                                            : 'Available on this device when creating or replacing a recovery key.',
+                                      CloudRecoveryCapability.e2eeUnavailable => 'Set an Android screen lock (PIN, pattern, or password) on Android 9+ to allow E2EE Block Store backup. Unencrypted cloud backup is never used.',
+                                      _ => 'Google Play Services Block Store is unavailable on this device. Save an offline Recovery Kit or passphrase below.',
+                                    },
+                            ),
+                            trailing:
+                                !widget.session.cloudBackupStaged &&
+                                    _cloudAvailability?.e2eeAvailable == true &&
+                                    pendingKey != null
+                                ? const Icon(Icons.chevron_right)
+                                : null,
+                            enabled:
+                                !_busy &&
+                                !widget.session.cloudBackupStaged &&
+                                _cloudAvailability?.e2eeAvailable == true &&
+                                pendingKey != null,
+                            onTap:
+                                _busy ||
+                                    widget.session.cloudBackupStaged ||
+                                    _cloudAvailability?.e2eeAvailable != true ||
+                                    pendingKey == null
+                                ? null
+                                : _stageBlockStoreBackup,
+                          ),
+                          const Divider(height: 1),
                           if (pendingKey != null) ...[
                             ListTile(
                               leading: const Icon(Icons.vpn_key_outlined),

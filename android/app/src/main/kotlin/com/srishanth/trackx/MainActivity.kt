@@ -27,6 +27,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val financialFiles by lazy { FinancialFiles(this) }
     private val appSecurity by lazy { TrackXAppSecurity(this) }
     private val e2eeKeyStore by lazy { TrackXE2eeKeyStore(applicationContext) }
+    private val blockStoreBackup by lazy { TrackXBlockStoreBackup(applicationContext) }
     private val securityExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastScope: String? = null
@@ -630,6 +631,58 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             } catch (_: Exception) {
                 result.error("e2ee-keys", "TrackX could not access device encryption keys.", null)
+            }
+        }
+
+        MethodChannel(messenger, "trackx/e2ee-blockstore").setMethodCallHandler { call, result ->
+            if (call.method == "clearAllMockForTestingReset") {
+                if (packageName != "com.srishanth.trackx.testing") {
+                    result.error("e2ee-blockstore", "Not permitted outside testing.", null)
+                    return@setMethodCallHandler
+                }
+                blockStoreBackup.clearAllForTestingReset { deleted ->
+                    result.success(deleted)
+                }
+                return@setMethodCallHandler
+            }
+            if (call.method == "checkAvailability") {
+                blockStoreBackup.checkAvailability { status ->
+                    result.success(status)
+                }
+                return@setMethodCallHandler
+            }
+            val scope = call.argument<String>("scope")
+            val uid = call.argument<String>("uid")
+            if (scope.isNullOrEmpty() || uid.isNullOrEmpty()) {
+                result.error("e2ee-blockstore", "Missing account scope.", null)
+                return@setMethodCallHandler
+            }
+            try {
+                when (call.method) {
+                    "storeRecovery" -> {
+                        val payload = requireNotNull(call.argument<String>("payload"))
+                        blockStoreBackup.storeRecovery(
+                            scope = scope,
+                            uid = uid,
+                            payload = payload,
+                            onComplete = { response -> result.success(response) },
+                            onError = { code, message -> result.error(code, message, null) },
+                        )
+                    }
+                    "retrieveRecovery" -> {
+                        blockStoreBackup.retrieveRecovery(scope, uid) { response ->
+                            result.success(response)
+                        }
+                    }
+                    "deleteRecovery" -> {
+                        blockStoreBackup.deleteRecovery(scope, uid) { deleted ->
+                            result.success(deleted)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error("e2ee-blockstore", "TrackX could not access automatic recovery backup.", null)
             }
         }
     }

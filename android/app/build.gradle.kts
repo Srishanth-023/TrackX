@@ -173,4 +173,5 @@ dependencies {
         }
     }
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
 }

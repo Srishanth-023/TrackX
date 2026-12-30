@@ -2,12 +2,16 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trackx/core/e2ee/e2ee_cloud_recovery.dart';
 import 'package:trackx/core/e2ee/e2ee_crypto.dart';
+import 'package:trackx/core/e2ee/e2ee_session.dart';
+import 'package:trackx/data/firebase_e2ee_repository.dart';
 import 'package:trackx/features/onboarding/auth_session.dart';
 import 'package:trackx/features/security/app_security.dart';
 import 'package:trackx/features/security/e2ee_device_unlock_page.dart';
 import 'package:trackx/features/security/e2ee_onboarding_page.dart';
 import 'package:trackx/features/settings/app_security_section.dart';
+import 'package:trackx/features/settings/e2ee_settings_page.dart';
 
 class _FakeSecurityRepo implements AppSecurityRepository {
   @override
@@ -92,6 +96,23 @@ class _FakeAuthSessions implements AuthSessionRepository {
   Future<void> deleteCurrentUser() async {}
   @override
   Future<void> signOut() async {}
+}
+
+class _FakeE2eeRepo extends Fake implements FirebaseE2eeRepository {
+  _FakeE2eeRepo({required this.status, required this.availability});
+
+  E2eeAccountStatus status;
+  CloudRecoveryAvailability availability;
+
+  @override
+  Future<E2eeAccountStatus> inspectStatus() async => status;
+
+  @override
+  Future<CloudRecoveryAvailability> checkCloudBackupAvailability() async =>
+      availability;
+
+  @override
+  Future<List<AuthorizedDeviceInfo>> fetchAuthorizedDevices() async => const [];
 }
 
 void main() {
@@ -317,4 +338,94 @@ void main() {
     await tester.pump();
     expect(opened, isTrue);
   });
+
+  testWidgets(
+    'E2eeSettingsPage accurately displays Block Store staged vs unavailable states without claiming verified cloud sync',
+    (tester) async {
+      final crypto = E2eeCryptoEngine();
+      final storage = InMemoryDeviceKeyStorage();
+      final cloud = InMemoryCloudRecoveryBackupStore();
+      final session = E2eeSessionController(
+        storage: storage,
+        cloudRecovery: cloud,
+        crypto: crypto,
+      );
+      final key = RecoveryKeyCodec.generateFormatted(Random(77));
+      final mek = crypto.generateMasterKey();
+      final keyring = E2eeKeyring(
+        uid: 'uid_ui',
+        deviceId: 'dv_${'ab' * 12}',
+        activeKeyVersion: 1,
+        masterKeysByVersion: {1: mek},
+        crypto: crypto,
+      );
+      await session.bindAccount('production', 'uid_ui', unlock: false);
+      await session.saveUnlockedKeyring(
+        'production',
+        'uid_ui',
+        keyring,
+        recoveryBackedUp: false,
+        pendingRecoveryKey: key,
+        cloudBackupStaged: true,
+      );
+
+      final repo = _FakeE2eeRepo(
+        status: const E2eeAccountStatus(
+          mode: AccountEncryptionMode.encryptedActive,
+          activeKeyVersion: 1,
+          recoveryKeyId: '0123456789abcdef',
+        ),
+        availability: const CloudRecoveryAvailability(
+          playServicesAvailable: true,
+          e2eeAvailable: true,
+          capability: CloudRecoveryCapability.supported,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: E2eeSettingsPage(
+            key: const ValueKey('staged'),
+            uid: 'uid_ui',
+            email: 'user@example.test',
+            e2eeRepository: repo,
+            session: session,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Block Store backup staged (cloud sync unverified)'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Backup completed'), findsNothing);
+
+      // Verify missing screen lock state reports warning accurately.
+      await session.setCloudBackupStaged(false);
+      repo.availability = const CloudRecoveryAvailability(
+        playServicesAvailable: true,
+        e2eeAvailable: false,
+        capability: CloudRecoveryCapability.e2eeUnavailable,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: E2eeSettingsPage(
+            key: const ValueKey('unavailable'),
+            uid: 'uid_ui',
+            email: 'user@example.test',
+            e2eeRepository: repo,
+            session: session,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Automatic backup requires a screen lock'),
+        findsOneWidget,
+      );
+
+      zeroBytes(mek);
+    },
+  );
 }

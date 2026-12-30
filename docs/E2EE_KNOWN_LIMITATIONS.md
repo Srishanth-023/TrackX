@@ -1,8 +1,8 @@
 # TrackX — E2EE Known Limitations & Residual Risks
 
-**Branch:** `feature/end-to-end-encryption`
+**Branch:** `feature/automatic-e2ee-recovery`
 
-This document records verified security boundaries, architectural trade-offs approved under owner decisions `D-E2EE-01`..`D-E2EE-06`, and honest limitations of the current E2EE implementation. TrackX does **not** claim protection outside this boundary.
+This document records verified security boundaries, architectural trade-offs approved under owner decisions `D-E2EE-01`..`D-E2EE-11` (`A1`/`A2`), and honest limitations of the current E2EE and automatic Block Store recovery implementation. TrackX does **not** claim protection outside this boundary.
 
 ---
 
@@ -42,4 +42,7 @@ To retain Spark-compatible Firestore queries and server-side structural rules wi
    - Exported **PDF reports, CSV files, and JSON exports** are plaintext files created on-device at the user's request (`financial_export_page.dart` displays `"Report files are unencrypted."` whereas `.txbak` backups remain passphrase-encrypted).
    - Scheduled system notifications (`TrackXCustomReminders.kt` + `TrackXNotifications.kt`) keep their schedule store sealed at rest via `AndroidKeyStore` AES-256-GCM and omit sensitive payloads from `AlarmManager` intents, displaying privacy-preserving generic notification text when detailed notification mode is off.
 3. **Provider-retained cloud history prior to migration:** Encrypting an existing `v1`/`v2` account removes plaintext fields from current live Firestore documents via replacement writes (`set`), after round-trip & reconciliation checks. Any historical provider-managed backups, audit logs, or previously exported files created *before* migration cannot be retroactively purged by client application code.
-4. **iOS Keychain runtime verification pending:** Cryptographic envelope formats, HKDF derivation, and Crockford Base32 recovery keys are 100% platform-independent Dart code (`cryptography: ^2.9.0`), designed for future `Apple Keychain` storage parity via `DeviceKeyStorage`. `feature/ios-platform-support` was kept untouched per project scope.
+4. **Google Play Services Block Store & iOS Boundaries (`A1`/`A2`):**
+   - **No verified cloud upload signal:** Google Play Services `BlockstoreClient.storeBytes()` returns only local bytes written (`Task<Integer>`) and exposes no API confirming off-device cloud backup uploaded or user Android Backup is turned on. Therefore UI never displays `"Backup completed"` for Block Store (`cloudSyncVerified: false`), and legacy `v1`/`v2` accounts continue requiring explicit offline/passphrase recovery verification before irreversible `v3` migration.
+   - **Android/GMS/Google-account/screen-lock requirement:** Block Store E2EE backup (`isEndToEndEncryptionAvailable() == true`) requires Google Play Services and an active device screen lock (PIN/pattern/password); devices without Google Play Services, without a screen lock, or switched to a different Google account cannot auto-backup/auto-restore via Block Store and rely on the manual 256-bit Recovery Key / Kit PDF / Argon2id passphrase. Cross-device Google cloud sync was **not** experimentally verified across two physical Google accounts; local persistence across `com.srishanth.trackx.testing` uninstall/reinstall was verified on Vivo `V2403i` (Android 16 / GMS `26.49.34`).
+   - **Previously synced Block Store copies & iOS:** Deleting the Block Store entry on `Clear Local Data`, revocation, or account deletion removes the local entry on the active phone, **but cannot remotely erase copies already synced to Google backups on offline devices prior to revocation**. Cryptographic envelope formats, HKDF derivation, `CloudRecoveryBackupStore`, and Crockford Base32 recovery keys are 100% platform-independent Dart code (`cryptography: ^2.9.0`), designed for future `Apple Keychain` / iCloud Keychain parity. `feature/ios-platform-support` was kept untouched per project scope.

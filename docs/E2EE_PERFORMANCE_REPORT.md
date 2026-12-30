@@ -1,8 +1,8 @@
 # TrackX — E2EE Performance & Firebase Spark Report
 
-**Branch:** `feature/transparent-e2ee` (extending `feature/end-to-end-encryption`)
+**Branch:** `feature/automatic-e2ee-recovery` (extending `dev` / `feature/transparent-e2ee`)
 
-All figures below were measured directly from `test/core/e2ee/e2ee_performance_test.dart`, `test/app/performance_benchmark_test.dart`, and `scripts/trackx-build.ps1` runs on `feature/transparent-e2ee` (no estimated or synthetic claims).
+All figures below were measured directly from `test/core/e2ee/e2ee_performance_test.dart`, `test/app/performance_benchmark_test.dart`, and `scripts/trackx-build.ps1` runs on `feature/automatic-e2ee-recovery` (no estimated or synthetic claims).
 
 ---
 
@@ -53,9 +53,14 @@ Measured on a representative transaction (`categoryId`, `categoryNameSnapshot`, 
 
 Measured via `scripts/trackx-build.ps1 -Version 1.0.9 -UnsignedVerification -Yes` (`arm64-v8a` production release APK & Play AAB):
 
-| Artifact | Pre-E2EE Baseline (2026-12-27) | Initial E2EE (`fc94023`) | Transparent E2EE (2026-12-28) | Delta vs Initial E2EE | Total Delta vs Pre-E2EE |
+| Artifact | Pre-E2EE Baseline (2026-12-27) | Transparent E2EE (`dev`) | Auto Block Store Recovery (`feature/automatic-e2ee-recovery`) | Delta vs Transparent E2EE | Total Delta vs Pre-E2EE |
 |---|---|---|---|---|---|
-| `app-production-release.apk` (`com.srishanth.trackx`) | **24,638,165 bytes** | **25,158,349 bytes** (~24.0 MiB) | **25,289,489 bytes** (~24.1 MiB) | **+131,140 bytes (+128.1 KiB / +0.52%)** | **+651,324 bytes (+636.1 KiB / +2.64%)** |
-| `app-production-release.aab` (Play bundle) | — | **25.2 MiB** | **26,490,098 bytes** (~25.3 MiB) | **~+0.1 MiB** | Built cleanly |
+| `app-production-release.apk` (`com.srishanth.trackx`) | **24,638,165 bytes** | **25,289,489 bytes** (~24.1 MiB) | **25,289,819 bytes** (~24.1 MiB) | **+330 bytes (+0.001%)** | **+651,654 bytes (+636.4 KiB / +2.64%)** |
+| `app-production-release.aab` (Play bundle) | — | **26,490,098 bytes** (~25.3 MiB) | **26,513,978 bytes** (~25.3 MiB) | **+23,880 bytes (+23.3 KiB)** | Built cleanly (`play-services-auth-blockstore:16.4.0` R8-shrunk) |
 
-Transparent E2EE (`Argon2id` passphrase KDF support, non-blocking auto-initialization, inline Settings recovery management, and recovery-warning dialogs) added only ~128 KiB to the release APK, keeping total E2EE size overhead at **+2.64%** (+636 KiB).
+Adding `com.google.android.gms:play-services-auth-blockstore:16.4.0` and automatic recovery coordination added only **330 bytes** to the R8-shrunk release APK (`25,289,819` bytes) and **23.3 KiB** to the AAB (`26,513,978` bytes).
+
+Also measured on `feature/automatic-e2ee-recovery` via isolated `flutter test --no-pub -r expanded test/core/e2ee/e2ee_performance_test.dart`:
+`firstEncryptUs=9316` (~9.3 ms), `encrypt500Ms=85`, `decrypt500Ms=65`, `analytics5kMs=16`, `argon2idWrapMs=181`, `argon2idUnwrapMs=70`, `plaintextBytes=334`, `encryptedBytes=564` (`+230 bytes`).
+
+Real-device Vivo `V2403i` (`Android 16`, `GMS 26.49.34`) Block Store operations completed synchronously in sub-second interactive latency (~144 ms for `storeBytes` `233` bytes; ~45 ms for `retrieveBytes` across clean reinstall).

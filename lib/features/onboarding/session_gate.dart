@@ -244,6 +244,11 @@ class _AccountGateState extends State<_AccountGate> {
       final encStatus = await repo.inspectStatus();
       if (encStatus.isEncrypted) {
         await e2ee.bindAccount(widget.e2eeScope, widget.uid);
+        if (!e2ee.isUnlocked) {
+          await repo.tryAutoRecoverFromCloudBackup(
+            deviceLabel: 'Restored Android device',
+          );
+        }
         if (e2ee.isUnlocked) {
           final deviceActive = await repo.verifyCurrentDeviceActive();
           if (!deviceActive) {
@@ -258,12 +263,25 @@ class _AccountGateState extends State<_AccountGate> {
           if (encStatus.hasPassphraseRecovery != e2ee.passphraseConfigured) {
             await e2ee.setPassphraseConfigured(encStatus.hasPassphraseRecovery);
           }
+          if (e2ee.pendingRecoveryKey != null &&
+              !e2ee.cloudBackupStaged &&
+              encStatus.recoveryKeyId != null) {
+            await repo.syncCloudRecoveryBackup(
+              recoveryKey: e2ee.pendingRecoveryKey!,
+              recoveryKeyId: encStatus.recoveryKeyId!,
+              activeKeyVersion:
+                  encStatus.activeKeyVersion ?? e2ee.keyring!.activeKeyVersion,
+            );
+          } else {
+            await repo.checkCloudBackupAvailability();
+          }
           if (encStatus.mode == AccountEncryptionMode.migrating &&
               widget.migrationCoordinator != null) {
             await widget.migrationCoordinator!.migrateAccount();
           }
           return const _GateStatus(stage: _GateStage.ready);
         }
+        await repo.checkCloudBackupAvailability();
         return _GateStatus(
           stage: _GateStage.needsDeviceUnlock,
           interruptedMigration:
@@ -302,6 +320,12 @@ class _AccountGateState extends State<_AccountGate> {
       recoveryBackedUp: false,
       pendingRecoveryKey: prepared.formattedRecoveryKey,
       passphraseConfigured: false,
+      cloudBackupStaged: false,
+    );
+    await repo.syncCloudRecoveryBackup(
+      recoveryKey: prepared.formattedRecoveryKey,
+      recoveryKeyId: prepared.envelope.recoveryKeyId,
+      activeKeyVersion: 1,
     );
   }
 
