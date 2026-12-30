@@ -71,11 +71,13 @@ class SettingsPage extends StatefulWidget {
     this.categories,
     this.onWalletsChanged,
     this.onCategoriesChanged,
+    this.onOpenCategories,
     this.onCustomReminders,
     this.security,
     this.sessions,
     this.tutorialPersonalizeKey,
     this.onReplayWalkthrough,
+    this.onReplayCategoryTutorial,
     this.availableFeatureTutorials,
     this.onFeatureTutorial,
     this.defaultWalletId,
@@ -119,11 +121,13 @@ class SettingsPage extends StatefulWidget {
   final CategoryRepository? categories;
   final VoidCallback? onWalletsChanged;
   final VoidCallback? onCategoriesChanged;
+  final Future<void> Function()? onOpenCategories;
   final Future<void> Function()? onCustomReminders;
   final AppSecurityController? security;
   final AuthSessionRepository? sessions;
   final GlobalKey? tutorialPersonalizeKey;
   final VoidCallback? onReplayWalkthrough;
+  final VoidCallback? onReplayCategoryTutorial;
   final Set<FeatureTutorialId>? availableFeatureTutorials;
   final Future<void> Function(BuildContext, FeatureTutorialId)?
   onFeatureTutorial;
@@ -564,6 +568,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _openManageCategories(CategoryRepository repository) async {
     if (widget.hasUnconfirmedOperation) return;
+    if (widget.onOpenCategories != null) {
+      await widget.onOpenCategories!();
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ManageCategoriesPage(
@@ -1110,17 +1118,29 @@ class _SettingsPageState extends State<SettingsPage> {
                 enabled: !widget.hasUnconfirmedOperation,
                 onTap: widget.hasUnconfirmedOperation ? null : replay,
               ),
+            if (widget.onReplayCategoryTutorial case final replayCat?)
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Category tutorial'),
+                subtitle: const Text(
+                  'Replay the 6-step guide for managing and analyzing categories',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                enabled: !widget.hasUnconfirmedOperation,
+                onTap: widget.hasUnconfirmedOperation ? null : replayCat,
+              ),
             ListTile(
               leading: const Icon(Icons.menu_book_outlined),
               title: const Text('Feature tutorials & quick start'),
               subtitle: const Text(
-                'Wallets, transactions, debts, reminders, security & export',
+                'Wallets, categories, transactions, debts, reminders & export',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => HelpTutorialsPage(
                     onReplayWalkthrough: widget.onReplayWalkthrough ?? () {},
+                    onReplayCategoryTutorial: widget.onReplayCategoryTutorial,
                     availableFeatures: widget.availableFeatureTutorials,
                   ),
                 ),

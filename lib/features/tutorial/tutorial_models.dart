@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+enum TutorialFlow { walkthrough, category }
+
 enum TutorialStepId {
   welcome,
   balance,
@@ -14,16 +16,27 @@ enum TutorialStepId {
   logs,
   settings,
   complete,
+  catShortcut,
+  catSections,
+  catCreate,
+  catSelectInEntry,
+  catManage,
+  catAnalytics,
 }
 
 enum TutorialTargetId {
   totalBalanceBanner,
   walletsSection,
+  categoriesShortcut,
   creditButton,
   debitButton,
   transferButton,
   debtAndReceiveSection,
+  categoriesKindTabs,
+  categoriesAddButton,
+  categoriesManageList,
   analyticsPeriodSelector,
+  analyticsCategoriesView,
   analyticsSummaryAndChart,
   logsHistory,
   settingsPersonalize,
@@ -33,11 +46,16 @@ extension TutorialTargetShape on TutorialTargetId {
   double get spotlightRadius => switch (this) {
     TutorialTargetId.totalBalanceBanner => 22,
     TutorialTargetId.walletsSection => 20,
+    TutorialTargetId.categoriesShortcut ||
     TutorialTargetId.creditButton ||
     TutorialTargetId.debitButton ||
     TutorialTargetId.transferButton => 18,
     TutorialTargetId.debtAndReceiveSection => 20,
+    TutorialTargetId.categoriesKindTabs ||
+    TutorialTargetId.categoriesAddButton => 16,
+    TutorialTargetId.categoriesManageList => 16,
     TutorialTargetId.analyticsPeriodSelector ||
+    TutorialTargetId.analyticsCategoriesView ||
     TutorialTargetId.analyticsSummaryAndChart => 18,
     TutorialTargetId.logsHistory => 20,
     TutorialTargetId.settingsPersonalize => 20,
@@ -46,6 +64,7 @@ extension TutorialTargetShape on TutorialTargetId {
 
 enum FeatureTutorialId {
   walletsAndBalances,
+  categories,
   creditsAndDebits,
   transfers,
   debtAndRepayments,
@@ -61,6 +80,9 @@ class TutorialProgress {
     this.completed = false,
     this.skipped = false,
     this.activeStepId,
+    this.categoryCompleted = false,
+    this.categorySkipped = false,
+    this.activeCategoryStepId,
     this.seenFeatures = const <String>{},
   });
 
@@ -70,6 +92,9 @@ class TutorialProgress {
   final bool completed;
   final bool skipped;
   final String? activeStepId;
+  final bool categoryCompleted;
+  final bool categorySkipped;
+  final String? activeCategoryStepId;
   final Set<String> seenFeatures;
 
   bool get shouldShowFirstRun => !completed && !skipped && activeStepId == null;
@@ -77,17 +102,31 @@ class TutorialProgress {
   bool get hasInterruptedWalkthrough =>
       !completed && !skipped && activeStepId != null;
 
+  bool get shouldShowCategoryAutoLaunch =>
+      !categoryCompleted && !categorySkipped;
+
+  bool get hasInterruptedCategoryTutorial =>
+      !categoryCompleted && !categorySkipped && activeCategoryStepId != null;
+
   TutorialProgress copyWith({
     int? version,
     bool? completed,
     bool? skipped,
     String? Function()? activeStepId,
+    bool? categoryCompleted,
+    bool? categorySkipped,
+    String? Function()? activeCategoryStepId,
     Set<String>? seenFeatures,
   }) => TutorialProgress(
     version: version ?? this.version,
     completed: completed ?? this.completed,
     skipped: skipped ?? this.skipped,
     activeStepId: activeStepId != null ? activeStepId() : this.activeStepId,
+    categoryCompleted: categoryCompleted ?? this.categoryCompleted,
+    categorySkipped: categorySkipped ?? this.categorySkipped,
+    activeCategoryStepId: activeCategoryStepId != null
+        ? activeCategoryStepId()
+        : this.activeCategoryStepId,
     seenFeatures: seenFeatures ?? this.seenFeatures,
   );
 
@@ -96,6 +135,10 @@ class TutorialProgress {
     'completed': completed,
     'skipped': skipped,
     if (activeStepId != null) 'activeStepId': activeStepId,
+    if (categoryCompleted) 'categoryCompleted': true,
+    if (categorySkipped) 'categorySkipped': true,
+    if (activeCategoryStepId != null)
+      'activeCategoryStepId': activeCategoryStepId,
     if (seenFeatures.isNotEmpty) 'seenFeatures': seenFeatures.toList()..sort(),
   };
 
@@ -119,6 +162,9 @@ class TutorialProgress {
         completed: map['completed'] == true,
         skipped: map['skipped'] == true,
         activeStepId: map['activeStepId'] as String?,
+        categoryCompleted: map['categoryCompleted'] == true,
+        categorySkipped: map['categorySkipped'] == true,
+        activeCategoryStepId: map['activeCategoryStepId'] as String?,
         seenFeatures: Set<String>.unmodifiable(seen),
       );
     } on Exception {
@@ -152,6 +198,11 @@ class TutorialStepDefinition {
 
   bool get isModal =>
       id == TutorialStepId.welcome || id == TutorialStepId.complete;
+
+  bool get showsCategoriesOverlay =>
+      id == TutorialStepId.catSections ||
+      id == TutorialStepId.catCreate ||
+      id == TutorialStepId.catManage;
 }
 
 class FeatureTutorialContent {
@@ -191,6 +242,7 @@ abstract final class TutorialCatalog {
     required bool hasCustomReminders,
     required bool hasSecurity,
     required bool hasExport,
+    bool hasCategories = true,
   }) {
     final settingsHighlights = <String>[
       if (multiWallet) 'Manage Wallets',
@@ -231,24 +283,29 @@ abstract final class TutorialCatalog {
             ? 'Try tapping Digital to expand your wallets.'
             : 'Tap Next when you are ready.',
       ),
-      const TutorialStepDefinition(
+      TutorialStepDefinition(
         id: TutorialStepId.credit,
         title: 'Recording income',
         description:
             'Received money? Add it to the corresponding wallet using Credit.',
         tabIndex: 0,
         targetId: TutorialTargetId.creditButton,
+        secondaryNote: hasCategories
+            ? 'Tag credits with categories like Salary or Freelance right inside the form.'
+            : null,
         interactionHint: 'Tap Credit to practice a sample entry.',
         practiceActionLabel: 'Try Credit',
       ),
-      const TutorialStepDefinition(
+      TutorialStepDefinition(
         id: TutorialStepId.debit,
         title: 'Recording expenses',
         description:
             'Spent money? Record the amount, select the wallet and add a note.',
         tabIndex: 0,
         targetId: TutorialTargetId.debitButton,
-        secondaryNote: 'Made a mistake? Use the Undo action right after saving to reverse it.',
+        secondaryNote: hasCategories
+            ? 'Assign categories like Food or Petrol, or tap Undo right after saving.'
+            : 'Made a mistake? Use the Undo action right after saving to reverse it.',
         interactionHint: 'Tap Debit to practice an expense and see Undo.',
         practiceActionLabel: 'Try Debit',
       ),
@@ -277,7 +334,9 @@ abstract final class TutorialCatalog {
         description: 'Understand where your money goes and how your finances change over time.',
         tabIndex: 1,
         targetId: TutorialTargetId.analyticsPeriodSelector,
-        secondaryNote: multiWallet
+        secondaryNote: hasCategories
+            ? 'Switch periods, filter wallets, or open Categories analytics for breakdowns.'
+            : multiWallet
             ? 'Switch reporting periods or filter by individual wallets.'
             : 'Switch between Overview, Monthly, Weekly, and Daily reporting periods.',
         interactionHint: 'Try selecting a different reporting period above.',
@@ -319,6 +378,18 @@ abstract final class TutorialCatalog {
         'Balances are manually tracked—TrackX never connects directly to bank accounts.',
         'Tap the Edit icon on any wallet card to record an exact balance adjustment.',
         'Add, rename, reorder, or archive Digital wallets anytime in Manage Wallets.',
+      ],
+    ),
+    FeatureTutorialContent(
+      id: FeatureTutorialId.categories,
+      title: 'Transaction categories',
+      subtitle: 'Organize income, expenses, and spending insights',
+      icon: Icons.category_outlined,
+      summary: 'Group Credits and Debits into clear categories without changing wallet math or past history.',
+      points: [
+        'Open Categories directly from Home or Settings to manage Debit and Credit sections.',
+        'Customize names, icons, colors, and order, or archive unused categories safely.',
+        'Explore the Categories tab in Analytics for breakdowns, trends, and category insights.',
       ],
     ),
     FeatureTutorialContent(
@@ -437,6 +508,59 @@ abstract final class TutorialCatalog {
       title: 'Set a SIP or bill reminder',
       steps: 'Settings → Custom & SIP reminders → Add reminder.',
       icon: Icons.event_repeat_outlined,
+    ),
+  ];
+
+  static List<TutorialStepDefinition> buildCategoryTutorialSteps() => const [
+    TutorialStepDefinition(
+      id: TutorialStepId.catShortcut,
+      title: 'Categories on Home',
+      description: 'Open Categories directly from Home whenever you want to organize how income and expenses are grouped.',
+      tabIndex: 0,
+      targetId: TutorialTargetId.categoriesShortcut,
+      interactionHint: 'Tap Categories above or press Next to open Categories.',
+    ),
+    TutorialStepDefinition(
+      id: TutorialStepId.catSections,
+      title: 'Credit & Debit sections',
+      description: 'Categories are kept separate for Debit expenses and Credit income so analytics never mix cash directions.',
+      tabIndex: 0,
+      targetId: TutorialTargetId.categoriesKindTabs,
+      interactionHint: 'Try switching between Debit and Credit, then tap Next.',
+    ),
+    TutorialStepDefinition(
+      id: TutorialStepId.catCreate,
+      title: 'Create a custom category',
+      description: 'Tap New debit or New credit to add your own category with a custom name, icon, and color.',
+      tabIndex: 0,
+      targetId: TutorialTargetId.categoriesAddButton,
+      secondaryNote: 'Tutorial additions stay in demo memory and never upload.',
+      interactionHint: 'Tap New above to test creating a sample category.',
+    ),
+    TutorialStepDefinition(
+      id: TutorialStepId.catSelectInEntry,
+      title: 'Pick a category while recording',
+      description: 'Choose a category right inside the Credit or Debit sheet, or create one inline without leaving the form.',
+      tabIndex: 0,
+      targetId: TutorialTargetId.debitButton,
+      interactionHint: 'Tap Debit to test picking a category in demo mode.',
+    ),
+    TutorialStepDefinition(
+      id: TutorialStepId.catManage,
+      title: 'Manage existing categories',
+      description: 'Rename, customize, drag handles to reorder, or archive old categories while keeping historical records accurate.',
+      tabIndex: 0,
+      targetId: TutorialTargetId.categoriesManageList,
+      interactionHint: 'Try editing or archiving a sample row, then tap Next.',
+    ),
+    TutorialStepDefinition(
+      id: TutorialStepId.catAnalytics,
+      title: 'Category analytics',
+      description: 'View category distribution charts, ranked comparisons, period deltas, and individual category insights here.',
+      tabIndex: 1,
+      targetId: TutorialTargetId.analyticsCategoriesView,
+      secondaryNote: 'Tap any category card later to jump to filtered Logs.',
+      interactionHint: 'Explore the Categories view, then tap Finish.',
     ),
   ];
 }
